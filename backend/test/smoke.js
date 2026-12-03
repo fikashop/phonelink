@@ -1,0 +1,366 @@
+'use strict';
+
+/* Smoke test for PhoneLink v2:
+ * - Seeds Top Admin stevengiki201@gmail.com
+ * - Tests Admin registration, login, and role isolation
+ * - Tests Client QR pairing init -> Admin scan/claim -> device token delivery
+ * - Tests multi-device management, Top Admin global access, 5 final locations persistence
+ * - Tests wipe password confirmation, screen frame cache + audio relay, and CLI
+ */
+
+const { spawn } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+const { WebSocket } = require('ws');
+
+const PORT = 7899;
+const HOST = `127.0.0.1:${PORT}`;
+const TEST_DB = `/tmp/phonelink-smoke-${process.pid}.db`;
+const TEST_SESSION = `/tmp/phonelink-smoke-session-${process.pid}.json`;
+const TOP_ADMIN_EMAIL = 'stevengiki201@gmail.com';
+const TOP_ADMIN_PASS = 'TopAdminSecret!2026';
+
+let failures = 0;
+function check(label, ok, extra) {
+  if (ok) {
+    console.log(`  ok    ${label}`);
+  } else {
+    failures += 1;
+    console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`);
+  }
+}
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function api(method, pathname, body = null, token = '') {
+  return new Promise((resolve, reject) => {
+    const payload = body ? JSON.stringify(body) : null;
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (payload) headers['Content-Length'] = Buffer.byteLength(payload);
+    const req = http.request({ host: '127.0.0.1', port: PORT, path: pathname, method, headers }, (res) => {
+      let data = '';
+      res.on('data', (c) => (data += c));
+      res.on('end', () => {
+        try {
+          resolve({ status: res.statusCode, body: JSON.parse(data) });
+        } catch {
+          resolve({ status: res.statusCode, body: data });
+        }
+      });
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function connectWs(pathname) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://${HOST}${pathname}`);
+    ws.on('open', () => resolve(ws));
+    ws.on('error', reject);
+  });
+}
+
+function attachFakePhone(ws, name) {
+  ws.send(JSON.stringify({
+    t: 'hello',
+    device: { name, model: name, brand: 'Google', os: 'android', osVersion: '15', sdk: 35 },
+    ip: '192.168.1.99',
+    battery: { level: 80, charging: false, lowPower: false },
+    grants: { admin: true, deviceOwner: true, storage: true, accessibility: true, location: true },
+  }));
+  ws.on('message', (data) => {
+    const msg = JSON.parse(data.toString());
+    if (msg.t !== 'cmd') return;
+    const reply = (ok, d, err) => ws.send(JSON.stringify({ t: 'res', id: msg.id, cmd: msg.cmd, ok, data: d, err }));
+    switch (msg.cmd) {
+      case 'ping':
+        reply(true, { pong: Date.now() });
+        break;
+      case 'lock':
+        reply(true, { result: 'locked', method: 'dpm' });
+        break;
+      case 'set_password_rules':
+        reply(true, { result: 'applied', method: 'dpm' });
+        break;
+      case 'set_lock_password':
+        reply(true, { result: 'updated', method: 'dpm' });
+        break;
+      case 'wipe_data':
+        reply(true, { result: 'wiping' });
+        break;
+      case 'shutdown':
+        reply(true, { result: 'shutdown-triggered', method: 'accessibility' });
+        break;
+      case 'toast':
+        reply(true, { result: 'shown', durationMs: 30000 });
+        break;
+      case 'fs_list':
+        reply(true, {
+          path: '/storage/emulated/0',
+          dirs: [{ name: 'Download', path: '/storage/emulated/0/Download', size: 0, modified: 1730000000000, hidden: false }],
+          files: [{ name: 'note.txt', path: '/storage/emulated/0/note.txt', size: 11, modified: 1730000000000, hidden: false }],
+        });
+        break;
+      case 'fs_stat':
+        reply(true, { name: 'note.txt', path: msg.args.path, size: 11, modified: 1730000000000, isDir: false });
+        break;
+      case 'fs_read':
+        reply(true, { total: 11, truncated: false, text: 'hello world' });
+        break;
+      case 'fs_chunk':
+        reply(true, msg.args.start === 0
+          ? { total: 11, offset: 0, size: 11, b64: Buffer.from('hello world').toString('base64') }
+          : { total: 11, offset: msg.args.start, size: 0, b64: '' });
+        break;
+      case 'locate':
+        reply(true, {
+          latitude: -1.2921,
+          longitude: 36.8219,
+          accuracy: 8,
+          altitude: 1660,
+          speed: null,
+          heading: null,
+          timestamp: Date.now(),
+          capturedAt: Date.now(),
+          source: 'live',
+        });
+        break;
+      case 'screen_status':
+        reply(true, { running: true, width: 360, height: 640, screenWidth: 1080, screenHeight: 2400, fps: 8, quality: 70, accessibility: true });
+        break;
+      case 'tap':
+        reply(true, { ok: true });
+        break;
+      case 'system':
+        reply(true, {
+          manufacturer: 'Google',
+          model: name,
+          androidVersion: '15',
+          sdk: 35,
+          uptimeMs: 3600000,
+          ramTotal: 8 * 1024 ** 3,
+          ramAvail: 3 * 1024 ** 3,
+          storage: { internalTotal: 128 * 1024 ** 3, internalFree: 64 * 1024 ** 3, sharedTotal: 128 * 1024 ** 3, sharedFree: 64 * 1024 ** 3 },
+          display: { width: 1080, height: 2400, density: 2.75, densityDpi: 420, refreshRate: 120 },
+        });
+        break;
+      default:
+        reply(false, null, 'unsupported in mock');
+    }
+  });
+}
+
+async function main() {
+  console.log('starting v2 server...');
+  const server = spawn('node', [path.join(__dirname, '..', 'server.js'), String(PORT)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      PHONELINK_DB_PATH: TEST_DB,
+      PHONELINK_TOP_ADMIN_PASSWORD: TOP_ADMIN_PASS,
+    },
+  });
+  server.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`));
+  server.stderr.on('data', (d) => process.stdout.write(`[server] ${d}`));
+
+  try {
+    let info;
+    for (let i = 0; i < 40; i += 1) {
+      await wait(200);
+      try {
+        const res = await api('GET', '/api/info');
+        if (res.status === 200) {
+          info = res.body;
+          break;
+        }
+      } catch {
+        // waiting
+      }
+    }
+    check('/api/info responds v2', info?.version === 2 && info?.topAdminEmail === TOP_ADMIN_EMAIL);
+
+    // 1. Top Admin login
+    const topLogin = await api('POST', '/api/auth/login', { email: TOP_ADMIN_EMAIL, password: TOP_ADMIN_PASS });
+    check('top admin stevengiki201@gmail.com signs in', topLogin.status === 200 && topLogin.body?.user?.role === 'top_admin');
+    const topToken = topLogin.body.token;
+
+    // 2. Register Admin 1 & Admin 2 (cannot register top admin email)
+    const reservedAttempt = await api('POST', '/api/auth/register', { email: TOP_ADMIN_EMAIL, password: 'Password123' });
+    check('reserved top admin email blocked from public registration', reservedAttempt.status === 403);
+
+    const reg1 = await api('POST', '/api/auth/register', { email: 'admin1@example.com', name: 'Admin One', password: 'Password123' });
+    check('admin 1 registers', reg1.status === 201 && reg1.body?.user?.role === 'admin');
+    const admin1Token = reg1.body.token;
+
+    const reg2 = await api('POST', '/api/auth/register', { email: 'admin2@example.com', name: 'Admin Two', password: 'Password123' });
+    check('admin 2 registers', reg2.status === 201 && reg2.body?.user?.role === 'admin');
+    const admin2Token = reg2.body.token;
+
+    // 3. Client 1 & Client 2 QR pairing init -> Admin 1 scans & claims both
+    const pair1 = await api('POST', '/api/pairing/init', { deviceMeta: { model: 'Pixel 9 Client-1', brand: 'Google', osVersion: '15' } });
+    check('client 1 pairing init generates QR', pair1.status === 201 && pair1.body?.qr?.startsWith('data:image/png'));
+
+    const pair1Ws = await connectWs(`/ws/pairing?pairingId=${encodeURIComponent(pair1.body.pairingId)}&token=${encodeURIComponent(pair1.body.pairingToken)}`);
+    const paired1Promise = new Promise((resolve) => {
+      pair1Ws.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.t === 'paired') resolve(msg);
+      });
+    });
+
+    const claim1 = await api('POST', '/api/pairing/claim', { pairingToken: pair1.body.pairingToken, alias: 'Phone Alpha' }, admin1Token);
+    check('admin 1 claims client 1 QR', claim1.status === 200 && claim1.body?.device?.alias === 'Phone Alpha');
+
+    const paired1 = await paired1Promise;
+    check('client 1 receives deviceToken via pairing WS', Boolean(paired1.deviceToken) && paired1.adminEmail === 'admin1@example.com');
+    pair1Ws.close();
+
+    // Client 2 via status poll
+    const pair2 = await api('POST', '/api/pairing/init', { deviceMeta: { model: 'Galaxy S24 Client-2', brand: 'Samsung', osVersion: '14' } });
+    const claim2 = await api('POST', '/api/pairing/claim', { pairingToken: pair2.body.pairingToken, alias: 'Phone Beta' }, admin1Token);
+    check('admin 1 claims second phone (multi-phone)', claim2.status === 200);
+    const poll2 = await api('GET', `/api/pairing/status/${encodeURIComponent(pair2.body.pairingId)}?token=${encodeURIComponent(pair2.body.pairingToken)}`);
+    check('client 2 picks up deviceToken via status poll', poll2.body?.status === 'claimed' && Boolean(poll2.body?.deviceToken));
+
+    // 4. Connect both clients & connect Admin 1 + Top Admin sockets
+    const phone1Ws = await connectWs(`/ws/device?token=${encodeURIComponent(paired1.deviceToken)}`);
+    attachFakePhone(phone1Ws, 'Pixel 9 Client-1');
+
+    const phone2Ws = await connectWs(`/ws/device?token=${encodeURIComponent(poll2.body.deviceToken)}`);
+    attachFakePhone(phone2Ws, 'Galaxy S24 Client-2');
+
+    const admin1Ws = await connectWs(`/ws/admin?token=${encodeURIComponent(admin1Token)}`);
+    const topWs = await connectWs(`/ws/admin?token=${encodeURIComponent(topToken)}`);
+    const admin1Msgs = [];
+    const topMsgs = [];
+    admin1Ws.on('message', (d) => admin1Msgs.push(JSON.parse(d.toString())));
+    topWs.on('message', (d) => topMsgs.push(JSON.parse(d.toString())));
+
+    await wait(300);
+
+    // 5. Isolation checks
+    const admin2Devices = await api('GET', '/api/devices', null, admin2Token);
+    check('admin 2 sees 0 devices (tenant isolation)', admin2Devices.body?.devices?.length === 0);
+
+    const forbiddenCmd = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'lock' }, admin2Token);
+    check('admin 2 forbidden from commanding admin 1 phone', forbiddenCmd.status === 403);
+
+    const admin1Devices = await api('GET', '/api/devices', null, admin1Token);
+    check('admin 1 sees both managed phones', admin1Devices.body?.devices?.length === 2);
+
+    const topAllDevices = await api('GET', '/api/top-admin/devices', null, topToken);
+    check('top admin sees all devices on server', topAllDevices.body?.devices?.length === 2);
+
+    // 6. Commands from Admin 1 & Top Admin
+    const lockRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'lock' }, admin1Token);
+    check('admin 1 locks phone 1', lockRes.status === 200 && lockRes.body?.data?.result === 'locked');
+
+    const rulesRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, {
+      cmd: 'set_password_rules',
+      args: { minLength: 6, pinOnly: true, quality: 'numeric' },
+    }, topToken);
+    check('top admin sets password rules on any device', rulesRes.status === 200);
+
+    const shutdownRes = await api('POST', `/api/devices/${claim2.body.device.id}/command`, { cmd: 'shutdown' }, topToken);
+    check('top admin triggers shutdown on phone 2', shutdownRes.status === 200);
+
+    // 7. Wipe password protection
+    const wipeNoPass = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'wipe_data' }, admin1Token);
+    check('wipe_data rejected without admin password confirmation', wipeNoPass.status === 403);
+
+    const wipeWithPass = await api('POST', `/api/devices/${claim1.body.device.id}/command`, {
+      cmd: 'wipe_data',
+      confirmPassword: 'Password123',
+    }, admin1Token);
+    check('wipe_data succeeds with admin password confirmation', wipeWithPass.status === 200);
+
+    // 8. Location history: push 7 locations -> verify 5 final locations returned
+    for (let i = 1; i <= 7; i += 1) {
+      phone1Ws.send(JSON.stringify({
+        t: 'location',
+        latitude: -1.29 + i * 0.001,
+        longitude: 36.82 + i * 0.001,
+        accuracy: 10,
+        source: 'background',
+        recordedAt: 1730000000000 + i * 1000,
+      }));
+    }
+    await wait(250);
+    const locsRes = await api('GET', `/api/devices/${claim1.body.device.id}/locations?limit=5`, null, admin1Token);
+    check('5 final locations stored & returned newest-first',
+      locsRes.status === 200 &&
+      locsRes.body?.locations?.length === 5 &&
+      Math.abs(locsRes.body.locations[0].latitude - (-1.29 + 7 * 0.001)) < 1e-6);
+
+    // 9. Per-device screen & audio relay
+    admin1Ws.send(JSON.stringify({ t: 'subscribe_screen', deviceId: claim1.body.device.id }));
+    await wait(100);
+    const screenWs = await connectWs(`/ws/screen?token=${encodeURIComponent(paired1.deviceToken)}`);
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    screenWs.send(JSON.stringify({ t: 'frame', width: 360, height: 640, at: Date.now(), b64: jpeg.toString('base64') }));
+    await wait(250);
+    check('admin receives subscribed device screen frame', admin1Msgs.some((m) => m.t === 'screen_frame' && m.deviceId === claim1.body.device.id));
+
+    // 10. Top Admin global audit log
+    const auditRes = await api('GET', '/api/top-admin/audit', null, topToken);
+    check('top admin audit log records commands', auditRes.status === 200 && auditRes.body?.audit?.length >= 3);
+
+    // 11. CLI tests
+    const cli = (args) => new Promise((resolve) => {
+      const p = spawn('node', [path.join(__dirname, '..', 'cli.js'), '--port', String(PORT), ...args], {
+        timeout: 30000,
+        env: { ...process.env, PHONELINK_SESSION_FILE: TEST_SESSION },
+      });
+      let stdout = '';
+      let stderr = '';
+      p.stdout.on('data', (c) => (stdout += c));
+      p.stderr.on('data', (c) => (stderr += c));
+      p.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
+
+    let r = await cli(['login', TOP_ADMIN_EMAIL, TOP_ADMIN_PASS]);
+    check('cli login as top admin', r.status === 0 && /top_admin/.test(r.stdout), r.stderr);
+
+    r = await cli(['devices']);
+    check('cli devices lists both phones', r.status === 0 && /Phone Alpha/.test(r.stdout) && /Phone Beta/.test(r.stdout), r.stdout);
+
+    r = await cli(['--device', claim1.body.device.id, 'ping']);
+    check('cli ping device 1', r.status === 0 && /round trip/.test(r.stdout), r.stderr);
+
+    r = await cli(['--device', claim1.body.device.id, 'locate', 'history']);
+    check('cli locate history prints final 5', r.status === 0 && /5\./.test(r.stdout), r.stdout);
+
+    const shotPath = `/tmp/phonelink-shot-${process.pid}.jpg`;
+    r = await cli(['--device', claim1.body.device.id, 'screen', 'screenshot', shotPath]);
+    check('cli screen screenshot saves cached frame', r.status === 0 && fs.readFileSync(shotPath).equals(jpeg), r.stderr);
+    fs.rmSync(shotPath, { force: true });
+
+    screenWs.close();
+    phone1Ws.close();
+    phone2Ws.close();
+    admin1Ws.close();
+    topWs.close();
+  } finally {
+    server.kill('SIGINT');
+    await wait(300);
+    for (const f of [TEST_DB, `${TEST_DB}-wal`, `${TEST_DB}-shm`, TEST_SESSION]) {
+      fs.rmSync(f, { force: true });
+    }
+  }
+
+  if (failures > 0) {
+    console.log(`\n${failures} check(s) failed`);
+    process.exit(1);
+  }
+  console.log('\nall v2 checks passed');
+  process.exit(0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

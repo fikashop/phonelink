@@ -1,0 +1,1069 @@
+#!/usr/bin/env node
+'use strict';
+
+/* PhoneLink v2 CLI — command your managed devices from the terminal.
+ *
+ * Interactive:  node cli.js [--host 127.0.0.1] [--port 7842] [--token <jwt>] [--device <id>]
+ * One-shot:     node cli.js [flags] <command> [args...]
+ */
+
+const { WebSocket } = require('ws');
+const http = require('http');
+const https = require('https');
+const readline = require('readline');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+
+/* ---------- colors ---------- */
+
+const C = process.stdout.isTTY
+  ? { dim: '\x1b[2m', bold: '\x1b[1m', blue: '\x1b[34m', green: '\x1b[32m', red: '\x1b[31m', yellow: '\x1b[33m', reset: '\x1b[0m' }
+  : { dim: '', bold: '', blue: '', green: '', red: '', yellow: '', reset: '' };
+
+/* ---------- args ---------- */
+
+const SESSION_PATH = process.env.PHONELINK_SESSION_FILE || path.join(os.homedir(), '.phonelink', 'session.json');
+
+// Hardcoded PhoneLink server — every installed CLI talks to this server.
+const HARDCODED_HOST = '192.168.1.6';
+const HARDCODED_PORT = 7842;
+
+const argv = process.argv.slice(2);
+const opts = {
+  host: HARDCODED_HOST,
+  port: HARDCODED_PORT,
+  timeout: 30000,
+  json: false,
+  tls: false,
+  token: process.env.PHONELINK_TOKEN || '',
+  email: process.env.PHONELINK_EMAIL || '',
+  password: process.env.PHONELINK_PASSWORD || '',
+  deviceId: process.env.PHONELINK_DEVICE_ID || '',
+};
+const commandArgs = [];
+
+for (let i = 0; i < argv.length; i += 1) {
+  const a = argv[i];
+  if (a === '--host') opts.host = argv[++i] ?? opts.host;
+  else if (a === '--port' || a === '-p') opts.port = Number(argv[++i]) || opts.port;
+  else if (a === '--timeout' || a === '-t') opts.timeout = Number(argv[++i]) || opts.timeout;
+  else if (a === '--token') opts.token = argv[++i] ?? opts.token;
+  else if (a === '--email') opts.email = argv[++i] ?? opts.email;
+  else if (a === '--password') opts.password = argv[++i] ?? opts.password;
+  else if (a === '--device' || a === '-d') opts.deviceId = argv[++i] ?? opts.deviceId;
+  else if (a === '--tls') opts.tls = true;
+  else if (a === '--json') opts.json = true;
+  else if (a === '--help' || a === '-h') {
+    printHelp();
+    process.exit(0);
+  } else commandArgs.push(a);
+}
+
+const oneShot = commandArgs.length > 0;
+
+/* ---------- session ---------- */
+
+function loadSession() {
+  try {
+    return JSON.parse(fs.readFileSync(SESSION_PATH, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function saveSession(patch) {
+  const next = { ...loadSession(), ...patch };
+  fs.mkdirSync(path.dirname(SESSION_PATH), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(SESSION_PATH, JSON.stringify(next, null, 2), { mode: 0o600 });
+}
+
+/* ---------- state ---------- */
+
+const ROOT = '/storage/emulated/0';
+
+const session = loadSession();
+
+const state = {
+  ws: null,
+  open: false,
+  user: null,
+  devices: [],
+  activeDeviceId: opts.deviceId || session.deviceId || '',
+  phone: false,
+  device: null,
+  battery: null,
+  nextId: 1,
+  pending: new Map(),
+  cwd: session.cwd || ROOT,
+  lastListing: null,
+  closing: false,
+  gotSnapshot: false,
+  rawListeners: new Set(),
+  screen: { width: 720, fps: 8, quality: 70 },
+};
+
+/* ---------- HTTP / WS transport ---------- */
+
+function httpRequest(method, pathname, body = null, token = opts.token) {
+  return new Promise((resolve, reject) => {
+    const mod = opts.tls ? https : http;
+    const payload = body ? JSON.stringify(body) : null;
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (payload) headers['Content-Length'] = Buffer.byteLength(payload);
+
+    const req = mod.request(
+      { host: opts.host, port: opts.port, path: pathname, method, headers },
+      (res) => {
+        let data = '';
+        res.on('data', (c) => (data += c));
+        res.on('end', () => {
+          let parsed = {};
+          try {
+            parsed = data ? JSON.parse(data) : {};
+          } catch {
+            parsed = { raw: data };
+          }
+          if (res.statusCode >= 400) {
+            reject(new Error(parsed.error || `HTTP ${res.statusCode}`));
+          } else {
+            resolve(parsed);
+          }
+        });
+      },
+    );
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function wsUrl() {
+  const proto = opts.tls ? 'wss' : 'ws';
+  return `${proto}://${opts.host}:${opts.port}/ws/admin?token=${encodeURIComponent(opts.token)}`;
+}
+
+function syncActiveDevice() {
+  if (!state.activeDeviceId && state.devices.length > 0) {
+    const online = state.devices.find((d) => d.isOnline);
+    state.activeDeviceId = (online || state.devices[0]).id;
+  }
+  const active = state.devices.find((d) => d.id === state.activeDeviceId) || null;
+  state.device = active;
+  state.phone = Boolean(active && active.isOnline);
+  state.battery = active?.battery || null;
+}
+
+function connect() {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl());
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        try { ws.close(); } catch {}
+        reject(new Error(`cannot reach server ${opts.host}:${opts.port}`));
+      }
+    }, 6000);
+
+    ws.on('open', () => {
+      clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        state.ws = ws;
+        state.open = true;
+        resolve();
+      }
+    });
+    ws.on('error', (err) => {
+      clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+    ws.on('close', () => {
+      if (state.open && !oneShot) {
+        state.open = false;
+        console.log(`${C.red}server connection lost — reconnecting…${C.reset}`);
+        setTimeout(() => connect().catch(() => undefined), 2000).unref?.();
+      }
+    });
+    ws.on('message', (data) => {
+      let msg;
+      try {
+        msg = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+      switch (msg.t) {
+        case 'devices_snapshot':
+          state.user = msg.user || null;
+          state.devices = msg.devices || [];
+          state.gotSnapshot = true;
+          syncActiveDevice();
+          break;
+        case 'device_paired':
+          if (msg.device) {
+            state.devices = [...state.devices.filter((d) => d.id !== msg.device.id), msg.device];
+            syncActiveDevice();
+          }
+          break;
+        case 'device_state': {
+          if (msg.device) {
+            const idx = state.devices.findIndex((d) => d.id === msg.deviceId);
+            if (idx >= 0) state.devices[idx] = msg.device;
+            else state.devices.push(msg.device);
+            syncActiveDevice();
+          }
+          break;
+        }
+        case 'device_status':
+          if (msg.deviceId === state.activeDeviceId) {
+            state.battery = msg.battery || state.battery;
+          }
+          break;
+        case 'res': {
+          const entry = state.pending.get(msg.id);
+          if (entry) {
+            state.pending.delete(msg.id);
+            clearTimeout(entry.timer);
+            if (msg.ok) entry.resolve(msg.data);
+            else entry.reject(new Error(msg.err || 'command failed'));
+          }
+          break;
+        }
+        default:
+          break;
+      }
+      for (const listener of state.rawListeners) {
+        try {
+          listener(msg);
+        } catch {
+          // ignore listener errors
+        }
+      }
+    });
+  });
+}
+
+function waitSnapshot(maxMs = 1200) {
+  if (state.gotSnapshot) return Promise.resolve();
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const tick = setInterval(() => {
+      if (state.gotSnapshot || Date.now() - start >= maxMs) {
+        clearInterval(tick);
+        resolve();
+      }
+    }, 25);
+  });
+}
+
+function serverRequest(type, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    if (!state.open) {
+      reject(new Error('not connected to server'));
+      return;
+    }
+    const id = state.nextId;
+    state.nextId += 1;
+    const timer = setTimeout(() => {
+      state.rawListeners.delete(listener);
+      reject(new Error(`${type} timed out`));
+    }, timeoutMs);
+    const listener = (msg) => {
+      if (msg.t !== type || msg.id !== id) return;
+      clearTimeout(timer);
+      state.rawListeners.delete(listener);
+      resolve(msg);
+    };
+    state.rawListeners.add(listener);
+    state.ws.send(JSON.stringify({ t: type, id, deviceId: state.activeDeviceId }));
+  });
+}
+
+function cmd(name, args, timeoutMs, extra = {}) {
+  return new Promise((resolve, reject) => {
+    if (!state.open) {
+      reject(new Error('not connected to server'));
+      return;
+    }
+    if (!state.activeDeviceId) {
+      reject(new Error('no target device selected — run "devices" or pass --device <id>'));
+      return;
+    }
+    const id = state.nextId;
+    state.nextId += 1;
+    const timer = setTimeout(() => {
+      state.pending.delete(id);
+      reject(new Error(`${name} timed out`));
+    }, timeoutMs ?? opts.timeout);
+    state.pending.set(id, { resolve, reject, timer });
+    state.ws.send(JSON.stringify({ t: 'cmd', id, deviceId: state.activeDeviceId, cmd: name, args: args || {}, ...extra }));
+  });
+}
+
+/* ---------- formatting ---------- */
+
+function formatSize(bytes) {
+  if (bytes == null) return '--';
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = bytes;
+  let u = 'B';
+  for (const unit of units) {
+    if (v < 1024) break;
+    v /= 1024;
+    u = u === 'B' ? unit : unit;
+  }
+  return `${v.toFixed(valuePrecision(v))} ${u}`;
+}
+
+function valuePrecision(v) {
+  return v < 10 ? 1 : 0;
+}
+
+function fmtTime(ms) {
+  if (!ms) return '--';
+  const d = new Date(ms);
+  return d.toISOString().slice(0, 10) + ' ' + d.toTimeString().slice(0, 5);
+}
+
+function fmtDuration(ms) {
+  if (!ms && ms !== 0) return '--';
+  const total = Math.floor(ms / 1000);
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const parts = [];
+  if (days) parts.push(`${days}d`);
+  if (days || hours) parts.push(`${hours}h`);
+  parts.push(`${minutes}m`);
+  return parts.join(' ');
+}
+
+function formatCoords(lat, lon) {
+  return `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+}
+
+function ok(text) {
+  console.log(`${C.green}${text}${C.reset}`);
+}
+
+function fail(text) {
+  console.error(`${C.red}${text}${C.reset}`);
+}
+
+/* ---------- command handlers ---------- */
+
+const KEY_CODES = {
+  home: 3, back: 4, enter: 66, return: 66, delete: 67, del: 67, backspace: 67, erase: 67,
+  forwarddelete: 112, shift: 59, capslock: 115, comma: 55, period: 56, tab: 61, space: 62,
+  escape: 111, esc: 111, left: 21, right: 22, up: 19, down: 20, movehome: 122, moveend: 123,
+  appswitch: 187, recents: 187, notifications: 83, search: 84, volumeup: 24, volup: 24,
+  volumedown: 25, voldown: 25, mute: 164,
+};
+
+const handlers = {
+  async login(args) {
+    const email = args[0] || opts.email;
+    const password = args[1] || opts.password;
+    if (!email || !password) throw new Error('usage: login <email> <password>');
+    const res = await httpRequest('POST', '/api/auth/login', { email, password }, '');
+    opts.token = res.token;
+    saveSession({ token: res.token, email: res.user.email, host: opts.host, port: opts.port });
+    ok(`logged in as ${res.user.email} (${res.user.role})`);
+  },
+
+  async logout() {
+    fs.writeFileSync(SESSION_PATH, JSON.stringify({}), { mode: 0o600 });
+    opts.token = '';
+    state.activeDeviceId = '';
+    ok('logged out — run "phonelink login <email> <password>" to continue');
+  },
+
+  async devices() {
+    const { devices } = await httpRequest('GET', '/api/devices');
+    state.devices = devices;
+    syncActiveDevice();
+    if (devices.length === 0) {
+      console.log('no devices linked');
+      return;
+    }
+    console.log(`${C.bold}MANAGED DEVICES (${devices.length})${C.reset}\n`);
+    console.log('ID                                    MODEL            ADMIN                  STATUS');
+    for (const d of devices) {
+      const mark = d.id === state.activeDeviceId ? '* ' : '  ';
+      const st = d.isOnline ? `${C.green}ONLINE${C.reset}` : `${C.dim}OFFLINE${C.reset}`;
+      console.log(
+        `${mark}${d.id.padEnd(36)}  ${String(d.alias || d.model || '?').slice(0, 15).padEnd(15)}  ${String(d.adminEmail || '-').slice(0, 21).padEnd(21)}  ${st}`,
+      );
+    }
+  },
+
+  async use(args) {
+    const id = args[0];
+    if (!id) throw new Error('usage: use <deviceId>');
+    const match = state.devices.find((d) => d.id === id || d.id.startsWith(id));
+    if (!match) throw new Error(`device not found: ${id}`);
+    state.activeDeviceId = match.id;
+    syncActiveDevice();
+    saveSession({ deviceId: match.id });
+    ok(`active device: ${match.alias || match.model || match.id} (${match.id})`);
+  },
+
+  async status() {
+    if (!state.device) {
+      console.log('phone: none selected');
+      return;
+    }
+    const d = state.device;
+    console.log(`id:     ${d.id}`);
+    console.log(`phone:  ${d.alias || d.model || d.name} (${d.os || ''} ${d.osVersion || ''}) [${d.isOnline ? 'online' : 'offline'}]`);
+    if (state.battery) {
+      const b = state.battery;
+      console.log(`battery: ${b.level}%${b.charging ? ' charging' : ''}${b.lowPower ? ' · power saver' : ''}`);
+    }
+    console.log(`cwd:    ${state.cwd}`);
+  },
+
+  async ping() {
+    const start = Date.now();
+    await cmd('ping', {}, 10000);
+    ok(`round trip ${Date.now() - start} ms`);
+  },
+
+  async battery() {
+    state.battery = await cmd('battery');
+    const b = state.battery;
+    console.log(`level:       ${b.level}%`);
+    console.log(`charging:    ${b.charging ? `yes (${b.plugged || 'plugged'})` : 'no'}`);
+    if (b.temperature != null) console.log(`temperature: ${b.temperature.toFixed(1)} °C`);
+    if (b.health) console.log(`health:      ${b.health}`);
+    if (b.voltage != null) console.log(`voltage:     ${b.voltage} mV`);
+    console.log(`power saver: ${b.lowPower || b.powerSave ? 'on' : 'off'}`);
+    if (b.screenOn != null) console.log(`screen:      ${b.screenOn ? 'on' : 'off'}`);
+  },
+
+  async power() {
+    const p = await cmd('power');
+    console.log(`screen:      ${p.screenOn ? 'on' : 'off'}`);
+    console.log(`battery:     ${p.level}%${p.charging ? ' (charging)' : ''}`);
+    console.log(`power saver: ${p.lowPower || p.powerSave ? 'on' : 'off'}`);
+    console.log(`plugged:     ${p.plugged || 'none'}`);
+    if (p.temperature != null) console.log(`temperature: ${p.temperature.toFixed(1)} °C`);
+    console.log(`health:      ${p.health || 'unknown'}`);
+    console.log(`uptime:      ${fmtDuration(p.uptimeMs)}`);
+  },
+
+  async wake() {
+    const result = await cmd('wake');
+    ok(result.result === 'already-on' ? 'screen is already on' : 'screen woken');
+  },
+
+  async uptime() {
+    const { uptimeMs } = await cmd('uptime');
+    console.log(fmtDuration(uptimeMs));
+  },
+
+  async storage() {
+    const s = await cmd('storage');
+    const row = (label, total, free) =>
+      `${label.padEnd(10)} ${formatSize(free)} free of ${formatSize(total)} (${total ? Math.round((free / total) * 100) : 0}% free)`;
+    console.log(row('internal', s.internalTotal, s.internalFree));
+    console.log(row('shared', s.sharedTotal, s.sharedFree));
+  },
+
+  async memory() {
+    const m = await cmd('memory');
+    const used = m.total - m.available;
+    console.log(`total:     ${formatSize(m.total)}`);
+    console.log(`available: ${formatSize(m.available)}`);
+    console.log(`used:      ${formatSize(used)}${m.lowMemory ? ' (system reports low memory)' : ''}`);
+  },
+
+  async display() {
+    const d = await cmd('display');
+    console.log(`resolution: ${d.width} x ${d.height}`);
+    console.log(`density:    ${d.densityDpi} dpi (${d.density.toFixed(2)}x)`);
+    console.log(`refresh:    ${d.refreshRate} Hz`);
+  },
+
+  async network() {
+    const n = await cmd('network');
+    console.log(`connection: ${n.type}`);
+    console.log(`online:     ${n.online ? 'yes' : 'no'}${n.validated ? ' (internet reachable)' : ''}`);
+    console.log(`metered:    ${n.metered ? 'yes' : 'no'}`);
+    const ips = [...(n.ip || [])];
+    if (n.lanIp && !ips.includes(n.lanIp)) ips.push(n.lanIp);
+    console.log(`ip:         ${ips.length ? ips.join(', ') : 'unknown'}`);
+    if (n.wifiRssi != null) console.log(`wifi signal: ${n.wifiRssi} dBm`);
+  },
+
+  async system() {
+    const s = await cmd('system');
+    console.log(`device:    ${[s.manufacturer, s.model].filter(Boolean).join(' ')}`);
+    console.log(`android:   ${s.androidVersion} (API ${s.sdk})`);
+    console.log(`uptime:    ${fmtDuration(s.uptimeMs)}`);
+    console.log(`memory:    ${formatSize(s.ramAvail)} free of ${formatSize(s.ramTotal)}`);
+    console.log(`storage:   ${formatSize(s.storage?.sharedFree)} free of ${formatSize(s.storage?.sharedTotal)}`);
+    console.log(`display:   ${s.display?.width} x ${s.display?.height} @ ${s.display?.refreshRate} Hz`);
+    if (s.battery) console.log(`battery:   ${s.battery.level}%${s.battery.charging ? ' (charging)' : ''}`);
+    if (s.network) {
+      console.log(`network:   ${s.network.type}${s.network.ip?.length ? ` · ${s.network.ip.join(', ')}` : ''}`);
+    }
+  },
+
+  async screen(args) {
+    const sub = (args[0] || 'open').toLowerCase();
+    if (sub === 'start' || sub === 'open') {
+      const width = Number(args[1]) || 720;
+      const fps = Number(args[2]) || 8;
+      const quality = Number(args[3]) || 70;
+      const status = await cmd('screen_start', { width, fps, quality }, 120000);
+      state.screen = { width: status.width || width, fps: status.fps || fps, quality: status.quality || quality };
+      ok(`screen sharing ${status.running ? 'running' : 'starting'} · ${state.screen.width}px · ${state.screen.fps} fps`);
+      if (sub === 'open') openScreenWindow();
+      return;
+    }
+    if (sub === 'stop' || sub === 'close') {
+      await cmd('screen_stop');
+      ok('screen sharing stopped');
+      return;
+    }
+    if (sub === 'status') {
+      const status = await cmd('screen_status');
+      console.log(`running:       ${status.running ? 'yes' : 'no'}`);
+      if (status.running) {
+        console.log(`stream:        ${status.width} x ${status.height} (screen ${status.screenWidth} x ${status.screenHeight})`);
+        console.log(`fps / quality: ${status.fps} / ${status.quality}`);
+      }
+      console.log(`remote control:${status.accessibility ? ' enabled' : ' disabled — enable PhoneLink under Android Settings > Accessibility'}`);
+      return;
+    }
+    if (sub === 'screenshot') {
+      const response = await serverRequest('screen_frame_get');
+      if (!response.ok) throw new Error(response.err || 'no screen frame available');
+      const dest = path.resolve(args[1] || path.join(os.homedir(), 'Pictures', `phonelink-${Date.now()}.jpg`));
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, Buffer.from(response.frame.b64, 'base64'));
+      ok(`saved ${dest} (${response.frame.width} x ${response.frame.height})`);
+      return;
+    }
+    if (sub === 'resolution' || sub === 'fps' || sub === 'quality') {
+      const value = args[1];
+      if (!value) throw new Error(`usage: screen ${sub} <value>`);
+      await applyScreenOptions(sub, value);
+      return;
+    }
+    throw new Error('usage: screen <open|start|stop|status|screenshot|resolution|fps|quality>');
+  },
+
+  async tap(args) {
+    const x = Number(args[0]);
+    const y = Number(args[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('usage: tap <x> <y>');
+    await cmd('tap', { x, y, normalized: false });
+    ok(`tapped ${x}, ${y}`);
+  },
+
+  async swipe(args) {
+    const [x1, y1, x2, y2] = args.slice(0, 4).map(Number);
+    if (![x1, y1, x2, y2].every(Number.isFinite)) {
+      throw new Error('usage: swipe <x1> <y1> <x2> <y2> [duration-ms]');
+    }
+    const durationMs = Number(args[4]) || 300;
+    await cmd('swipe', { x1, y1, x2, y2, durationMs, normalized: false });
+    ok(`swiped ${x1},${y1} → ${x2},${y2}`);
+  },
+
+  async type(args) {
+    const text = args.join(' ');
+    if (!text) throw new Error('usage: type <text>');
+    await cmd('text', { text }, 20000);
+    ok(`typed ${text.length} characters on the phone`);
+  },
+
+  async search(args) {
+    const text = args.join(' ');
+    if (!text) throw new Error('usage: search <text>');
+    await cmd('search', { text }, 20000);
+    ok(`typed ${text.length} characters into the phone search box`);
+  },
+
+  async key(args) {
+    const value = (args[0] || '').toLowerCase();
+    if (!value) throw new Error('usage: key <name|code>');
+    const code = /^\d+$/.test(value) ? Number(value) : KEY_CODES[value];
+    if (code !== undefined) {
+      await cmd('key_code', { code });
+      ok(`sent key ${value} (${code})`);
+      return;
+    }
+    if (['quicksettings', 'lock'].includes(value)) {
+      await cmd('key', { name: value });
+      ok(`sent ${value}`);
+      return;
+    }
+    throw new Error(`unknown key "${value}"`);
+  },
+
+  async locate(args) {
+    const mode = (args[0] || 'current').toLowerCase();
+    if (mode === 'history' || mode === 'final5') {
+      const limit = Number(args[1]) || 5;
+      const res = await httpRequest('GET', `/api/devices/${encodeURIComponent(state.activeDeviceId)}/locations?limit=${limit}`);
+      if (!res.locations.length) {
+        console.log('no locations recorded yet');
+        return;
+      }
+      res.locations.forEach((loc, i) => {
+        console.log(`${i + 1}. ${formatCoords(loc.latitude, loc.longitude)}  ±${Math.round(loc.accuracy ?? 0)}m  ${fmtTime(loc.recordedAt)}  ${loc.maps?.open || ''}`);
+      });
+      return;
+    }
+    if (mode === 'live') {
+      const count = Math.max(1, Math.min(20, Number(args[1]) || 5));
+      for (let i = 0; i < count; i += 1) {
+        const pos = await cmd('locate', { mode: 'current' }, 60000);
+        console.log(`${formatCoords(pos.latitude, pos.longitude)}  ±${Math.round(pos.accuracy ?? 0)}m  ${new Date(pos.timestamp).toLocaleTimeString()}`);
+        if (i < count - 1) await new Promise((r) => setTimeout(r, 2000));
+      }
+      return;
+    }
+    if (mode === 'last') {
+      const pos = await cmd('locate', { mode: 'last' });
+      console.log(`last known: ${formatCoords(pos.latitude, pos.longitude)}`);
+      console.log(`accuracy:   ±${Math.round(pos.accuracy ?? 0)} m`);
+      console.log(`when:       ${fmtTime(pos.capturedAt)} (${pos.source})`);
+      console.log(`map:        ${pos.maps.open}`);
+      return;
+    }
+    const pos = await cmd('locate', { mode: 'current' }, 60000);
+    console.log(`location:   ${formatCoords(pos.latitude, pos.longitude)}`);
+    console.log(`accuracy:   ±${Math.round(pos.accuracy ?? 0)} m`);
+    if (pos.altitude != null) console.log(`altitude:   ${Math.round(pos.altitude)} m`);
+    console.log(`map:        ${pos.maps.open}`);
+  },
+
+  async info() {
+    const info = await cmd('info');
+    console.log(`name:     ${info.name || info.model || '?'}`);
+    console.log(`model:    ${info.model || '?'}`);
+    console.log(`brand:    ${info.brand || '?'}`);
+    console.log(`os:       ${info.os || '?'} ${info.osVersion || ''}`);
+    console.log(`sdk:      ${info.sdk ?? '?'}`);
+    console.log(`ip:       ${info.ip || 'unknown'}`);
+    console.log(`uptime:   ${fmtDuration(info.uptimeMs)}`);
+  },
+
+  async lock() {
+    await cmd('lock');
+    ok('screen locked');
+  },
+
+  async shutdown() {
+    const res = await cmd('shutdown');
+    ok(`shutdown triggered (${res?.method || 'requested'})`);
+  },
+
+  async 'set-pin'(args) {
+    const pin = args[0];
+    if (!pin) throw new Error('usage: set-pin <newPinOrPassword>');
+    const res = await cmd('set_lock_password', { password: pin });
+    ok(`screen lock updated (${res?.method || 'applied'})`);
+  },
+
+  async 'password-rules'(args) {
+    const minLength = Number(args[0]) || 6;
+    const pinOnly = args[1] !== 'alphanumeric';
+    const res = await cmd('set_password_rules', {
+      minLength,
+      pinOnly,
+      quality: pinOnly ? 'numeric' : 'alphanumeric',
+    });
+    ok(`password rules applied (minLength=${minLength}, pinOnly=${pinOnly}, method=${res?.method || 'dpm'})`);
+  },
+
+  async wipe(args) {
+    const confirmPassword = args[0];
+    if (!confirmPassword) throw new Error('usage: wipe <yourAdminPassword>');
+    await cmd('wipe_data', { wipeExternal: false }, 30000, { confirmPassword });
+    ok('wipe command dispatched');
+  },
+
+  async ring() {
+    await cmd('ring');
+    ok('phone is ringing — use "stop" to cancel');
+  },
+
+  async stop() {
+    await cmd('ring_stop');
+    ok('stopped');
+  },
+
+  async clip(args) {
+    if (args.length === 0) {
+      const data = await cmd('clipboard_get');
+      process.stdout.write(data.text ?? '');
+      process.stdout.write('\n');
+    } else {
+      await cmd('clipboard_set', { text: args.join(' ') });
+      ok('clipboard set on phone');
+    }
+  },
+
+  async toast(args) {
+    const message = args.join(' ');
+    if (!message) throw new Error('usage: toast <message>');
+    const result = await cmd('toast', { message });
+    const seconds = Math.round((result?.durationMs ?? 3500) / 1000);
+    ok(`toast shown on phone for ${seconds}s`);
+  },
+
+  async open(args) {
+    const url = args[0];
+    if (!url) throw new Error('usage: open <url>');
+    await cmd('open_url', { url });
+    ok(`opened ${url}`);
+  },
+
+  async ls(args) {
+    const target = resolvePath(args[0] || '.');
+    const data = await cmd('fs_list', { path: target }, 20000);
+    state.cwd = data.path;
+    state.lastListing = data;
+    for (const dir of data.dirs) {
+      console.log(`${C.blue}${C.bold}d${C.reset}  ${C.blue}${dir.name}/${C.reset}`);
+    }
+    for (const file of data.files) {
+      console.log(`-  ${String(file.name)}  ${C.dim}${formatSize(file.size)}  ${fmtTime(file.modified)}${C.reset}`);
+    }
+    console.log(`${C.dim}${data.dirs.length} folders, ${data.files.length} files${C.reset}`);
+  },
+
+  async cd(args) {
+    if (!args[0]) {
+      state.cwd = ROOT;
+      saveSession({ cwd: ROOT });
+      return;
+    }
+    const target = resolvePath(args[0]);
+    const stat = await cmd('fs_stat', { path: target });
+    if (!stat || !stat.isDir) throw new Error(`not a directory: ${target}`);
+    state.cwd = stat.path;
+    saveSession({ cwd: stat.path });
+  },
+
+  pwd() {
+    console.log(state.cwd);
+  },
+
+  async cat(args) {
+    const target = resolvePath(args[0]);
+    if (!target) throw new Error('usage: cat <file>');
+    const data = await cmd('fs_read', { path: target, maxBytes: 262144 }, 20000);
+    if (data.truncated) fail(`(truncated, total ${formatSize(data.total)})`);
+    process.stdout.write(data.text);
+    if (!data.text.endsWith('\n')) process.stdout.write('\n');
+  },
+
+  async download(args) {
+    const target = resolvePath(args[0]);
+    if (!target) throw new Error('usage: download <file> [dest]');
+    const stat = await cmd('fs_stat', { path: target });
+    if (!stat || stat.isDir) throw new Error(`not a file: ${target}`);
+    const dest = args[1] || path.join(os.homedir(), 'Downloads', stat.name);
+    const finalDest = path.extname(dest) ? dest : dest + (path.extname(stat.name) || '');
+    fs.mkdirSync(path.dirname(finalDest), { recursive: true });
+    const fd = fs.openSync(finalDest, 'w');
+    try {
+      let offset = 0;
+      while (true) {
+        const chunk = await cmd('fs_chunk', { path: stat.path, start: offset, length: 524288 }, 60000);
+        if (!chunk.b64) break;
+        fs.writeSync(fd, Buffer.from(chunk.b64, 'base64'));
+        offset += chunk.size;
+        process.stdout.write(`\r${C.dim}downloading ${formatSize(offset)} / ${formatSize(chunk.total)}${C.reset}`);
+        if (offset >= chunk.total) break;
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    process.stdout.write('\n');
+    ok(`saved ${finalDest}`);
+  },
+
+  async play(args) {
+    const target = resolvePath(args[0]);
+    if (!target) throw new Error('usage: play <file>');
+    const stat = await cmd('fs_stat', { path: target });
+    if (!stat || stat.isDir) throw new Error(`not a file: ${target}`);
+    const ext = path.extname(stat.name).toLowerCase();
+    const videoExts = ['.mp4', '.mkv', '.webm', '.mov', '.avi', '.flv', '.m4v', '.3gp'];
+    if (!videoExts.includes(ext)) {
+      console.log(`${C.yellow}Warning: ${ext} may not be a video file${C.reset}`);
+    }
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phonelink-play-'));
+    const tmpFile = path.join(tmpDir, stat.name);
+    const fd = fs.openSync(tmpFile, 'w');
+    try {
+      let offset = 0;
+      while (true) {
+        const chunk = await cmd('fs_chunk', { path: stat.path, start: offset, length: 1048576 }, 120000);
+        if (!chunk.b64) break;
+        fs.writeSync(fd, Buffer.from(chunk.b64, 'base64'));
+        offset += chunk.size;
+        process.stdout.write(`\r${C.dim}buffering ${formatSize(offset)} / ${formatSize(chunk.total)}${C.reset}`);
+        if (offset >= chunk.total) break;
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    process.stdout.write('\n');
+    ok(`buffered ${formatSize(stat.total)}, launching mpv...`);
+    const { spawn } = require('child_process');
+    const mpv = spawn('mpv', [tmpFile], { stdio: 'inherit' });
+    mpv.on('close', () => {
+      try { fs.rmSync(tmpDir, { recursive: true }); } catch {}
+    });
+    mpv.on('error', (err) => {
+      fail(`mpv not found: ${err.message}`);
+      try { fs.rmSync(tmpDir, { recursive: true }); } catch {}
+    });
+  },
+
+  async upload(args) {
+    const local = args[0];
+    if (!local) throw new Error('usage: upload <local-file> [remote-name]');
+    const abs = path.resolve(local);
+    const data = fs.readFileSync(abs);
+    const remote = resolvePath(args[1] || path.basename(abs));
+    const chunkSize = 524288;
+    let append = false;
+    for (let offset = 0; offset < data.length || offset === 0; offset += chunkSize) {
+      const slice = data.subarray(offset, Math.min(offset + chunkSize, data.length));
+      await cmd('fs_write', { path: remote, b64: slice.toString('base64'), append }, 60000);
+      append = true;
+      process.stdout.write(`\r${C.dim}uploading ${formatSize(Math.min(offset + chunkSize, data.length))} / ${formatSize(data.length)}${C.reset}`);
+      if (offset + chunkSize >= data.length) break;
+    }
+    process.stdout.write('\n');
+    ok(`uploaded ${remote}`);
+  },
+
+  async mkdir(args) {
+    const target = resolvePath(args[0]);
+    if (!target) throw new Error('usage: mkdir <name>');
+    await cmd('fs_mkdir', { path: target });
+    ok(`created ${target}`);
+  },
+
+  async rm(args) {
+    const target = resolvePath(args[0]);
+    if (!target) throw new Error('usage: rm <path>');
+    await cmd('fs_delete', { path: target }, 30000);
+    ok(`deleted ${target}`);
+  },
+
+  async mv(args) {
+    const target = resolvePath(args[0]);
+    if (!args[0] || !args[1]) throw new Error('usage: mv <path> <new-name>');
+    await cmd('fs_rename', { path: target, newName: args[1] }, 30000);
+    ok('renamed');
+  },
+
+  grants() {
+    return cmd('admin_status').then((g) => {
+      console.log(`device admin:     ${g.admin ? 'granted' : 'not granted'}`);
+      console.log(`device owner:     ${g.deviceOwner ? 'yes' : 'no'}`);
+      console.log(`all-files access: ${g.storage ? 'granted' : 'not granted'}`);
+    });
+  },
+
+  clear() {
+    process.stdout.write('\x1b[2J\x1b[H');
+  },
+
+  help() {
+    printHelp();
+  },
+};
+
+const ALIASES = { quit: 'exit', ll: 'ls', dir: 'ls', clipboard: 'clip', curl: 'cat', 'find-phone': 'ring', find: 'ring' };
+
+function openScreenWindow() {
+  const proto = opts.tls ? 'https' : 'http';
+  const url = `${proto}://${opts.host}:${opts.port}/#screen`;
+  const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
+  const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+  try {
+    const child = spawn(opener, args, { detached: true, stdio: 'ignore' });
+    child.on('error', () => console.log(`open this in a browser: ${url}`));
+    child.unref();
+  } catch {
+    console.log(`open this in a browser: ${url}`);
+  }
+}
+
+async function applyScreenOptions(kind, raw) {
+  const status = await cmd('screen_status');
+  if (!status.running) throw new Error('screen sharing is not running');
+  const next = {
+    width: status.width || state.screen.width,
+    fps: status.fps || state.screen.fps,
+    quality: status.quality || state.screen.quality,
+  };
+  if (kind === 'resolution') next.width = Number(raw);
+  else if (kind === 'fps') next.fps = Number(raw);
+  else {
+    const levels = { low: 45, medium: 70, high: 90 };
+    next.quality = levels[raw] || Number(raw);
+  }
+  const result = await cmd('screen_options', next);
+  state.screen = { width: result.width, fps: result.fps, quality: result.quality };
+  ok(`screen is now ${result.width}px · ${result.fps} fps · quality ${result.quality}`);
+}
+
+function resolvePath(arg) {
+  if (!arg || arg === '.') return state.cwd;
+  if (arg === '~') return ROOT;
+  if (arg === '..') return state.cwd === ROOT ? ROOT : path.posix.dirname(state.cwd);
+  if (arg.startsWith('/')) return arg;
+  if (arg.startsWith('./')) return `${state.cwd}/${arg.slice(2)}`;
+  if (state.lastListing) {
+    const match = [...state.lastListing.dirs, ...state.lastListing.files].find((e) => e.name === arg);
+    if (match) return match.path;
+  }
+  return `${state.cwd}/${arg}`;
+}
+
+function printHelp() {
+  console.log(`PhoneLink v2 CLI
+
+  Server: http://${HARDCODED_HOST}:${HARDCODED_PORT} (hardcoded)
+
+  Flags:
+    --host <host>   relay host (default ${HARDCODED_HOST})
+    --port <port> / -p   relay port (default ${HARDCODED_PORT})
+    --tls           use HTTPS/WSS
+    --token <jwt>   auth token (overrides saved session)
+    --email <e> / --password <p>   login credentials
+    --device <id> / -d   active device id
+    --json          machine-readable output
+    --help / -h     show help
+
+  Commands:
+    login <email> <pw>   sign in and save session token
+    logout               clear saved session — login again to continue
+    devices              list managed devices
+    use <deviceId>       select active device
+    status, ping, info, battery, grants, system, storage, memory, display, network
+    locate [last|live|history]
+    lock, shutdown, set-pin <pin>, password-rules <minLen> [numeric|alphanumeric], wipe <adminPw>
+    wake, ring, stop, clip [text], toast <msg>, open <url>
+    screen <open|start|stop|status|screenshot|resolution|fps|quality>
+    tap <x> <y>, swipe <x1> <y1> <x2> <y2>, type <text>, search <text>, key <name|code>
+    ls, cd, pwd, cat, download, upload, mkdir, rm, mv`);
+}
+
+function makeRl() {
+  return readline.createInterface({ input: process.stdin, output: process.stdout, prompt: '' });
+}
+
+async function runLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  const [raw, ...args] = trimmed.split(/\s+/);
+  const name = (ALIASES[raw] || raw).toLowerCase();
+  if (name === 'exit') {
+    state.closing = true;
+    rl.close();
+    process.exit(0);
+  }
+  const handler = handlers[name];
+  if (!handler) {
+    fail(`unknown command: ${raw} (try "help")`);
+    return;
+  }
+  try {
+    await handler(args);
+  } catch (e) {
+    fail(`${name}: ${e.message}`);
+  }
+}
+
+function prompt() {
+  const link = state.phone ? `${C.green}online${C.reset}` : `${C.dim}offline${C.reset}`;
+  process.stdout.write(`${link} ${C.blue}${state.cwd}${C.reset} ${C.bold}$${C.reset} `);
+}
+
+let rl;
+
+async function interactive() {
+  rl = makeRl();
+  prompt();
+  rl.on('line', (line) => {
+    void (async () => {
+      await runLine(line);
+      if (!state.closing) prompt();
+    })();
+  });
+  rl.on('SIGINT', () => process.exit(0));
+}
+
+async function oneShotRun() {
+  const [name, ...rest] = commandArgs;
+  const resolved = ALIASES[name.toLowerCase()] || name.toLowerCase();
+  const handler = handlers[resolved];
+  if (!handler) {
+    fail(`unknown command: ${name}`);
+    process.exit(2);
+  }
+  try {
+    await handler(rest);
+    process.exit(0);
+  } catch (e) {
+    fail(`${resolved}: ${e.message}`);
+    process.exit(1);
+  }
+}
+
+(async () => {
+  try {
+    if (oneShot && commandArgs[0]?.toLowerCase() === 'login') {
+      await handlers.login(commandArgs.slice(1));
+      process.exit(0);
+    }
+
+    const session = loadSession();
+    if (!opts.token && opts.email && opts.password) {
+      const res = await httpRequest('POST', '/api/auth/login', { email: opts.email, password: opts.password }, '');
+      opts.token = res.token;
+    } else if (!opts.token && session.token) {
+      opts.token = session.token;
+    }
+    if (!state.activeDeviceId && session.deviceId) {
+      state.activeDeviceId = session.deviceId;
+    }
+
+    if (!opts.token) {
+      throw new Error('authentication required — run "phonelink login <email> <password>" or pass --token');
+    }
+
+    await connect();
+    await waitSnapshot();
+
+    if (oneShot) await oneShotRun();
+    else {
+      console.log(`${C.dim}PhoneLink v2 CLI (${state.user?.email || 'admin'}) — ${opts.host}:${opts.port}${C.reset}`);
+      await interactive();
+    }
+  } catch (e) {
+    fail(e.message);
+    process.exit(1);
+  }
+})();

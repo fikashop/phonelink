@@ -1,0 +1,105 @@
+'use strict';
+
+const env = require('../config/env');
+const { hashPassword, verifyPassword } = require('../auth/password');
+const { signJwt } = require('../auth/jwt');
+const { sendJson, parseJsonBody, requireAuth } = require('../auth/middleware');
+const usersRepo = require('../db/repositories/usersRepo');
+
+async function handleAuthRoutes(req, res, urlPath) {
+  if (req.method === 'POST' && urlPath === '/api/auth/register') {
+    if (!env.ALLOW_OPEN_REGISTER) {
+      sendJson(res, 403, { error: 'registration is disabled by server policy' });
+      return true;
+    }
+    const body = await parseJsonBody(req);
+    const email = String(body.email || '').trim().toLowerCase();
+    const name = String(body.name || '').trim();
+    const password = String(body.password || '');
+
+    if (!email || !email.includes('@')) {
+      sendJson(res, 400, { error: 'valid email is required' });
+      return true;
+    }
+    if (email === env.TOP_ADMIN_EMAIL.toLowerCase()) {
+      sendJson(res, 403, { error: 'this email is reserved for the top administrator' });
+      return true;
+    }
+    if (password.length < 6) {
+      sendJson(res, 400, { error: 'password must be at least 6 characters' });
+      return true;
+    }
+    if (usersRepo.findByEmail(email)) {
+      sendJson(res, 409, { error: 'an account with this email already exists' });
+      return true;
+    }
+
+    const user = usersRepo.createUser({
+      email,
+      name: name || email.split('@')[0],
+      passwordHash: hashPassword(password),
+      role: 'admin',
+    });
+    usersRepo.updateLastLogin(user.id);
+    const token = signJwt({ sub: user.id, role: user.role, email: user.email });
+    sendJson(res, 201, { user: usersRepo.sanitizeUser(user), token });
+    return true;
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/auth/login') {
+    const body = await parseJsonBody(req);
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    const user = usersRepo.findByEmail(email);
+    if (!user || !verifyPassword(password, user.password_hash)) {
+      sendJson(res, 401, { error: 'invalid email or password' });
+      return true;
+    }
+    if (!user.is_active) {
+      sendJson(res, 403, { error: 'this account has been suspended' });
+      return true;
+    }
+    usersRepo.updateLastLogin(user.id);
+    const token = signJwt({ sub: user.id, role: user.role, email: user.email });
+    sendJson(res, 200, {
+      user: usersRepo.sanitizeUser(user),
+      token,
+      isTopAdmin: user.role === 'top_admin',
+      email: user.email,
+    });
+    return true;
+  }
+
+  if (req.method === 'GET' && urlPath === '/api/auth/me') {
+    const user = requireAuth(req, res);
+    if (!user) return true;
+    sendJson(res, 200, {
+      ...usersRepo.sanitizeUser(user),
+      isTopAdmin: user.role === 'top_admin',
+    });
+    return true;
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/auth/change-password') {
+    const user = requireAuth(req, res);
+    if (!user) return true;
+    const body = await parseJsonBody(req);
+    const currentPassword = String(body.currentPassword || '');
+    const newPassword = String(body.newPassword || '');
+    if (!verifyPassword(currentPassword, user.password_hash)) {
+      sendJson(res, 401, { error: 'current password is incorrect' });
+      return true;
+    }
+    if (newPassword.length < 6) {
+      sendJson(res, 400, { error: 'new password must be at least 6 characters' });
+      return true;
+    }
+    usersRepo.updatePassword(user.id, hashPassword(newPassword));
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  return false;
+}
+
+module.exports = { handleAuthRoutes };

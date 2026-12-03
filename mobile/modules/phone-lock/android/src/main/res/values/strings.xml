@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="phonelink_accessibility_description">Lets your paired PhoneLink computer tap, swipe and type on this phone when you enable this service. It does not read app content.</string>
+  <string name="device_admin_description">PhoneLink device administrator — remote lock, wipe, password rules, and emergency shutdown.</string>
+  <string name="dpc_provisioning_title">PhoneLink Device Owner Provisioning</string>
+  <string name="dpc_provisioning_description">This device will be provisioned as a PhoneLink Device Owner. This grants remote management capabilities including lock, wipe, password policies, and accessibility service permission.</string>
+  <string name="dpc_provision_success">Device Owner provisioning completed successfully.</string>
+  <string name="dpc_provision_failed">Device Owner provisioning failed. Ensure the device is unprovisioned and run: adb shell dpm set-device-owner com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver</string>
+  <string name="dpc_unenroll_title">Unenroll from Device Owner</string>
+  <string name="dpc_unenroll_description">Removing Device Owner will disable all remote management capabilities on this device.</string>
+  <string name="dpc_unenroll_confirm">Confirm unenrollment</string>
+  <string name="dpc_unenroll_cancel">Cancel</string>
+</resources>

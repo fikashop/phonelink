@@ -1,0 +1,26 @@
+# Deploy configuration - ignore ALL .env files
+
+# Environment files with secrets
+*.env
+!*.env.example
+!backend.env.example
+
+# Server certificates and keys
+*.pem
+*.key
+*.crt
+*.cer
+*.pfx
+*.p12
+
+# Systemd private data
+*secret*
+*password*
+
+# Nginx SSL certificates
+ssl/
+certs/
+
+# Backup files
+*.backup
+*.bak

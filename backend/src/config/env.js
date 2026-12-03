@@ -1,0 +1,60 @@
+'use strict';
+
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT_DIR = path.resolve(__dirname, '..', '..');
+const DEFAULT_DATA_DIR = path.join(ROOT_DIR, 'data');
+
+const DB_PATH = process.env.PHONELINK_DB_PATH
+  ? path.resolve(process.env.PHONELINK_DB_PATH)
+  : path.join(DEFAULT_DATA_DIR, 'phonelink.db');
+
+const DATA_DIR = DB_PATH === ':memory:' ? DEFAULT_DATA_DIR : path.dirname(DB_PATH);
+
+function ensureDir(dir) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
+  }
+}
+
+function loadOrCreateSecret() {
+  if (process.env.PHONELINK_JWT_SECRET) {
+    return process.env.PHONELINK_JWT_SECRET;
+  }
+  ensureDir(DATA_DIR);
+  const secretFile = path.join(DATA_DIR, '.jwt_secret');
+  if (fs.existsSync(secretFile)) {
+    const existing = fs.readFileSync(secretFile, 'utf8').trim();
+    if (existing.length >= 32) return existing;
+  }
+  const generated = crypto.randomBytes(48).toString('hex');
+  fs.writeFileSync(secretFile, generated + '\n', { mode: 0o600 });
+  return generated;
+}
+
+module.exports = {
+  PORT: Number(process.argv[2]) || Number(process.env.PHONELINK_PORT) || 7842,
+  HOST: (process.env.PHONELINK_BIND || '').trim() || '0.0.0.0',
+  WEB_DIR: path.resolve(process.env.PHONELINK_WEB_DIR || path.join(ROOT_DIR, '..', 'web')),
+  SERVE_WEB: process.env.PHONELINK_SERVE_WEB !== '0',
+  DASHBOARD_URL: (process.env.PHONELINK_DASHBOARD_URL || '').trim().replace(/\/+$/, ''),
+  QR_HOST: (process.env.PHONELINK_QR_HOST || '').trim(),
+  QR_PORT: Number(process.env.PHONELINK_QR_PORT) || Number(process.argv[2]) || Number(process.env.PHONELINK_PORT) || 7842,
+  DB_PATH,
+  DATA_DIR,
+  JWT_SECRET: loadOrCreateSecret(),
+  JWT_TTL_SECONDS: Number(process.env.PHONELINK_JWT_TTL) || 60 * 60 * 24 * 30,
+  PAIRING_TTL_MS: Number(process.env.PHONELINK_PAIRING_TTL_MS) || 10 * 60 * 1000,
+  TOP_ADMIN_EMAIL: 'stevengiki201@gmail.com',
+  TOP_ADMIN_NAME: process.env.PHONELINK_TOP_ADMIN_NAME || 'Top Admin',
+  TOP_ADMIN_PASSWORD: process.env.PHONELINK_TOP_ADMIN_PASSWORD || '',
+  ALLOW_OPEN_REGISTER: process.env.PHONELINK_ALLOW_REGISTER !== '0',
+  MAX_LOCATIONS_RETAINED: Number(process.env.PHONELINK_MAX_LOCATIONS) || 100,
+  CORS_ORIGIN: (process.env.PHONELINK_CORS_ORIGIN || '*').trim(),
+  RATE_LIMIT_LOGIN: Number(process.env.PHONELINK_RATE_LIMIT_LOGIN) || 20,
+  RATE_LIMIT_PAIRING: Number(process.env.PHONELINK_RATE_LIMIT_PAIRING) || 30,
+  RATE_LIMIT_COMMAND: Number(process.env.PHONELINK_RATE_LIMIT_COMMAND) || 120,
+  ensureDir,
+};

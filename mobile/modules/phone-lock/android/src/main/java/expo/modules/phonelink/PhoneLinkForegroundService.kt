@@ -1,0 +1,595 @@
+package expo.modules.phonelink
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import kotlin.math.min
+
+/**
+ * Persistent foreground service running on registered Client phones.
+ * Maintains a 24/7 WebSocket connection (ws:// or wss://) to the PhoneLink server,
+ * periodically reports background location & telemetry, and executes Admin/Top-Admin
+ * commands even when the UI is closed or the device reboots.
+ */
+class PhoneLinkForegroundService : Service() {
+  companion object {
+    const val ACTION_START = "expo.modules.phonelink.START_CLIENT_SERVICE"
+    const val ACTION_STOP = "expo.modules.phonelink.STOP_CLIENT_SERVICE"
+    const val ACTION_RECONNECT = "expo.modules.phonelink.RECONNECT_CLIENT_SERVICE"
+
+    private const val CHANNEL_ID = "phonelink_client_bg"
+    private const val NOTIFICATION_ID = 4202
+    private const val STATUS_INTERVAL_MS = 60_000L
+    private const val LOCATION_INTERVAL_MS = 5 * 60_000L
+
+    @Volatile var running = false
+      private set
+
+    @Volatile var wsConnected = false
+      private set
+
+    @Volatile var lastError: String? = null
+      private set
+
+    @Volatile var lastConnectedAt: Long = 0L
+      private set
+  }
+
+  private var workerThread: HandlerThread? = null
+  private var workerHandler: Handler? = null
+  private var wakeLock: PowerManager.WakeLock? = null
+  private var socket: WebSocket? = null
+  private var reconnectAttempts = 0
+  private var reconnectScheduled = false
+  private var shuttingDown = false
+  private var connectivityManager: ConnectivityManager? = null
+  private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+  private val httpClient = OkHttpClient.Builder()
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(0, TimeUnit.SECONDS)   // no read timeout — server sends pings to keep alive
+    .build()
+
+  private val statusRunnable = object : Runnable {
+    override fun run() {
+      if (shuttingDown) return
+      sendStatus()
+      workerHandler?.postDelayed(this, STATUS_INTERVAL_MS)
+    }
+  }
+
+  private val locationRunnable = object : Runnable {
+    override fun run() {
+      if (shuttingDown) return
+      pushBackgroundLocation()
+      workerHandler?.postDelayed(this, LOCATION_INTERVAL_MS)
+    }
+  }
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onCreate() {
+    super.onCreate()
+    workerThread = HandlerThread("PhoneLinkClientBg").also { it.start() }
+    workerHandler = Handler(workerThread!!.looper)
+    acquireWakeLock()
+    setupNetworkMonitoring()
+  }
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (intent?.action == ACTION_STOP) {
+      shuttingDown = true
+      stopSelf()
+      return START_NOT_STICKY
+    }
+
+    createNotificationChannel()
+    startInForeground()
+    running = true
+
+    if (intent?.action == ACTION_RECONNECT) {
+      workerHandler?.post {
+        closeSocket()
+        reconnectAttempts = 0
+        connectSocket()
+      }
+    } else if (socket == null) {
+      workerHandler?.post { connectSocket() }
+    }
+
+    workerHandler?.removeCallbacks(statusRunnable)
+    workerHandler?.removeCallbacks(locationRunnable)
+    workerHandler?.postDelayed(statusRunnable, STATUS_INTERVAL_MS)
+    workerHandler?.postDelayed(locationRunnable, 10_000L)
+
+    return START_STICKY
+  }
+
+  override fun onDestroy() {
+    shuttingDown = true
+    running = false
+    wsConnected = false
+    workerHandler?.removeCallbacksAndMessages(null)
+    closeSocket()
+    workerThread?.quitSafely()
+    workerThread = null
+    workerHandler = null
+    releaseWakeLock()
+    teardownNetworkMonitoring()
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    super.onDestroy()
+  }
+
+  private fun acquireWakeLock() {
+    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PhoneLink:ClientService").apply {
+      setReferenceCounted(false)
+      acquire()
+    }
+  }
+
+  private fun releaseWakeLock() {
+    runCatching {
+      if (wakeLock?.isHeld == true) wakeLock?.release()
+    }
+    wakeLock = null
+  }
+
+  private fun readConfig(): Pair<String, String>? {
+    val prefs = getSharedPreferences(DeviceOperations.PREFS_NAME, Context.MODE_PRIVATE)
+    val role = prefs.getString(DeviceOperations.KEY_ROLE, null)
+    val wsUrl = prefs.getString(DeviceOperations.KEY_WS_URL, null)
+    val token = prefs.getString(DeviceOperations.KEY_DEVICE_TOKEN, null)
+    if (role != "client" || wsUrl.isNullOrBlank() || token.isNullOrBlank()) return null
+    return wsUrl to token
+  }
+
+  private fun connectSocket() {
+    if (shuttingDown) return
+    if (wsConnected && socket != null) return  // already connected — don't open a duplicate
+    val cfg = readConfig() ?: run {
+      lastError = "Not paired as client"
+      return
+    }
+    val (wsUrl, token) = cfg
+    val sep = if (wsUrl.contains("?")) "&" else "?"
+    val fullUrl = "$wsUrl${sep}token=$token"
+
+    // Only close an existing socket if it is still open — don't close one that
+    // already failed, as that would re-trigger onClosed → scheduleReconnect loop.
+    val existing = socket
+    if (existing != null) {
+      socket = null
+      wsConnected = false
+      runCatching { existing.close(1000, "reconnect") }
+    }
+
+    val request = Request.Builder().url(fullUrl).build()
+    socket = httpClient.newWebSocket(request, object : WebSocketListener() {
+      override fun onOpen(webSocket: WebSocket, response: Response) {
+        reconnectAttempts = 0
+        wsConnected = true
+        lastError = null
+        lastConnectedAt = System.currentTimeMillis()
+        sendHello(webSocket)
+      }
+
+      override fun onMessage(webSocket: WebSocket, text: String) {
+        workerHandler?.post { handleMessage(webSocket, text) }
+      }
+
+      override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        if (socket === webSocket) {
+          socket = null
+          wsConnected = false
+          lastError = t.message ?: "connection failed"
+          scheduleReconnect()
+        }
+      }
+
+      override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        if (socket === webSocket) {
+          socket = null
+          wsConnected = false
+          if (code == 4001) {
+            lastError = "Device unpaired by administrator"
+            return
+          }
+          scheduleReconnect()
+        }
+      }
+    })
+  }
+
+  private fun scheduleReconnect() {
+    if (shuttingDown || reconnectScheduled) return
+    reconnectScheduled = true
+    val delayMs = min(5000L * (1L shl min(reconnectAttempts, 4)), 30_000L)
+    reconnectAttempts += 1
+    workerHandler?.postDelayed({
+      reconnectScheduled = false
+      if (!shuttingDown) connectSocket()
+    }, delayMs)
+  }
+
+  private fun closeSocket() {
+    wsConnected = false
+    runCatching { socket?.close(1000, "reconnect") }
+    socket = null
+  }
+
+  /** Reconnect immediately when the device regains network (e.g. Wi-Fi <-> mobile roaming across networks). */
+  private fun setupNetworkMonitoring() {
+    connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+    networkCallback = object : ConnectivityManager.NetworkCallback() {
+      override fun onAvailable(network: Network) {
+        super.onAvailable(network)
+        // Only reconnect if we have an actual transport capable of reaching the server.
+        val caps = connectivityManager?.getNetworkCapabilities(network)
+        val hasTransport = caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+          caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+          caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+          caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+        if (!hasTransport) return
+        workerHandler?.post { closeSocket(); reconnectAttempts = 0; connectSocket() }
+      }
+    }
+    val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+    networkCallback?.let { cb ->
+      runCatching { connectivityManager?.registerNetworkCallback(request, cb) }
+    }
+  }
+
+  private fun teardownNetworkMonitoring() {
+    networkCallback?.let { connectivityManager?.unregisterNetworkCallback(it) }
+    networkCallback = null
+    connectivityManager = null
+  }
+
+  private fun sendHello(ws: WebSocket) {
+    val power = DeviceOperations.powerStatus(this)
+    val net = DeviceOperations.networkInfo(this)
+    val ipList = (net["ip"] as? List<*>)?.firstOrNull()?.toString()
+    val device = mapOf(
+      "name" to Build.MODEL,
+      "model" to Build.MODEL,
+      "brand" to Build.BRAND,
+      "os" to "Android",
+      "osVersion" to Build.VERSION.RELEASE,
+      "sdk" to Build.VERSION.SDK_INT
+    )
+    val battery = mapOf(
+      "level" to power["level"],
+      "charging" to power["charging"],
+      "lowPower" to power["powerSave"]
+    )
+    val payload = JSONObject()
+      .put("t", "hello")
+      .put("device", DeviceOperations.toJson(device))
+      .put("ip", ipList ?: JSONObject.NULL)
+      .put("battery", DeviceOperations.toJson(battery))
+      .put("network", DeviceOperations.toJson(net))
+      .put("grants", DeviceOperations.toJson(DeviceOperations.grantsMap(this)))
+      .toString()
+    ws.send(payload)
+  }
+
+  private fun sendStatus() {
+    val ws = socket ?: return
+    val power = DeviceOperations.powerStatus(this)
+    val net = DeviceOperations.networkInfo(this)
+    val ipList = (net["ip"] as? List<*>)?.firstOrNull()?.toString()
+    val battery = mapOf(
+      "level" to power["level"],
+      "charging" to power["charging"],
+      "lowPower" to power["powerSave"]
+    )
+    val payload = JSONObject()
+      .put("t", "status")
+      .put("ip", ipList ?: JSONObject.NULL)
+      .put("battery", DeviceOperations.toJson(battery))
+      .put("network", DeviceOperations.toJson(net))
+      .put("grants", DeviceOperations.toJson(DeviceOperations.grantsMap(this)))
+      .put("at", System.currentTimeMillis())
+      .toString()
+    ws.send(payload)
+  }
+
+  private fun pushBackgroundLocation() {
+    val ws = socket ?: return
+    if (!DeviceOperations.hasLocationPermission(this)) return
+    runCatching {
+      val loc = DeviceOperations.getLocation(this, "current").toMutableMap()
+      loc["source"] = "background"
+      val payload = JSONObject()
+        .put("t", "location")
+        .put("location", DeviceOperations.toJson(loc))
+        .toString()
+      ws.send(payload)
+    }
+  }
+
+  private fun handleMessage(ws: WebSocket, raw: String) {
+    val msg = try {
+      JSONObject(raw)
+    } catch (_: Exception) {
+      return
+    }
+    val type = msg.optString("t")
+    if (type == "unpaired") {
+      getSharedPreferences(DeviceOperations.PREFS_NAME, Context.MODE_PRIVATE).edit()
+        .remove(DeviceOperations.KEY_DEVICE_TOKEN)
+        .putBoolean(DeviceOperations.KEY_REGISTERED, false)
+        .apply()
+      stopSelf()
+      return
+    }
+    if (type != "cmd") return
+
+    val id = msg.optInt("id", 0)
+    val cmd = msg.optString("cmd")
+    val args = msg.optJSONObject("args") ?: JSONObject()
+
+    try {
+      val data = executeCommand(cmd, args)
+      ws.send(
+        JSONObject()
+          .put("t", "res")
+          .put("id", id)
+          .put("cmd", cmd)
+          .put("ok", true)
+          .put("data", DeviceOperations.toJson(data))
+          .toString()
+      )
+    } catch (e: Exception) {
+      Log.w("PhoneLinkBg", "command $cmd failed", e)
+      ws.send(
+        JSONObject()
+          .put("t", "res")
+          .put("id", id)
+          .put("cmd", cmd)
+          .put("ok", false)
+          .put("err", e.message ?: "command failed")
+          .toString()
+      )
+    }
+  }
+
+  private fun executeCommand(cmd: String, args: JSONObject): Any? = when (cmd) {
+    "ping" -> mapOf("pong" to System.currentTimeMillis())
+    "info" -> {
+      val sys = DeviceOperations.systemInfo(this)
+      val net = DeviceOperations.networkInfo(this)
+      val ip = (net["ip"] as? List<*>)?.firstOrNull()?.toString()
+      val dpc = DeviceOperations.dpcController(this)
+      sys + mapOf(
+        "name" to Build.MODEL,
+        "ip" to ip,
+        "admin" to DeviceOperations.isAdminActive(this),
+        "deviceOwner" to dpc.isDeviceOwner(),
+        "storage" to DeviceOperations.hasStorageAccess(this),
+        "dpcProvisioned" to DeviceOperations.isDpcProvisioned(this),
+        "accessibilityPermitted" to dpc.isAccessibilityPermitted()
+      )
+    }
+    "battery" -> {
+      val p = DeviceOperations.powerStatus(this)
+      p + mapOf("lowPower" to p["powerSave"])
+    }
+    "power", "power_status" -> DeviceOperations.powerStatus(this)
+    "wake" -> DeviceOperations.wakeScreen(this)
+    "storage" -> DeviceOperations.systemInfo(this)["storage"]
+    "memory" -> {
+      val sys = DeviceOperations.systemInfo(this)
+      mapOf("total" to sys["ramTotal"], "available" to sys["ramAvail"], "lowMemory" to sys["lowMemory"])
+    }
+    "display" -> DeviceOperations.systemInfo(this)["display"]
+    "network" -> DeviceOperations.networkInfo(this)
+    "uptime" -> mapOf("uptimeMs" to DeviceOperations.powerStatus(this)["uptimeMs"])
+    "system", "systemInfo" -> DeviceOperations.systemInfo(this) + mapOf(
+      "battery" to DeviceOperations.powerStatus(this),
+      "network" to DeviceOperations.networkInfo(this)
+    )
+    "locate" -> DeviceOperations.getLocation(this, args.optString("mode", "current"))
+    "admin_status" -> DeviceOperations.grantsMap(this)
+    "lock" -> mapOf("result" to DeviceOperations.lockScreen(this))
+    "wipe_data" -> DeviceOperations.wipeDevice(this, args.optBoolean("wipeExternal", false))
+    "set_password_rules" -> DeviceOperations.setPasswordRules(
+      this,
+      args.optInt("minLength", 6),
+      args.optBoolean("pinOnly", true),
+      args.optInt("minNumeric", 4)
+    )
+    "set_lock_password" -> DeviceOperations.setLockPassword(this, args.optString("password", ""))
+    "shutdown" -> DeviceOperations.shutdownDevice(this)
+    "toast" -> DeviceOperations.showToast(this, args.optString("message", ""))
+    "vibrate" -> DeviceOperations.vibrateStart(this)
+    "vibrate_stop" -> DeviceOperations.vibrateStop(this)
+    "clipboard_get" -> DeviceOperations.clipboardGet(this)
+    "clipboard_set" -> DeviceOperations.clipboardSet(this, args.optString("text", ""))
+    "open_url" -> DeviceOperations.openUrl(this, args.optString("url", ""))
+    "fs_list" -> DeviceOperations.fsList(args.optString("path", ""))
+    "fs_stat" -> DeviceOperations.fsStat(args.optString("path", ""))
+    "fs_read" -> DeviceOperations.fsRead(args.optString("path", ""), args.optInt("maxBytes", 512 * 1024))
+    "fs_chunk" -> DeviceOperations.fsChunk(args.optString("path", ""), args.optLong("start", 0L), args.optInt("length", 512 * 1024))
+    "fs_write" -> DeviceOperations.fsWrite(args.optString("path", ""), args.optString("b64", ""), args.optBoolean("append", false))
+    "fs_mkdir" -> DeviceOperations.fsMkdir(args.optString("path", ""))
+    "fs_delete" -> DeviceOperations.fsDelete(args.optString("path", ""))
+    "fs_rename" -> DeviceOperations.fsRename(args.optString("path", ""), args.optString("newName", ""))
+    "accessibility_status" -> mapOf("active" to PhoneLinkAccessibilityService.isActive())
+    "tap" -> {
+      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      val x = args.optDouble("x")
+      val y = args.optDouble("y")
+      val norm = args.optBoolean("normalized", false)
+      val m = svc.resources.displayMetrics
+      val nx = if (norm) x.toFloat() else (x / m.widthPixels).toFloat()
+      val ny = if (norm) y.toFloat() else (y / m.heightPixels).toFloat()
+      mapOf("ok" to svc.tap(nx, ny))
+    }
+    "swipe" -> {
+      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      val norm = args.optBoolean("normalized", false)
+      val m = svc.resources.displayMetrics
+      val sx = if (norm) args.optDouble("x1").toFloat() else (args.optDouble("x1") / m.widthPixels).toFloat()
+      val sy = if (norm) args.optDouble("y1").toFloat() else (args.optDouble("y1") / m.heightPixels).toFloat()
+      val ex = if (norm) args.optDouble("x2").toFloat() else (args.optDouble("x2") / m.widthPixels).toFloat()
+      val ey = if (norm) args.optDouble("y2").toFloat() else (args.optDouble("y2") / m.heightPixels).toFloat()
+      mapOf("ok" to svc.swipe(sx, sy, ex, ey, args.optLong("durationMs", 300L)))
+    }
+    "scroll" -> {
+      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      val norm = args.optBoolean("normalized", false)
+      val m = svc.resources.displayMetrics
+      val nx = if (norm) args.optDouble("x").toFloat() else (args.optDouble("x") / m.widthPixels).toFloat()
+      val ny = if (norm) args.optDouble("y").toFloat() else (args.optDouble("y") / m.heightPixels).toFloat()
+      mapOf("ok" to svc.scroll(nx, ny, args.optInt("direction", -1)))
+    }
+    "key" -> {
+      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      mapOf("ok" to svc.globalAction(args.optString("name", "")))
+    }
+    "key_code" -> {
+      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      mapOf("ok" to svc.pressKeyCode(args.optInt("code", 0)))
+    }
+    "text" -> {
+      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      mapOf("ok" to svc.typeText(args.optString("text", "")))
+    }
+    "search" -> {
+      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      mapOf("ok" to svc.typeIntoSearch(args.optString("text", "")))
+    }
+    "screen_status" -> mapOf(
+      "running" to ScreenCaptureService.running,
+      "width" to ScreenCaptureService.captureWidth,
+      "height" to ScreenCaptureService.captureHeight,
+      "screenWidth" to ScreenCaptureService.screenWidth,
+      "screenHeight" to ScreenCaptureService.screenHeight,
+      "fps" to ScreenCaptureService.targetFps,
+      "quality" to ScreenCaptureService.jpegQuality,
+      "audio" to ScreenCaptureService.audioStatus(),
+      "accessibility" to PhoneLinkAccessibilityService.isActive()
+    )
+    "screen_stop" -> {
+      startService(Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
+      mapOf("result" to "stopped")
+    }
+    "screen_options" -> {
+      val svc = ScreenCaptureService.instance
+      if (svc == null) mapOf("result" to "not-running")
+      else {
+        svc.applyOptions(args.optInt("width", 720), args.optInt("fps", 8), args.optInt("quality", 70))
+        mapOf("result" to "applied", "width" to ScreenCaptureService.captureWidth, "fps" to ScreenCaptureService.targetFps, "quality" to ScreenCaptureService.jpegQuality)
+      }
+    }
+    "screen_start" -> {
+      if (ScreenCaptureService.running) {
+        mapOf("result" to "already-running", "running" to true, "width" to ScreenCaptureService.captureWidth, "fps" to ScreenCaptureService.targetFps)
+      } else {
+        val prefs = getSharedPreferences(DeviceOperations.PREFS_NAME, Context.MODE_PRIVATE)
+        val screenWsUrl = prefs.getString(DeviceOperations.KEY_SCREEN_WS_URL, null).orEmpty()
+        val token = prefs.getString(DeviceOperations.KEY_DEVICE_TOKEN, null).orEmpty()
+        val sep = if (screenWsUrl.contains("?")) "&" else "?"
+        val fullScreenUrl = "$screenWsUrl${sep}token=$token"
+        val promptIntent = Intent(this, ScreenCapturePromptActivity::class.java).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          putExtra(ScreenCapturePromptActivity.EXTRA_WS_URL, fullScreenUrl)
+          putExtra(ScreenCapturePromptActivity.EXTRA_WIDTH, args.optInt("width", 720).coerceIn(240, 2160))
+          putExtra(ScreenCapturePromptActivity.EXTRA_FPS, args.optInt("fps", 8).coerceIn(1, 30))
+          putExtra(ScreenCapturePromptActivity.EXTRA_QUALITY, args.optInt("quality", 70).coerceIn(20, 95))
+          putExtra(ScreenCapturePromptActivity.EXTRA_AUDIO, args.optBoolean("audio", false))
+        }
+        startActivity(promptIntent)
+        mapOf("result" to "prompt-launched", "running" to false)
+      }
+    }
+    // ---------- Device Owner (DPC) commands ----------
+    "dpc_status" -> {
+      val dpc = DeviceOperations.dpcController(this)
+      mapOf(
+        "deviceOwner" to dpc.isDeviceOwner(),
+        "admin" to dpc.isAdminActive(),
+        "provisioned" to DeviceOperations.isDpcProvisioned(this),
+        "accessibilityPermitted" to dpc.isAccessibilityPermitted(),
+        "permittedServices" to dpc.getPermittedAccessibilityServices(),
+        "recoveryToken" to DeviceOperations.getDpcRecoveryToken(this),
+        "provisionCommand" to dpc.getProvisionCommand()
+      )
+    }
+    "dpc_provision_command" -> mapOf("command" to DeviceOperations.dpcController(this).getProvisionCommand())
+    "dpc_permit_accessibility" -> DeviceOperations.setPermittedAccessibilityServices(this, args.optBoolean("enable", true))
+    "dpc_accessibility_status" -> mapOf("permitted" to DeviceOperations.isAccessibilityPermitted(this), "active" to PhoneLinkAccessibilityService.isActive())
+    "dpc_apply_restrictions" -> DeviceOperations.applyDeviceOwnerRestrictions(this)
+    "dpc_clear_restrictions" -> DeviceOperations.clearDeviceOwnerRestrictions(this)
+    "dpc_unenroll" -> DeviceOperations.unenrollDeviceOwner(this, args.optString("recoveryToken", ""))
+    "dpc_audit_logs" -> mapOf("logs" to DeviceOperations.getAuditLog(this))
+    "dpc_set_password_complexity" -> DeviceOperations.dpcController(this).setPasswordComplexity(args.optInt("complexity", 2))
+    "dpc_set_min_password_length" -> DeviceOperations.dpcController(this).setMinimumPasswordLength(args.optInt("length", 6))
+    else -> throw IllegalArgumentException("unknown command: $cmd")
+  }
+
+  private fun startInForeground() {
+    val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+    val contentIntent = launchIntent?.let {
+      PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+    val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Notification.Builder(this, CHANNEL_ID)
+    } else {
+      @Suppress("DEPRECATION")
+      Notification.Builder(this)
+    }
+    val notification = builder
+      .setContentTitle("Clock Sync Active")
+      .setContentText("Background system service running")
+      .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+      .setOngoing(true)
+      .apply { if (contentIntent != null) setContentIntent(contentIntent) }
+      .build()
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val types = if (DeviceOperations.hasLocationPermission(this)) {
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+      } else {
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+      }
+      startForeground(NOTIFICATION_ID, notification, types)
+    } else {
+      startForeground(NOTIFICATION_ID, notification)
+    }
+  }
+
+  private fun createNotificationChannel() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+      manager.createNotificationChannel(
+        NotificationChannel(CHANNEL_ID, "Background Sync Service", NotificationManager.IMPORTANCE_LOW)
+      )
+    }
+  }
+}

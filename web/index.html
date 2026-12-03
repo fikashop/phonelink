@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PhoneLink v2</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="login-screen" class="screen hidden">
+    <div class="login-card">
+      <div class="brand">Phone<span>Link</span></div>
+      <h2>Administrator Sign In</h2>
+      <form id="login-form">
+        <div class="field">
+          <label for="login-email">Email</label>
+          <input type="email" id="login-email" required autocomplete="email" />
+        </div>
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input type="password" id="login-password" required autocomplete="current-password" />
+        </div>
+        <button type="submit" class="primary">Sign In</button>
+      </form>
+      <p class="small dim" id="login-error"></p>
+      <p class="small dim">Top Admin: stevengiki201@gmail.com</p>
+    </div>
+  </div>
+
+  <div id="app-screen" class="screen hidden">
+    <header>
+      <div class="brand">Phone<span>Link</span></div>
+      <div class="header-right">
+        <select id="device-selector" class="device-selector" disabled>
+          <option value="">Select a device…</option>
+        </select>
+        <span id="user-email" class="user-email"></span>
+        <button id="btn-logout" class="ghost" title="Sign out">Logout</button>
+      </div>
+    </header>
+
+    <div class="main-container">
+      <aside id="device-sidebar" class="sidebar">
+        <div class="sidebar-header">Managed Devices</div>
+        <div id="device-list" class="device-list"></div>
+        <div class="sidebar-footer">
+          <button id="btn-add-device" class="primary full-width">+ Link Phone (Scan QR)</button>
+          <div id="link-token-section" style="margin-top:10px;">
+            <div id="link-token-toggle-row" style="display:flex;align-items:center;gap:6px;">
+              <button id="btn-link-token-toggle" class="ghost full-width" style="font-size:12px;">Link by Token…</button>
+            </div>
+            <div id="link-token-form" class="hidden" style="margin-top:8px;">
+              <div class="field" style="margin-bottom:6px;">
+                <label for="link-token-input" style="font-size:12px;color:var(--dim);">Pairing Token</label>
+                <input type="text" id="link-token-input" placeholder="Paste pairing token…" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="field" style="margin-bottom:6px;">
+                <label for="link-token-alias" style="font-size:12px;color:var(--dim);">Device Alias (optional)</label>
+                <input type="text" id="link-token-alias" placeholder="e.g. My Phone" />
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button id="btn-link-token-submit" class="primary" style="flex:1;">Link</button>
+                <button id="btn-link-token-cancel" class="ghost">Cancel</button>
+              </div>
+              <p id="link-token-error" class="small" style="color:var(--err);min-height:16px;margin:6px 0 0;"></p>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <main id="main-content" class="main-content">
+        <div id="no-device-selected" class="empty-state">
+          <p>Select a device from the sidebar to begin.</p>
+        </div>
+
+        <section id="device-tabs" class="device-tabs hidden">
+          <nav class="tab-nav">
+            <button data-tab="overview" class="tab active">Overview</button>
+            <button data-tab="files" class="tab">Files</button>
+            <button data-tab="location" class="tab">Location</button>
+            <button data-tab="mirror" class="tab">Screen</button>
+            <button data-tab="security" class="tab">Security</button>
+            <button data-tab="logs" class="tab">Logs</button>
+          </nav>
+
+          <div id="tab-overview" class="tab-pane active">
+            <div class="cards">
+              <div class="card">
+                <h3>Device Info</h3>
+                <div id="overview-info" class="small dim">--</div>
+              </div>
+              <div class="card">
+                <h3>Battery</h3>
+                <div class="battery-row">
+                  <div class="battery-track"><div id="overview-battery-fill" class="battery-fill"></div></div>
+                  <span id="overview-battery-info" class="small">--</span>
+                </div>
+                <button id="overview-refresh-battery" class="ghost">Refresh</button>
+              </div>
+              <div class="card">
+                <h3>Grants Status</h3>
+                <div id="overview-grants" class="small dim">--</div>
+              </div>
+              <div class="card">
+                <h3>Quick Actions</h3>
+                <div class="row">
+                  <button id="overview-lock" class="danger-btn">Lock Screen</button>
+                  <button id="overview-wake" class="ghost">Wake</button>
+                  <button id="overview-ring" class="ghost">Ring</button>
+                  <button id="overview-ring-stop" class="ghost">Stop Ring</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="tab-files" class="tab-pane hidden">
+            <div class="files-toolbar">
+              <button id="files-up" class="ghost" title="Parent folder">Up</button>
+              <div id="files-breadcrumbs" class="crumbs"></div>
+              <div class="spacer"></div>
+              <button id="files-refresh" class="ghost">Refresh</button>
+              <button id="files-mkdir" class="ghost">New folder</button>
+              <button id="files-upload" class="primary">Upload to phone</button>
+              <input type="file" id="files-input" multiple hidden />
+            </div>
+            <div id="files-status" class="small dim"></div>
+            <table id="files-table">
+              <thead>
+                <tr><th>Name</th><th>Size</th><th>Modified</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="files-body"></tbody>
+            </table>
+            <div id="files-empty" class="empty hidden">no device selected</div>
+          </div>
+
+          <div id="tab-location" class="tab-pane hidden">
+            <div class="files-toolbar">
+              <button id="locate-current" class="primary">Track Current Location</button>
+              <button id="locate-refresh" class="ghost">Refresh Last 5</button>
+              <span class="spacer"></span>
+              <span id="location-count" class="small dim"></span>
+            </div>
+            <h3>Last 5 Final Locations (from server)</h3>
+            <div id="locations-list" class="locations-list"></div>
+            <div id="live-location-placeholder" class="empty">Click "Track Current Location" for live updates</div>
+          </div>
+
+          <div id="tab-mirror" class="tab-pane hidden">
+            <div class="files-toolbar">
+              <button id="screen-start" class="primary">Start Mirror</button>
+              <button id="screen-stop" class="ghost">Stop</button>
+              <span class="spacer"></span>
+              <label class="small dim" for="screen-resolution">Size</label>
+              <select id="screen-resolution">
+                <option value="480">480p</option>
+                <option value="720" selected>720p</option>
+                <option value="1080">1080p</option>
+              </select>
+              <label class="small dim" for="screen-fps">FPS</label>
+              <select id="screen-fps">
+                <option value="2">2</option>
+                <option value="5">5</option>
+                <option value="8" selected>8</option>
+                <option value="15">15</option>
+              </select>
+              <label class="small dim" for="screen-quality">Quality</label>
+              <select id="screen-quality">
+                <option value="45">low</option>
+                <option value="70" selected>medium</option>
+                <option value="90">high</option>
+              </select>
+              <label class="small dim checkbox-label"><input id="screen-audio" type="checkbox" /> Audio</label>
+              <button id="screen-apply" class="ghost">Apply</button>
+              <button id="screen-shot" class="ghost">Screenshot</button>
+              <button id="screen-full" class="ghost">Fullscreen</button>
+            </div>
+            <div id="screen-status" class="small dim">screen sharing off — click Start Mirror and approve on phone</div>
+            <div id="mirror-wrap" class="mirror-wrap">
+              <div class="phone-frame">
+                <img id="screen-img" class="mirror-img hidden" alt="live phone screen" draggable="false" />
+              </div>
+              <div id="screen-placeholder" class="empty">no live screen yet</div>
+            </div>
+            <div class="screen-controls">
+              <button data-skey="back" class="ghost">Back</button>
+              <button data-skey="home" class="ghost">Home</button>
+              <button data-skey="recents" class="ghost">Recents</button>
+              <button data-skey="notifications" class="ghost">Notifications</button>
+              <label class="small dim checkbox-label"><input id="screen-audio-mute" type="checkbox" /> Mute</label>
+              <input id="screen-audio-volume" type="range" min="0" max="1" step="0.05" value="0.8" aria-label="Audio volume" />
+              <input id="screen-text" placeholder="text to type on the phone" />
+              <button id="btn-screen-text" class="primary">Type</button>
+            </div>
+            <p class="small dim">Click = tap · drag = swipe · mouse wheel = scroll. Requires PhoneLink accessibility service enabled on phone.</p>
+          </div>
+
+          <div id="tab-security" class="tab-pane hidden">
+            <div class="cards">
+              <div class="card">
+                <h3>Set Lock Screen Password Rules</h3>
+                <div class="field">
+                  <label for="sec-min-length">Minimum Length</label>
+                  <input type="number" id="sec-min-length" value="6" min="4" max="16" />
+                </div>
+                <div class="field checkbox-field">
+                  <label>
+                    <input type="checkbox" id="sec-pin-only" checked /> PIN-only (numeric only)
+                  </label>
+                </div>
+                <button id="sec-apply-rules" class="primary">Apply Password Rules</button>
+              </div>
+
+              <div class="card">
+                <h3>Change Screen Lock PIN / Password</h3>
+                <div class="field">
+                  <label for="sec-new-pin">New Screen Lock PIN</label>
+                  <input type="password" id="sec-new-pin" placeholder="min 4 characters" minlength="4" />
+                </div>
+                <button id="sec-set-pin" class="primary">Set Screen Lock</button>
+              </div>
+
+              <div class="card">
+                <h3>Power &amp; Emergency</h3>
+                <div class="row">
+                  <button id="sec-shutdown" class="warn-btn">Shut Down Phone</button>
+                  <button id="sec-wipe" class="danger-btn">Erase All Data (Factory Wipe)</button>
+                </div>
+                <p class="small dim">Wipe requires admin password confirmation + typed device name.</p>
+              </div>
+
+              <div class="card">
+                <h3>Send Toast to Client Phone</h3>
+                <div class="field">
+                  <label for="sec-toast">Message</label>
+                  <input type="text" id="sec-toast" placeholder="Show message on phone screen…" />
+                </div>
+                <button id="sec-send-toast" class="primary">Show Toast</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="tab-logs" class="tab-pane hidden">
+            <div class="files-toolbar">
+              <div class="spacer"></div>
+              <button id="logs-clear" class="ghost">Clear</button>
+            </div>
+            <div id="logs-content" class="log"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="top-admin-panel" class="top-admin-panel hidden">
+      <div class="top-admin-header">
+        <h2>Top Admin Monitor</h2>
+      </div>
+      <div class="top-admin-tabs">
+        <button data-top-tab="overview" class="top-tab active">Overview</button>
+        <button data-top-tab="admins" class="top-tab">Admins</button>
+        <button data-top-tab="devices" class="top-tab">All Devices</button>
+        <button data-top-tab="audit" class="top-tab">Audit Log</button>
+      </div>
+      <div id="top-tab-overview" class="top-tab-pane active">
+        <div class="cards">
+          <div class="card">
+            <h3>Server Overview</h3>
+            <div id="top-overview" class="small dim">Loading…</div>
+          </div>
+        </div>
+      </div>
+      <div id="top-tab-admins" class="top-tab-pane hidden">
+        <h3>Administrator Accounts</h3>
+        <div id="top-admins-list" class="top-admins-list"></div>
+      </div>
+      <div id="top-tab-devices" class="top-tab-pane hidden">
+        <h3>All Devices on Server</h3>
+        <div id="top-devices-list" class="top-devices-list"></div>
+      </div>
+      <div id="top-tab-audit" class="top-tab-pane hidden">
+        <h3>Global Audit Trail</h3>
+        <div id="top-audit-list" class="log"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div id="modal-title" class="modal-title"></div>
+        <button id="modal-close" class="ghost">Close</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="qr-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title">Link New Client Phone</div>
+        <button class="ghost" onclick="closeQrModal()">Close</button>
+      </div>
+      <div class="qr-box">
+        <img id="qr-img" alt="pairing QR" style="width: 280px;" />
+        <p class="small dim">Scan with client phone camera — it opens PhoneLink, fills this server address, and shows the QR for you to scan from Admin app.</p>
+        <div id="qr-code-text" class="code"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="wipe-confirm-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title">Confirm Factory Wipe</div>
+      </div>
+      <p class="small">This will erase all data on the client device. Type the device name and your admin password to confirm:</p>
+      <div class="field">
+        <label for="wipe-device-name">Device Name</label>
+        <input type="text" id="wipe-device-name" placeholder="Type device name exactly" />
+      </div>
+      <div class="field">
+        <label for="wipe-admin-password">Admin Password</label>
+        <input type="password" id="wipe-admin-password" placeholder="Your admin password" />
+      </div>
+      <div class="row">
+        <button class="ghost" onclick="closeWipeModal()">Cancel</button>
+        <button class="danger-btn" id="wipe-confirm-btn">Erase Now</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

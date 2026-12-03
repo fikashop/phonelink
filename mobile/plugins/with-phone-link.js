@@ -1,0 +1,116 @@
+const { withAndroidManifest, withDangerousMod, AndroidConfig } = require('expo/config-plugins');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const RECEIVER_NAME = 'expo.modules.phonelink.PhoneLinkReceiver';
+const ADMIN_DESCRIPTION = 'Allows PhoneLink administrators to lock, set screen-lock rules, change lock PIN, or wipe this managed device.';
+
+const DEVICE_ADMIN_XML = `<?xml version="1.0" encoding="utf-8"?>
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-policies>
+    <force-lock />
+    <wipe-data />
+    <limit-password />
+    <reset-password />
+  </uses-policies>
+</device-admin>
+`;
+
+const PERMISSIONS = [
+  'android.permission.INTERNET',
+  'android.permission.ACCESS_NETWORK_STATE',
+  'android.permission.ACCESS_WIFI_STATE',
+  'android.permission.VIBRATE',
+  'android.permission.WAKE_LOCK',
+  'android.permission.ACCESS_FINE_LOCATION',
+  'android.permission.ACCESS_COARSE_LOCATION',
+  'android.permission.ACCESS_BACKGROUND_LOCATION',
+  'android.permission.MANAGE_EXTERNAL_STORAGE',
+  'android.permission.RECEIVE_BOOT_COMPLETED',
+  'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+  'android.permission.FOREGROUND_SERVICE',
+  'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+  'android.permission.FOREGROUND_SERVICE_LOCATION',
+  'android.permission.CAMERA',
+];
+
+const LEGACY_STORAGE_PERMISSIONS = [
+  'android.permission.READ_EXTERNAL_STORAGE',
+  'android.permission.WRITE_EXTERNAL_STORAGE',
+];
+
+function ensureValue(resDir, name, value) {
+  fs.mkdirSync(resDir, { recursive: true });
+  const file = path.join(resDir, 'values', 'strings.xml');
+  let content = '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n';
+  if (fs.existsSync(file)) {
+    content = fs.readFileSync(file, 'utf8');
+  }
+  if (!content.includes(`name="${name}"`)) {
+    content = content.replace('</resources>', `    <string name="${name}">${value}</string>\n</resources>`);
+  }
+  fs.writeFileSync(file, content);
+}
+
+const withDeviceAdminResources = (config) =>
+  withDangerousMod(config, [
+    'android',
+    async (modConfig) => {
+      const resDir = path.join(
+        modConfig.modRequest.platformProjectRoot,
+        'app',
+        'src',
+        'main',
+        'res'
+      );
+      fs.mkdirSync(path.join(resDir, 'xml'), { recursive: true });
+      fs.writeFileSync(path.join(resDir, 'xml', 'device_admin.xml'), DEVICE_ADMIN_XML);
+      ensureValue(resDir, 'device_admin_description', ADMIN_DESCRIPTION);
+      return modConfig;
+    },
+  ]);
+
+const withManifestChanges = (config) =>
+  withAndroidManifest(config, (modConfig) => {
+    const manifest = modConfig.modResults;
+    const root = manifest.manifest;
+    const app = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
+    app.$['android:usesCleartextTraffic'] = 'true';
+
+    const permissions = root['uses-permission'] ?? (root['uses-permission'] = []);
+    const ensurePermission = (name, maxSdkVersion) => {
+      if (permissions.some((p) => p.$?.['android:name'] === name)) return;
+      const entry = { $: { 'android:name': name } };
+      if (maxSdkVersion) entry.$['android:maxSdkVersion'] = maxSdkVersion;
+      permissions.push(entry);
+    };
+    PERMISSIONS.forEach((name) => ensurePermission(name));
+    LEGACY_STORAGE_PERMISSIONS.forEach((name) => ensurePermission(name, '32'));
+
+    const receivers = app.receiver ?? (app.receiver = []);
+    if (!receivers.some((r) => r.$?.['android:name'] === RECEIVER_NAME)) {
+      receivers.push({
+        $: {
+          'android:name': RECEIVER_NAME,
+          'android:exported': 'true',
+          'android:permission': 'android.permission.BIND_DEVICE_ADMIN',
+          'android:description': '@string/device_admin_description',
+        },
+        'intent-filter': [
+          { action: [{ $: { 'android:name': 'android.app.action.DEVICE_ADMIN_ENABLED' } }] },
+        ],
+        'meta-data': [
+          {
+            $: {
+              'android:name': 'android.app.device_admin',
+              'android:resource': '@xml/device_admin',
+            },
+          },
+        ],
+      });
+    }
+
+    return modConfig;
+  });
+
+module.exports = (config) => withManifestChanges(withDeviceAdminResources(config));

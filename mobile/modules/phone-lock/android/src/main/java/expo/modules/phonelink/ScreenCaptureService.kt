@@ -1,0 +1,540 @@
+package expo.modules.phonelink
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.SystemClock
+import android.util.Base64
+import android.util.DisplayMetrics
+import android.view.WindowManager
+import androidx.core.content.ContextCompat
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
+
+private fun websocketHost(raw: String): String {
+  var host = raw.trim()
+  if (host.startsWith("[") && host.endsWith("]")) {
+    host = host.substring(1, host.length - 1)
+  }
+  if (!host.contains(":")) return host
+  return "[${host.replace(Regex("%(?!25)"), "%25")}]"
+}
+
+/**
+ * Captures the real display through MediaProjection and streams JPEG frames to
+ * the PhoneLink relay at ws://<pc>:<port>/screen.
+ *
+ * Runs as a foreground service so capture continues while the app is in the
+ * background. The Android 14+ requirement to start a mediaProjection foreground
+ * service before creating a VirtualDisplay is handled here.
+ */
+class ScreenCaptureService : Service() {
+  companion object {
+    const val ACTION_STOP = "expo.modules.phonelink.STOP_SCREEN"
+    const val EXTRA_RESULT_CODE = "resultCode"
+    const val EXTRA_RESULT_DATA = "resultData"
+    const val EXTRA_WS_URL = "wsUrl"
+    const val EXTRA_HOST = "host"
+    const val EXTRA_PORT = "port"
+    const val EXTRA_WIDTH = "width"
+    const val EXTRA_FPS = "fps"
+    const val EXTRA_QUALITY = "quality"
+    const val EXTRA_AUDIO = "audio"
+
+    private const val CHANNEL_ID = "phonelink_screen"
+    private const val NOTIFICATION_ID = 4201
+    private const val RECONNECT_DELAY_MS = 3000L
+    private const val MAX_QUEUED_BYTES = 2_000_000L
+    private const val AUDIO_SAMPLE_RATE = 48000
+    private const val AUDIO_CHANNELS = 2
+    private const val AUDIO_CHUNK_MS = 20
+
+    @Volatile var instance: ScreenCaptureService? = null
+      private set
+
+    @Volatile var running = false
+      private set
+
+    @Volatile var captureWidth = 0
+      private set
+
+    @Volatile var captureHeight = 0
+      private set
+
+    @Volatile var screenWidth = 0
+      private set
+
+    @Volatile var screenHeight = 0
+      private set
+
+    @Volatile var targetFps = 8
+      private set
+
+    @Volatile var jpegQuality = 70
+      private set
+
+    @Volatile var audioEnabled = false
+      private set
+
+    fun audioStatus(): Map<String, Any?> = mapOf(
+      "supported" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q),
+      "enabled" to audioEnabled,
+      "sampleRate" to AUDIO_SAMPLE_RATE,
+      "channels" to AUDIO_CHANNELS,
+      "encoding" to "pcm16"
+    )
+  }
+
+  private var projection: MediaProjection? = null
+  private var virtualDisplay: VirtualDisplay? = null
+  private var imageReader: ImageReader? = null
+  private var captureThread: HandlerThread? = null
+  private var captureHandler: Handler? = null
+  private var audioRecord: AudioRecord? = null
+  private var audioThread: HandlerThread? = null
+  private var audioHandler: Handler? = null
+  private var audioSequence = 0L
+
+  private val audioRunnable = object : Runnable {
+    override fun run() {
+      val record = audioRecord
+      if (shuttingDown || record == null || record.state != AudioRecord.STATE_INITIALIZED) return
+      val buffer = ByteArray(audioChunkBytes())
+      val read = try {
+        record.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
+      } catch (_: Exception) {
+        -1
+      }
+      if (read > 0) sendAudio(buffer.copyOf(read))
+      if (!shuttingDown) audioHandler?.post(this)
+    }
+  }
+
+  private var socket: WebSocket? = null
+  private var socketUrl = ""
+  private var reconnectScheduled = false
+  private var lastFrameAt = 0L
+  private var shuttingDown = false
+
+  private val httpClient = OkHttpClient.Builder()
+    .connectTimeout(5, TimeUnit.SECONDS)
+    .pingInterval(20, TimeUnit.SECONDS)
+    .build()
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onCreate() {
+    super.onCreate()
+    instance = this
+  }
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (intent?.action == ACTION_STOP) {
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    if (running) return START_STICKY
+
+    val explicitUrl = intent?.getStringExtra(EXTRA_WS_URL)?.takeIf { it.isNotBlank() }
+    val resolvedUrl = if (explicitUrl != null) {
+      explicitUrl
+    } else {
+      val host = intent?.getStringExtra(EXTRA_HOST)?.takeIf { it.isNotBlank() } ?: run {
+        stopSelf()
+        return START_NOT_STICKY
+      }
+      val port = intent.getIntExtra(EXTRA_PORT, 0)
+      if (port <= 0) {
+        stopSelf()
+        return START_NOT_STICKY
+      }
+      "ws://${websocketHost(host)}:$port/screen"
+    }
+    val resultCode = intent!!.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+    val resultData = parcelableIntent(intent, EXTRA_RESULT_DATA) ?: run {
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    if (resultCode != Activity.RESULT_OK) {
+      stopSelf()
+      return START_NOT_STICKY
+    }
+
+    targetFps = intent.getIntExtra(EXTRA_FPS, 8).coerceIn(1, 30)
+    jpegQuality = intent.getIntExtra(EXTRA_QUALITY, 70).coerceIn(20, 95)
+    val requestedWidth = intent.getIntExtra(EXTRA_WIDTH, 720)
+    val wantAudio = intent.getBooleanExtra(EXTRA_AUDIO, false)
+
+    createNotificationChannel()
+    startInForeground()
+
+    socketUrl = resolvedUrl
+    openSocket()
+
+    return try {
+      startProjection(resultCode, resultData, requestedWidth)
+      if (wantAudio) startAudio()
+      running = true
+      START_STICKY
+    } catch (e: Exception) {
+      cleanup()
+      stopSelf()
+      START_NOT_STICKY
+    }
+  }
+
+  fun applyOptions(width: Int, fps: Int, quality: Int): Boolean {
+    jpegQuality = quality.coerceIn(20, 95)
+    targetFps = fps.coerceIn(1, 30)
+    if (width <= 0 || width == captureWidth) return true
+    return try {
+      restartVirtualDisplay(width)
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  override fun onDestroy() {
+    cleanup()
+    super.onDestroy()
+  }
+
+  private fun startProjection(resultCode: Int, resultData: Intent, requestedWidth: Int) {
+    val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+    projection = manager.getMediaProjection(resultCode, resultData)
+
+    val metrics = DisplayMetrics()
+    @Suppress("DEPRECATION")
+    val display = (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay
+    @Suppress("DEPRECATION")
+    display.getRealMetrics(metrics)
+    screenWidth = metrics.widthPixels
+    screenHeight = metrics.heightPixels
+
+    val width = requestedWidth.coerceIn(240, maxOf(240, screenWidth))
+    captureWidth = width
+    captureHeight = (screenHeight.toFloat() * width / screenWidth).toInt().coerceAtLeast(1)
+
+    captureThread = HandlerThread("PhoneLinkScreen").also { it.start() }
+    captureHandler = Handler(captureThread!!.looper)
+
+    projection?.registerCallback(object : MediaProjection.Callback() {
+      override fun onStop() {
+        stopSelf()
+      }
+    }, captureHandler)
+
+    createVirtualDisplay(width, captureHeight, metrics.densityDpi)
+  }
+
+  private fun createVirtualDisplay(width: Int, height: Int, densityDpi: Int) {
+    val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+    imageReader = reader
+    reader.setOnImageAvailableListener({ source -> handleFrame(source) }, captureHandler)
+    virtualDisplay = projection?.createVirtualDisplay(
+      "PhoneLinkScreen",
+      width,
+      height,
+      densityDpi,
+      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+      reader.surface,
+      null,
+      captureHandler
+    )
+  }
+
+  private fun restartVirtualDisplay(width: Int) {
+    captureWidth = width.coerceIn(240, maxOf(240, screenWidth))
+    captureHeight = (screenHeight.toFloat() * captureWidth / screenWidth).toInt().coerceAtLeast(1)
+    virtualDisplay?.release()
+    virtualDisplay = null
+    imageReader?.close()
+    imageReader = null
+    val metrics = resources.displayMetrics
+    createVirtualDisplay(captureWidth, captureHeight, metrics.densityDpi)
+  }
+
+  private fun audioChunkBytes(): Int =
+    AUDIO_SAMPLE_RATE * AUDIO_CHANNELS * 2 * AUDIO_CHUNK_MS / 1000
+
+  private fun startAudio() {
+    audioEnabled = false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+      return
+    }
+    val source = projection ?: return
+
+    try {
+      val config = AudioPlaybackCaptureConfiguration.Builder(source)
+        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+        .addMatchingUsage(AudioAttributes.USAGE_GAME)
+        .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+        .build()
+      val format = AudioFormat.Builder()
+        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+        .setSampleRate(AUDIO_SAMPLE_RATE)
+        .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+        .build()
+      val minBuffer = AudioRecord.getMinBufferSize(
+        AUDIO_SAMPLE_RATE,
+        AudioFormat.CHANNEL_IN_STEREO,
+        AudioFormat.ENCODING_PCM_16BIT,
+      )
+      val record = AudioRecord.Builder()
+        .setAudioFormat(format)
+        .setAudioPlaybackCaptureConfig(config)
+        .setBufferSizeInBytes(maxOf(minBuffer, audioChunkBytes() * 4))
+        .build()
+      if (record.state != AudioRecord.STATE_INITIALIZED) {
+        record.release()
+        return
+      }
+
+      audioRecord = record
+      audioThread = HandlerThread("PhoneLinkAudio").also { it.start() }
+      audioHandler = Handler(audioThread!!.looper)
+      record.startRecording()
+      audioEnabled = true
+      audioHandler?.post(audioRunnable)
+    } catch (_: Exception) {
+      audioEnabled = false
+      cleanupAudio()
+    }
+  }
+
+  private fun sendAudio(bytes: ByteArray) {
+    val current = socket ?: return
+    if (current.queueSize() > MAX_QUEUED_BYTES) return
+    val payload = JSONObject()
+      .put("t", "audio")
+      .put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+      .put("sampleRate", AUDIO_SAMPLE_RATE)
+      .put("channels", AUDIO_CHANNELS)
+      .put("encoding", "pcm16")
+      .put("seq", audioSequence++)
+      .put("at", System.currentTimeMillis())
+      .toString()
+    current.send(payload)
+  }
+
+  private fun cleanupAudio() {
+    audioEnabled = false
+    audioHandler?.removeCallbacks(audioRunnable)
+    audioRecord?.let { record ->
+      try {
+        if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop()
+      } catch (_: Exception) {
+        // Ignore failures while tearing down the capture session.
+      }
+      try {
+        record.release()
+      } catch (_: Exception) {
+        // Ignore failures while tearing down the capture session.
+      }
+    }
+    audioRecord = null
+    audioThread?.quitSafely()
+    audioThread = null
+    audioHandler = null
+  }
+
+  private fun handleFrame(reader: ImageReader) {
+    val image = try {
+      reader.acquireLatestImage()
+    } catch (_: Exception) {
+      null
+    } ?: return
+
+    try {
+      val now = SystemClock.elapsedRealtime()
+      val minInterval = 1000L / targetFps.coerceAtLeast(1)
+      if (now - lastFrameAt < minInterval) return
+      lastFrameAt = now
+
+      val plane = image.planes.firstOrNull() ?: return
+      val width = captureWidth
+      val height = captureHeight
+      if (width <= 0 || height <= 0) return
+
+      val rowPadding = plane.rowStride - plane.pixelStride * width
+      val bitmap = Bitmap.createBitmap(
+        width + rowPadding / plane.pixelStride,
+        height,
+        Bitmap.Config.ARGB_8888
+      )
+      bitmap.copyPixelsFromBuffer(plane.buffer)
+      val cropped = if (rowPadding == 0) {
+        bitmap
+      } else {
+        Bitmap.createBitmap(bitmap, 0, 0, width, height)
+      }
+
+      val output = ByteArrayOutputStream()
+      cropped.compress(Bitmap.CompressFormat.JPEG, jpegQuality, output)
+      if (cropped !== bitmap) cropped.recycle()
+      bitmap.recycle()
+
+      sendFrame(output.toByteArray(), width, height)
+    } catch (_: Exception) {
+      // Skip a bad frame rather than killing the capture session.
+    } finally {
+      image.close()
+    }
+  }
+
+  private fun sendFrame(bytes: ByteArray, width: Int, height: Int) {
+    val current = socket ?: return
+    if (current.queueSize() > MAX_QUEUED_BYTES) return
+    val payload = JSONObject()
+      .put("t", "frame")
+      .put("width", width)
+      .put("height", height)
+      .put("at", System.currentTimeMillis())
+      .put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+      .toString()
+    current.send(payload)
+  }
+
+  private fun openSocket() {
+    if (shuttingDown || socketUrl.isBlank()) return
+    val request = Request.Builder().url(socketUrl).build()
+    socket = httpClient.newWebSocket(request, object : WebSocketListener() {
+      override fun onOpen(webSocket: WebSocket, response: Response) {
+        reconnectScheduled = false
+        webSocket.send(
+          JSONObject()
+            .put("t", "hello")
+            .put("width", captureWidth)
+            .put("height", captureHeight)
+            .put("fps", targetFps)
+            .put("quality", jpegQuality)
+            .put("audio", audioEnabled)
+            .put("sampleRate", AUDIO_SAMPLE_RATE)
+            .put("channels", AUDIO_CHANNELS)
+            .toString()
+        )
+      }
+
+      override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        socket = null
+        scheduleReconnect()
+      }
+
+      override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        socket = null
+        scheduleReconnect()
+      }
+    })
+  }
+
+  private fun scheduleReconnect() {
+    if (shuttingDown || reconnectScheduled) return
+    reconnectScheduled = true
+    captureHandler?.postDelayed({
+      reconnectScheduled = false
+      if (!shuttingDown) openSocket()
+    }, RECONNECT_DELAY_MS)
+  }
+
+  private fun startInForeground() {
+    val notification = buildNotification()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+    } else {
+      startForeground(NOTIFICATION_ID, notification)
+    }
+  }
+
+  private fun buildNotification(): Notification {
+    val stopIntent = PendingIntent.getService(
+      this,
+      1,
+      Intent(this, ScreenCaptureService::class.java).setAction(ACTION_STOP),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Notification.Builder(this, CHANNEL_ID)
+    } else {
+      @Suppress("DEPRECATION")
+      Notification.Builder(this)
+    }
+    return builder
+      .setContentTitle("PhoneLink screen sharing")
+      .setContentText(
+        if (audioEnabled) "Your computer can view and hear this phone's screen"
+        else "Your computer can view this phone's screen"
+      )
+      .setSmallIcon(android.R.drawable.stat_sys_upload)
+      .setOngoing(true)
+      .addAction(0, "Stop", stopIntent)
+      .build()
+  }
+
+  private fun createNotificationChannel() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+      manager.createNotificationChannel(
+        NotificationChannel(CHANNEL_ID, "PhoneLink screen sharing", NotificationManager.IMPORTANCE_LOW)
+      )
+    }
+  }
+
+  private fun cleanup() {
+    shuttingDown = true
+    running = false
+    instance = null
+    cleanupAudio()
+    socket?.close(1000, "capture stopped")
+    socket = null
+    virtualDisplay?.release()
+    virtualDisplay = null
+    imageReader?.close()
+    imageReader = null
+    projection?.stop()
+    projection = null
+    captureThread?.quitSafely()
+    captureThread = null
+    captureHandler = null
+    stopForeground(true)
+  }
+
+  @Suppress("DEPRECATION")
+  private fun parcelableIntent(intent: Intent, key: String): Intent? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      intent.getParcelableExtra(key, Intent::class.java)
+    } else {
+      intent.getParcelableExtra(key)
+    }
+}

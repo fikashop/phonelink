@@ -1,0 +1,106 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+**/node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+signing.properties
+release.properties
+.local.signing*
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# Environment files - NEVER COMMIT THESE
+.env
+.env.local
+.env*.local
+*.env
+!.env.example
+!**/*.env.example
+deploy/*.env
+
+# Backend sensitive data
+backend/data/
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+backend/data/.jwt_secret
+backend/data/*.txt
+
+# Certificates and keys
+*.crt
+*.cer
+*.der
+*.pfx
+*.p7b
+*.p7c
+
+# TypeScript
+*.tsbuildinfo
+
+# Generated native folders
+/mobile/ios
+/mobile/android
+
+# Gradle output
+**/build/
+**/.gradle/
+
+# Build artifacts and releases
+/mobile/releases/*.apk
+/mobile/releases/*.aab
+/mobile/releases/*.ipa
+/mobile/releases/*.zip
+
+# IDE and editor folders
+.vscode/
+.idea/
+.claude/
+.freebuff/
+*.swp
+*.swo
+*~
+
+# Logs
+logs/
+*.log
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Backups
+phone-backup/
+*.backup
+*.bak
+
+# OS files
+Thumbs.db
+.Spotlight-V100
+.Trashes

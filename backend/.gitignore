@@ -1,0 +1,48 @@
+# Backend specific ignores
+
+# Environment files
+.env
+.env.local
+.env.*.local
+*.env
+!.env.example
+
+# Database files
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Secrets and keys
+.jwt_secret
+*.pem
+*.key
+*.crt
+*.p12
+*.jks
+*.keystore
+*-bootstrap.txt
+*secret*
+*token*
+
+# Dependencies
+node_modules/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Testing
+coverage/
+.nyc_output/
+
+# Build output
+dist/
+build/
+
+# Temporary files
+*.tmp
+.DS_Store

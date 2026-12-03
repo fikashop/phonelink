@@ -1,0 +1,259 @@
+'use strict';
+
+const { verifyPassword } = require('../auth/password');
+const devicesRepo = require('../db/repositories/devicesRepo');
+const locationsRepo = require('../db/repositories/locationsRepo');
+const commandsRepo = require('../db/repositories/commandsRepo');
+const policiesRepo = require('../db/repositories/policiesRepo');
+const registry = require('./deviceRegistry');
+
+// Map<cmdId, { resolve, reject, timer, logId, deviceId, adminId, actor, cmd, args, adminWs, clientCmdId }>
+const pendingCommands = new Map();
+
+const DESTRUCTIVE_PASSWORD_CMDS = new Set(['wipe_data']);
+
+// Translate web/legacy command names to what the native phone module actually handles
+const CMD_ALIASES = {
+  ring:           'vibrate',
+  ring_stop:      'vibrate_stop',
+  password_rules: 'set_password_rules',
+  set_pin:        'set_lock_password',
+  wipe:           'wipe_data',
+};
+
+function resolveCmd(rawCmd, rawArgs) {
+  const cmd = CMD_ALIASES[rawCmd] || rawCmd;
+  let args = rawArgs || {};
+  // Reshape args where the alias changes the field names
+  if (rawCmd === 'set_pin') {
+    args = { password: rawArgs.pin ?? rawArgs.password ?? '' };
+  } else if (rawCmd === 'password_rules') {
+    args = { minLength: rawArgs.minLength ?? 6, pinOnly: rawArgs.pinOnly ?? true };
+  } else if (rawCmd === 'wipe') {
+    args = { wipeExternal: true };
+  }
+  return { cmd, args };
+}
+
+function summarizeResult(cmd, data) {
+  if (!data || typeof data !== 'object') return 'ok';
+  if (cmd === 'locate' && typeof data.latitude === 'number') {
+    return `${data.latitude.toFixed(5)}, ${data.longitude.toFixed(5)}`;
+  }
+  if (cmd === 'fs_list') {
+    return `${data.dirs?.length ?? 0} dirs, ${data.files?.length ?? 0} files`;
+  }
+  if (data.result) return String(data.result);
+  return 'ok';
+}
+
+function handleCommandSideEffects({ deviceId, actor, cmd, args, data }) {
+  if (cmd === 'locate' && data && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+    const saved = locationsRepo.recordLocation(deviceId, data);
+    const dev = devicesRepo.findById(deviceId);
+    if (saved && dev) {
+      registry.broadcastToWatchers(dev.admin_id, {
+        t: 'device_location',
+        deviceId,
+        location: saved,
+      });
+    }
+  } else if (cmd === 'set_password_rules' && data) {
+    policiesRepo.upsertPolicy(deviceId, {
+      minLength: args?.minLength != null ? Number(args.minLength) : null,
+      pinOnly: Boolean(args?.pinOnly),
+      quality: String(args?.quality || (args?.pinOnly ? 'numeric' : 'alphanumeric')),
+      updatedByUserId: actor?.id || null,
+    });
+  } else if (cmd === 'admin_status' && data) {
+    devicesRepo.updateStatus(deviceId, { grants: data });
+  } else if (cmd === 'system' || cmd === 'systemInfo') {
+    devicesRepo.updateSystem(deviceId, data);
+  }
+}
+
+function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, confirmPassword = null, timeoutMs = 30000 }) {
+  const { cmd, args } = resolveCmd(rawCmd, rawArgs);
+  return new Promise((resolve, reject) => {
+    const dev = devicesRepo.findById(deviceId);
+    if (!dev) {
+      reject(Object.assign(new Error('device not found'), { statusCode: 404 }));
+      return;
+    }
+
+    if (DESTRUCTIVE_PASSWORD_CMDS.has(cmd)) {
+      if (!confirmPassword || !verifyPassword(String(confirmPassword), actor.password_hash)) {
+        reject(Object.assign(new Error('admin password confirmation is required for wipe_data'), { statusCode: 403 }));
+        return;
+      }
+    }
+
+    const deviceWs = registry.deviceSockets.get(deviceId);
+    if (!deviceWs) {
+      reject(Object.assign(new Error('device is offline'), { statusCode: 503 }));
+      return;
+    }
+
+    const id = registry.nextId();
+    const logId = commandsRepo.createLog({
+      deviceId,
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      cmd,
+      args,
+    });
+
+    const timer = setTimeout(() => {
+      pendingCommands.delete(id);
+      commandsRepo.finishLog(logId, { ok: false, error: `${cmd} timed out` });
+      reject(Object.assign(new Error(`${cmd} timed out`), { statusCode: 504 }));
+    }, timeoutMs);
+
+    pendingCommands.set(id, {
+      resolve,
+      reject,
+      timer,
+      logId,
+      deviceId,
+      adminId: dev.admin_id,
+      actor,
+      cmd,
+      args,
+      adminWs: null,
+      clientCmdId: null,
+    });
+
+    registry.sendWs(deviceWs, { t: 'cmd', id, cmd, args });
+  });
+}
+
+function dispatchFromAdminWs({ ws, user, msg }) {
+  const deviceId = msg.deviceId;
+  const clientCmdId = msg.id ?? 0;
+  if (!deviceId || typeof msg.cmd !== 'string') {
+    registry.sendWs(ws, { t: 'res', id: clientCmdId, deviceId, cmd: msg.cmd, ok: false, err: 'deviceId and cmd required' });
+    return;
+  }
+
+  const dev = devicesRepo.findById(deviceId);
+  if (!dev || (user.role !== 'top_admin' && dev.admin_id !== user.id)) {
+    registry.sendWs(ws, { t: 'res', id: clientCmdId, deviceId, cmd: msg.cmd, ok: false, err: 'forbidden or device not found' });
+    return;
+  }
+
+  const rawArgs = msg.args && typeof msg.args === 'object' ? msg.args : {};
+  const { cmd, args } = resolveCmd(msg.cmd, rawArgs);
+
+  if (DESTRUCTIVE_PASSWORD_CMDS.has(cmd)) {
+    if (!msg.confirmPassword || !verifyPassword(String(msg.confirmPassword), user.password_hash)) {
+      registry.sendWs(ws, { t: 'res', id: clientCmdId, deviceId, cmd, ok: false, err: 'admin password confirmation required for wipe_data' });
+      return;
+    }
+  }
+
+  const deviceWs = registry.deviceSockets.get(deviceId);
+  if (!deviceWs) {
+    registry.sendWs(ws, { t: 'res', id: clientCmdId, deviceId, cmd, ok: false, err: 'device is offline' });
+    return;
+  }
+
+  const id = registry.nextId();
+  const logId = commandsRepo.createLog({
+    deviceId,
+    actorUserId: user.id,
+    actorEmail: user.email,
+    actorRole: user.role,
+    cmd,
+    args,
+  });
+
+  const timer = setTimeout(() => {
+    pendingCommands.delete(id);
+    commandsRepo.finishLog(logId, { ok: false, error: `${cmd} timed out` });
+    registry.sendWs(ws, { t: 'res', id: clientCmdId, deviceId, cmd, ok: false, err: `${cmd} timed out` });
+  }, 60000);
+
+  pendingCommands.set(id, {
+    resolve: null,
+    reject: null,
+    timer,
+    logId,
+    deviceId,
+    adminId: dev.admin_id,
+    actor: user,
+    cmd,
+    args,
+    adminWs: ws,
+    clientCmdId,
+  });
+
+  registry.sendWs(deviceWs, { t: 'cmd', id, cmd, args });
+}
+
+function handleDeviceResult(deviceId, msg) {
+  const entry = pendingCommands.get(msg.id);
+  const ok = Boolean(msg.ok);
+
+  if (entry && entry.deviceId === deviceId) {
+    pendingCommands.delete(msg.id);
+    clearTimeout(entry.timer);
+
+    if (ok) {
+      handleCommandSideEffects({
+        deviceId,
+        actor: entry.actor,
+        cmd: entry.cmd,
+        args: entry.args,
+        data: msg.data,
+      });
+    }
+
+    commandsRepo.finishLog(entry.logId, {
+      ok,
+      resultSummary: ok ? summarizeResult(entry.cmd, msg.data) : null,
+      error: ok ? null : String(msg.err || 'command failed'),
+    });
+
+    registry.pushLog('cmd', `${entry.cmd} ${ok ? 'ok' : `failed: ${msg.err}`}`, {
+      deviceId,
+      adminId: entry.adminId,
+    });
+
+    if (entry.adminWs) {
+      registry.sendWs(entry.adminWs, {
+        t: 'res',
+        id: entry.clientCmdId,
+        deviceId,
+        cmd: entry.cmd,
+        ok,
+        data: msg.data,
+        err: msg.err,
+      });
+    } else if (entry.resolve) {
+      if (ok) entry.resolve(msg.data);
+      else entry.reject(Object.assign(new Error(msg.err || 'command failed'), { statusCode: 400 }));
+    }
+    return;
+  }
+
+  // Unsolicited result — broadcast to watching admins
+  const dev = devicesRepo.findById(deviceId);
+  if (dev) {
+    registry.broadcastToWatchers(dev.admin_id, {
+      t: 'res',
+      id: msg.id,
+      deviceId,
+      cmd: msg.cmd,
+      ok,
+      data: msg.data,
+      err: msg.err,
+    });
+  }
+}
+
+module.exports = {
+  sendRawCommand,
+  dispatchFromAdminWs,
+  handleDeviceResult,
+};

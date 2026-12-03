@@ -1,0 +1,19 @@
+{
+  "name": "phonelink",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PhoneLink monorepo: mobile app, relay backend, and web dashboard",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "mobile": "npm --prefix mobile run start",
+    "mobile:android": "npm --prefix mobile run android",
+    "mobile:web": "npm --prefix mobile run web",
+    "mobile:lint": "npm --prefix mobile run lint",
+    "backend": "npm --prefix backend run start",
+    "backend:dev": "npm --prefix backend run dev",
+    "cli": "npm --prefix backend run cli --",
+    "test": "npm --prefix backend test"
+  }
+}

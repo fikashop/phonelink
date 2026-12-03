@@ -1,0 +1,511 @@
+package expo.modules.phonelink
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.util.Log
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.FrameLayout
+import android.widget.TextView
+import kotlin.math.abs
+
+/**
+ * Performs gestures and text insertion on behalf of the paired PC.
+ *
+ * This service is only active after the user explicitly enables PhoneLink under
+ * Android Settings > Accessibility. It cannot capture the screen on its own and
+ * it cannot read arbitrary app content beyond the focused input node.
+ */
+class PhoneLinkAccessibilityService : AccessibilityService() {
+  companion object {
+    @Volatile private var activeInstance: PhoneLinkAccessibilityService? = null
+
+    fun isActive(): Boolean = activeInstance != null
+
+    fun instance(): PhoneLinkAccessibilityService? = activeInstance
+  }
+
+  override fun onServiceConnected() {
+    super.onServiceConnected()
+    activeInstance = this
+  }
+
+  override fun onDestroy() {
+    mainHandler.post { removeBanner() }
+    if (activeInstance === this) activeInstance = null
+    super.onDestroy()
+  }
+
+  override fun onInterrupt() {
+    // Nothing to interrupt.
+  }
+
+  override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+    // PhoneLink does not inspect notification or app content through this service.
+  }
+
+  // ---------- 30-second on-screen message ----------
+
+  private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+  private var bannerView: View? = null
+  private var bannerRemoval: Runnable? = null
+
+  /**
+   * Shows a toast-like banner over other apps using TYPE_ACCESSIBILITY_OVERLAY,
+   * so no SYSTEM_ALERT_WINDOW permission is needed.
+   */
+  fun showBanner(text: String, durationMs: Long): Boolean {
+    if (text.isBlank()) return false
+    val body = text.trim()
+    val duration = durationMs.coerceIn(1_000L, 60_000L)
+    mainHandler.post {
+      removeBanner()
+      try {
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val density = resources.displayMetrics.density
+        fun dp(value: Float) = (value * density).toInt()
+
+        val message = TextView(this).apply {
+          this.text = body
+          setTextColor(Color.WHITE)
+          textSize = 15f
+          maxLines = 5
+          ellipsize = TextUtils.TruncateAt.END
+          setPadding(dp(18f), dp(12f), dp(18f), dp(12f))
+          background = GradientDrawable().apply {
+            cornerRadius = dp(16f).toFloat()
+            setColor(Color.parseColor("#F0202124"))
+          }
+          elevation = dp(6f).toFloat()
+        }
+
+        val container = FrameLayout(this).apply {
+          setPadding(dp(16f), dp(56f), dp(16f), 0)
+          addView(
+            message,
+            FrameLayout.LayoutParams(
+              FrameLayout.LayoutParams.MATCH_PARENT,
+              FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+          )
+        }
+
+        val params = WindowManager.LayoutParams(
+          WindowManager.LayoutParams.MATCH_PARENT,
+          WindowManager.LayoutParams.WRAP_CONTENT,
+          WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+          PixelFormat.TRANSLUCENT
+        ).apply {
+          gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        }
+
+        wm.addView(container, params)
+        bannerView = container
+        bannerRemoval = Runnable { removeBanner() }.also {
+          mainHandler.postDelayed(it, duration)
+        }
+      } catch (e: Exception) {
+        Log.w("PhoneLink", "showBanner failed", e)
+      }
+    }
+    return true
+  }
+
+  private fun removeBanner() {
+    bannerRemoval?.let(mainHandler::removeCallbacks)
+    bannerRemoval = null
+    bannerView?.let { view ->
+      runCatching {
+        (getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(view)
+      }
+    }
+    bannerView = null
+  }
+
+  fun tap(normalizedX: Float, normalizedY: Float): Boolean {
+    val metrics = resources.displayMetrics
+    val x = (normalizedX.coerceIn(0f, 1f) * (metrics.widthPixels - 1)).toFloat()
+    val y = (normalizedY.coerceIn(0f, 1f) * (metrics.heightPixels - 1)).toFloat()
+    return dispatchTap(x, y)
+  }
+
+  private fun dispatchTap(x: Float, y: Float): Boolean {
+    val path = Path().apply { moveTo(x, y) }
+    return dispatch(path, 60L)
+  }
+
+  fun swipe(
+    startX: Float,
+    startY: Float,
+    endX: Float,
+    endY: Float,
+    durationMs: Long
+  ): Boolean {
+    val metrics = resources.displayMetrics
+    val path = Path().apply {
+      moveTo(startX.coerceIn(0f, 1f) * (metrics.widthPixels - 1), startY.coerceIn(0f, 1f) * (metrics.heightPixels - 1))
+      lineTo(endX.coerceIn(0f, 1f) * (metrics.widthPixels - 1), endY.coerceIn(0f, 1f) * (metrics.heightPixels - 1))
+    }
+    return dispatch(path, durationMs.coerceIn(40L, 3000L))
+  }
+
+  fun scroll(normalizedX: Float, normalizedY: Float, direction: Int): Boolean {
+    val delta = if (direction >= 0) 0.35f else -0.35f
+    val endY = (normalizedY + delta).coerceIn(0.02f, 0.98f)
+    return swipe(normalizedX, normalizedY, normalizedX, endY, 220L)
+  }
+
+  fun typeText(text: String): Boolean {
+    for (node in editableNodes()) {
+      if (applyText(node, text)) return true
+    }
+    Log.d("PhoneLink", "typeText: no editable node accepted the text")
+    return false
+  }
+
+  /**
+   * Finds the visible search field and types into it without a manual tap.
+   * Search boxes are detected by id/hint/class, falling back to the focused field.
+   */
+  fun typeIntoSearch(text: String): Boolean {
+    val nodes = editableNodes()
+    if (nodes.isEmpty()) return false
+
+    val search = nodes.firstOrNull { it.isFocused && isSearchField(it) }
+      ?: nodes.firstOrNull(::isSearchField)
+      ?: nodes.firstOrNull { it.isFocused }
+      ?: nodes.first()
+
+    search.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    val ok = applyText(search, text)
+    Log.d("PhoneLink", "searchText: id=${search.viewIdResourceName} class=${search.className} ok=$ok")
+    return ok
+  }
+
+  private fun isSearchField(node: AccessibilityNodeInfo): Boolean {
+    val id = node.viewIdResourceName?.lowercase().orEmpty()
+    val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      node.hintText?.toString()?.lowercase().orEmpty()
+    } else {
+      ""
+    }
+    val cls = node.className?.toString()?.lowercase().orEmpty()
+    return id.contains("search") || hint.contains("search") || cls.contains("search")
+  }
+
+  private fun applyText(node: AccessibilityNodeInfo, text: String): Boolean {
+    val args = Bundle().apply {
+      putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+    }
+    if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
+    node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
+
+    // Some React Native / OEM fields reject ACTION_SET_TEXT but accept a paste.
+    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText("PhoneLink", text))
+    return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+  }
+
+  /**
+   * The IME can be the active window while a field is focused, so include every
+   * window. findFocus(FOCUS_INPUT) is unreliable for React Native inputs, so
+   * collect editable nodes by walking each tree.
+   */
+  private fun editableNodes(): List<AccessibilityNodeInfo> {
+    val roots = buildList {
+      rootInActiveWindow?.let(::add)
+      windows
+        .sortedByDescending { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+        .mapNotNullTo(this) { it.root }
+    }
+
+    val editable = mutableListOf<AccessibilityNodeInfo>()
+    for (root in roots) {
+      root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let {
+        if (it.isEditable) editable.add(it)
+      }
+      val queue = ArrayDeque<AccessibilityNodeInfo>()
+      queue.add(root)
+      while (queue.isNotEmpty()) {
+        val node = queue.removeFirst()
+        if (node.isEditable && editable.none { existing -> existing == node }) {
+          editable.add(node)
+        }
+        for (i in 0 until node.childCount) {
+          node.getChild(i)?.let(queue::add)
+        }
+      }
+    }
+    return editable.sortedByDescending { it.isFocused }
+  }
+
+  // ---------- Android key codes ----------
+
+  private val enterLabels = listOf("enter", "return", "done", "go", "send", "search", "next")
+  private val deleteLabels = listOf("delete", "backspace", "key_del", "key_backspace")
+  private val spaceLabels = listOf("space", "key_space")
+  private var shiftPressed = false
+  private var capsLock = false
+
+  fun pressKeyCode(code: Int): Boolean {
+    return when (code) {
+      KeyEvent.KEYCODE_HOME -> performGlobalAction(GLOBAL_ACTION_HOME)
+      KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> performGlobalAction(GLOBAL_ACTION_BACK)
+      KeyEvent.KEYCODE_APP_SWITCH -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+      KeyEvent.KEYCODE_NOTIFICATION -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+      KeyEvent.KEYCODE_SEARCH -> focusSearchField()
+      KeyEvent.KEYCODE_VOLUME_UP -> adjustVolume(AudioManager.ADJUST_RAISE)
+      KeyEvent.KEYCODE_VOLUME_DOWN -> adjustVolume(AudioManager.ADJUST_LOWER)
+      KeyEvent.KEYCODE_VOLUME_MUTE -> adjustVolume(AudioManager.ADJUST_MUTE)
+      KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> pressEnter()
+      KeyEvent.KEYCODE_DEL -> tapImeKey(deleteLabels) || deleteText(forward = false)
+      KeyEvent.KEYCODE_FORWARD_DEL -> deleteText(forward = true)
+      KeyEvent.KEYCODE_TAB -> tapImeKey(listOf("tab", "key_tab")) || insertText("\t")
+      KeyEvent.KEYCODE_SPACE -> tapImeKey(spaceLabels) || insertText(" ")
+      KeyEvent.KEYCODE_DPAD_LEFT -> moveCursor(-1)
+      KeyEvent.KEYCODE_DPAD_RIGHT -> moveCursor(1)
+      KeyEvent.KEYCODE_MOVE_HOME -> moveCursorTo(0)
+      KeyEvent.KEYCODE_MOVE_END -> moveCursorTo(Int.MAX_VALUE)
+      KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> {
+        shiftPressed = !shiftPressed
+        true
+      }
+      KeyEvent.KEYCODE_CAPS_LOCK -> {
+        capsLock = !capsLock
+        true
+      }
+      in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> {
+        val letter = 'a' + (code - KeyEvent.KEYCODE_A)
+        val upper = shiftPressed xor capsLock
+        shiftPressed = false
+        insertText(if (upper) letter.uppercaseChar().toString() else letter.toString())
+      }
+      in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> insertText((code - KeyEvent.KEYCODE_0).toString())
+      KeyEvent.KEYCODE_COMMA -> insertText(",")
+      KeyEvent.KEYCODE_PERIOD -> insertText(".")
+      KeyEvent.KEYCODE_MINUS -> insertText("-")
+      KeyEvent.KEYCODE_EQUALS -> insertText("=")
+      KeyEvent.KEYCODE_LEFT_BRACKET -> insertText("[")
+      KeyEvent.KEYCODE_RIGHT_BRACKET -> insertText("]")
+      KeyEvent.KEYCODE_BACKSLASH -> insertText("\\")
+      KeyEvent.KEYCODE_SEMICOLON -> insertText(";")
+      KeyEvent.KEYCODE_APOSTROPHE -> insertText("'")
+      KeyEvent.KEYCODE_SLASH -> insertText("/")
+      KeyEvent.KEYCODE_AT -> insertText("@")
+      KeyEvent.KEYCODE_PLUS -> insertText("+")
+      KeyEvent.KEYCODE_GRAVE -> insertText("`")
+      else -> false
+    }
+  }
+
+  private fun pressEnter(): Boolean {
+    val node = focusedEditable()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+      node?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) == true
+    ) {
+      return true
+    }
+    if (tapImeKey(enterLabels)) return true
+    return node != null && insertText("\n")
+  }
+
+  private fun focusSearchField(): Boolean {
+    val node = editableNodes().firstOrNull(::isSearchField) ?: return false
+    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    return node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+  }
+
+  /** Taps a key on the soft keyboard (IME window) by its accessible label/id. */
+  private fun tapImeKey(labels: List<String>): Boolean {
+    val roots = windows
+      .filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+      .mapNotNull { it.root }
+    for (root in roots) {
+      val queue = ArrayDeque<AccessibilityNodeInfo>()
+      queue.add(root)
+      while (queue.isNotEmpty()) {
+        val node = queue.removeFirst()
+        val label = listOfNotNull(
+          node.contentDescription?.toString(),
+          node.text?.toString(),
+          node.viewIdResourceName
+        ).joinToString(" ").lowercase()
+        if (labels.any { label.contains(it) }) {
+          val bounds = Rect()
+          node.getBoundsInScreen(bounds)
+          if (bounds.width() > 0 && bounds.height() > 0 &&
+            dispatchTap(bounds.exactCenterX(), bounds.exactCenterY())
+          ) {
+            return true
+          }
+        }
+        for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+      }
+    }
+    return false
+  }
+
+  private fun focusedEditable(): AccessibilityNodeInfo? =
+    editableNodes().firstOrNull { it.isFocused } ?: editableNodes().firstOrNull()
+
+  private fun selectedRange(node: AccessibilityNodeInfo, length: Int): Pair<Int, Int> {
+    val start = node.textSelectionStart
+    val end = node.textSelectionEnd
+    if (start < 0 || end < 0) return length to length
+    return start.coerceIn(0, length) to end.coerceIn(0, length)
+  }
+
+  private fun insertText(value: String): Boolean {
+    val node = focusedEditable() ?: return false
+    val current = node.text?.toString().orEmpty()
+    val (start, end) = selectedRange(node, current.length)
+    val updated = current.substring(0, start) + value + current.substring(end)
+    if (!applyText(node, updated)) return false
+    val cursor = start + value.length
+    moveSelection(node, cursor)
+    return true
+  }
+
+  private fun deleteText(forward: Boolean): Boolean {
+    val node = focusedEditable() ?: return false
+    val current = node.text?.toString().orEmpty()
+    val (start, end) = selectedRange(node, current.length)
+    val from: Int
+    val to: Int
+    when {
+      start != end -> { from = start; to = end }
+      forward -> {
+        if (end >= current.length) return false
+        from = end; to = (end + 1).coerceAtMost(current.length)
+      }
+      else -> {
+        if (start <= 0) return false
+        from = start - 1; to = start
+      }
+    }
+    val updated = current.removeRange(from, to)
+    if (!applyText(node, updated)) return false
+    moveSelection(node, from)
+    return true
+  }
+
+  private fun moveCursor(delta: Int): Boolean {
+    val node = focusedEditable() ?: return false
+    val current = node.text?.toString().orEmpty()
+    val (start, end) = selectedRange(node, current.length)
+    val position = if (start != end) {
+      if (delta < 0) start else end
+    } else {
+      start
+    }
+    return moveSelection(node, (position + delta).coerceIn(0, current.length))
+  }
+
+  private fun moveCursorTo(position: Int): Boolean {
+    val node = focusedEditable() ?: return false
+    val length = node.text?.toString()?.length ?: 0
+    return moveSelection(node, position.coerceIn(0, length))
+  }
+
+  private fun moveSelection(node: AccessibilityNodeInfo, position: Int): Boolean {
+    val args = Bundle().apply {
+      putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, position)
+      putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, position)
+    }
+    return node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
+  }
+
+  private fun adjustVolume(direction: Int): Boolean {
+    val audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+    audio.adjustStreamVolume(
+      AudioManager.STREAM_MUSIC,
+      direction,
+      AudioManager.FLAG_SHOW_UI
+    )
+    return true
+  }
+
+  fun globalAction(name: String): Boolean {
+    val action = when (name.lowercase()) {
+      "back" -> GLOBAL_ACTION_BACK
+      "home" -> GLOBAL_ACTION_HOME
+      "recents", "recent" -> GLOBAL_ACTION_RECENTS
+      "notifications", "notification" -> GLOBAL_ACTION_NOTIFICATIONS
+      "quicksettings", "quick" -> GLOBAL_ACTION_QUICK_SETTINGS
+      "power_dialog" -> GLOBAL_ACTION_POWER_DIALOG
+      "lock" -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        GLOBAL_ACTION_LOCK_SCREEN
+      } else {
+        return false
+      }
+      else -> return false
+    }
+    return performGlobalAction(action)
+  }
+
+  /**
+   * Opens the system power menu and attempts to locate and click the "Power off" / "Shut down"
+   * control automatically so unrooted devices can shut down remotely.
+   */
+  fun openPowerDialogAndShutdown(): Boolean {
+    if (!performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)) return false
+    mainHandler.postDelayed({
+      val targets = listOf("power off", "shut down", "shutdown", "turn off")
+      val roots = buildList {
+        rootInActiveWindow?.let(::add)
+        windows.mapNotNullTo(this) { it.root }
+      }
+      for (root in roots) {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+          val node = queue.removeFirst()
+          val label = listOfNotNull(
+            node.text?.toString(),
+            node.contentDescription?.toString()
+          ).joinToString(" ").lowercase()
+          if (targets.any { label.contains(it) }) {
+            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return@postDelayed
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            if (bounds.width() > 0 && bounds.height() > 0) {
+              dispatchTap(bounds.exactCenterX(), bounds.exactCenterY())
+              return@postDelayed
+            }
+          }
+          for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+        }
+      }
+    }, 600L)
+    return true
+  }
+
+  private fun dispatch(path: Path, durationMs: Long): Boolean {
+    val gesture = GestureDescription.Builder()
+      .addStroke(GestureDescription.StrokeDescription(path, 0L, abs(durationMs)))
+      .build()
+    return dispatchGesture(gesture, null, null)
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "name": "phonelink-cli",
+  "version": "2.0.0",
+  "description": "PhoneLink v2 CLI — command your managed Android devices from the terminal",
+  "main": "server.js",
+  "bin": {
+    "phonelink": "cli.js"
+  },
+  "preferGlobal": true,
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "cli": "node cli.js",
+    "test": "node test/smoke.js"
+  },
+  "keywords": [
+    "phonelink",
+    "mdm",
+    "cli",
+    "remote-control",
+    "android"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stevengiki201/phonelink.git"
+  },
+  "bugs": {
+    "url": "https://github.com/stevengiki201/phonelink/issues"
+  },
+  "license": "MIT",
+  "files": [
+    "cli.js",
+    "server.js",
+    "src/",
+    "CLI.md"
+  ],
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  }
+}
