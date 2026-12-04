@@ -201,7 +201,23 @@ object DeviceOperations {
       return mapOf("result" to "shutting-down", "method" to "root")
     }
 
-    // Tier 2: Accessibility power dialog + automated tap on Power Off
+    // Tier 2: Device Owner — use PowerManager hidden API (works on Android 7+)
+    val dpm = admin(context)
+    if (dpm != null && dpm.isDeviceOwnerApp(context.packageName)) {
+      val shutdownOk = try {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val method = pm?.javaClass?.getMethod("shutdown", Boolean::class.java, String::class.java, Boolean::class.java)
+        method?.invoke(pm, false, "PhoneLink remote shutdown", false)
+        true
+      } catch (_: Exception) {
+        false
+      }
+      if (shutdownOk) {
+        return mapOf("result" to "shutting-down", "method" to "device-owner-pm")
+      }
+    }
+
+    // Tier 3: Accessibility power dialog + automated tap on Power Off + confirm dialog
     val acc = PhoneLinkAccessibilityService.instance()
     if (acc != null) {
       val opened = acc.openPowerDialogAndShutdown()
@@ -210,14 +226,38 @@ object DeviceOperations {
       }
     }
 
-    // Tier 3: Device Owner reboot fallback if requested/available
+    throw IllegalStateException("Shutdown requires Accessibility Service enabled (or Root / Device Owner)")
+  }
+
+  fun rebootDevice(context: Context): Map<String, Any?> {
+    // Tier 1: Root binary if available
+    val rootOk = try {
+      val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", "svc power reboot || reboot"))
+      proc.waitFor(2, TimeUnit.SECONDS) && proc.exitValue() == 0
+    } catch (_: Exception) {
+      false
+    }
+    if (rootOk) {
+      return mapOf("result" to "rebooting", "method" to "root")
+    }
+
+    // Tier 2: Device Owner reboot (silent, no dialog)
     val dpm = admin(context)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && dpm != null && dpm.isDeviceOwnerApp(context.packageName)) {
       dpm.reboot(adminComponent(context))
-      return mapOf("result" to "rebooting", "method" to "device-owner-reboot")
+      return mapOf("result" to "rebooting", "method" to "device-owner")
     }
 
-    throw IllegalStateException("Shutdown requires Accessibility Service enabled (or Root / Device Owner)")
+    // Tier 3: Accessibility power dialog + automated tap on Restart + confirm dialog
+    val acc = PhoneLinkAccessibilityService.instance()
+    if (acc != null) {
+      val opened = acc.openPowerDialogAndRestart()
+      if (opened) {
+        return mapOf("result" to "restart-dialog-triggered", "method" to "accessibility")
+      }
+    }
+
+    throw IllegalStateException("Reboot requires Root, Device Owner, or Accessibility Service enabled")
   }
 
   fun powerStatus(context: Context): Map<String, Any?> {

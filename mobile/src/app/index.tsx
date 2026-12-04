@@ -64,7 +64,7 @@ export default function EntryGateScreen() {
               const info = await api.checkDeviceRegistration(serverUrl, native.deviceToken);
               // Confirmed — persist to JS storage and start the service
               await saveClientPaired(serverUrl, info.deviceId, native.deviceToken, info.adminEmail);
-              startNativeClientService(serverUrl, info.deviceId, native.deviceToken);
+              startNativeClientService(serverUrl, info.deviceId, native.deviceToken, true);
               await reload();
               setPhase('ready');
               return;
@@ -88,7 +88,7 @@ export default function EntryGateScreen() {
           );
           if (res.status === 'claimed' && res.deviceToken && res.deviceId) {
             await saveClientPaired(session.serverUrl, res.deviceId, res.deviceToken, null);
-            startNativeClientService(session.serverUrl, res.deviceId, res.deviceToken);
+            startNativeClientService(session.serverUrl, res.deviceId, res.deviceToken, true);
             await reload();
             setPhase('ready');
             return;

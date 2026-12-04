@@ -45,12 +45,20 @@ export function getClientConfig(): ClientConfig {
   }
 }
 
-export function startNativeClientService(serverUrl: string, deviceId: string, deviceToken: string) {
+export function startNativeClientService(
+  serverUrl: string,
+  deviceId: string,
+  deviceToken: string,
+  forceReconnect = false,
+) {
   if (Platform.OS !== 'android') return;
   const wsUrl = httpToWsUrl(serverUrl, '/ws/device');
   const screenWsUrl = httpToWsUrl(serverUrl, '/ws/screen');
   PhoneLink.configureClientService('client', wsUrl, screenWsUrl, deviceToken, deviceId, true);
-  PhoneLink.startClientService(true);
+  // Only tear down an existing socket when the configuration actually changed
+  // (new token/device). Normal startup/reload must not force a reconnect — doing
+  // so creates overlapping sockets and makes the server flap the device offline.
+  PhoneLink.startClientService(forceReconnect);
 }
 
 export function stopNativeClientService() {

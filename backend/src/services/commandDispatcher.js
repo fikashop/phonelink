@@ -19,7 +19,22 @@ const CMD_ALIASES = {
   password_rules: 'set_password_rules',
   set_pin:        'set_lock_password',
   wipe:           'wipe_data',
+  restart:        'reboot',
+  grants:         'admin_status',
+  locate_on:      'location_on',
+  locate_off:     'location_off',
+  enable_location:  'location_on',
+  disable_location: 'location_off',
+  location_status:  'location_status',
 };
+
+// The `locate` command returns the fix directly; `location_on` nests it under `location`.
+function locationFromResult(cmd, data) {
+  if (!data || typeof data !== 'object') return null;
+  const loc = cmd === 'locate' ? data : data.location;
+  if (!loc || typeof loc.latitude !== 'number' || typeof loc.longitude !== 'number') return null;
+  return loc;
+}
 
 function resolveCmd(rawCmd, rawArgs) {
   const cmd = CMD_ALIASES[rawCmd] || rawCmd;
@@ -37,8 +52,12 @@ function resolveCmd(rawCmd, rawArgs) {
 
 function summarizeResult(cmd, data) {
   if (!data || typeof data !== 'object') return 'ok';
-  if (cmd === 'locate' && typeof data.latitude === 'number') {
-    return `${data.latitude.toFixed(5)}, ${data.longitude.toFixed(5)}`;
+  const loc = locationFromResult(cmd, data);
+  if (loc) {
+    return `${loc.latitude.toFixed(5)}, ${loc.longitude.toFixed(5)}`;
+  }
+  if (cmd === 'location_on' || cmd === 'location_off') {
+    return data.result === 'applied' ? `${cmd === 'location_on' ? 'enabled' : 'disabled'} (${data.method})` : String(data.reason || 'ok');
   }
   if (cmd === 'fs_list') {
     return `${data.dirs?.length ?? 0} dirs, ${data.files?.length ?? 0} files`;
@@ -48,8 +67,9 @@ function summarizeResult(cmd, data) {
 }
 
 function handleCommandSideEffects({ deviceId, actor, cmd, args, data }) {
-  if (cmd === 'locate' && data && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
-    const saved = locationsRepo.recordLocation(deviceId, data);
+  const loc = locationFromResult(cmd, data);
+  if (loc) {
+    const saved = locationsRepo.recordLocation(deviceId, loc);
     const dev = devicesRepo.findById(deviceId);
     if (saved && dev) {
       registry.broadcastToWatchers(dev.admin_id, {
@@ -88,7 +108,7 @@ function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, conf
       }
     }
 
-    const deviceWs = registry.deviceSockets.get(deviceId);
+    const deviceWs = registry.getLiveDeviceSocket(deviceId);
     if (!deviceWs) {
       reject(Object.assign(new Error('device is offline'), { statusCode: 503 }));
       return;
@@ -152,7 +172,7 @@ function dispatchFromAdminWs({ ws, user, msg }) {
     }
   }
 
-  const deviceWs = registry.deviceSockets.get(deviceId);
+  const deviceWs = registry.getLiveDeviceSocket(deviceId);
   if (!deviceWs) {
     registry.sendWs(ws, { t: 'res', id: clientCmdId, deviceId, cmd, ok: false, err: 'device is offline' });
     return;

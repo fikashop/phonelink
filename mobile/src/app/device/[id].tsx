@@ -341,6 +341,12 @@ export default function DeviceControlScreen() {
                   <ThemedText style={styles.btnText}>Refresh 5</ThemedText>
                 </Pressable>
               </View>
+              <Pressable
+                disabled={busy}
+                onPress={() => void runCmd('locate_on', { lock: true })}
+                style={[styles.primaryBtn, { marginTop: Spacing.two }]}>
+                <ThemedText style={styles.btnText}>Turn On Location</ThemedText>
+              </Pressable>
 
               <ThemedText type="smallBold">Last 5 Final Locations on Internet ({locations.length})</ThemedText>
               {locations.length === 0 ? (
@@ -491,6 +497,17 @@ export default function DeviceControlScreen() {
                   }
                   style={styles.warnBtn}>
                   <ThemedText style={styles.btnText}>Shut Down Phone</ThemedText>
+                </Pressable>
+                <Pressable
+                  disabled={busy}
+                  onPress={() =>
+                    Alert.alert('Restart Phone?', 'Attempt to reboot this client phone remotely?', [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Restart', style: 'destructive', onPress: () => void runCmd('reboot') },
+                    ])
+                  }
+                  style={styles.warnBtn}>
+                  <ThemedText style={styles.btnText}>Restart Phone</ThemedText>
                 </Pressable>
                 <Pressable onPress={() => setWipeModal(true)} style={styles.dangerBtn}>
                   <ThemedText style={styles.btnText}>Erase All Data (Factory Wipe)</ThemedText>

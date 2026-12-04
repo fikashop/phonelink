@@ -23,6 +23,11 @@ function sendWs(ws, payload) {
   }
 }
 
+function getLiveDeviceSocket(deviceId) {
+  const ws = deviceSockets.get(deviceId);
+  return ws && ws.readyState === WebSocket.OPEN ? ws : null;
+}
+
 function broadcastToWatchers(adminId, payload) {
   for (const [ws, meta] of adminSockets.entries()) {
     if (meta.user.role === 'top_admin' || meta.user.id === adminId) {
@@ -94,6 +99,7 @@ module.exports = {
   pairingSockets,
   nextId,
   sendWs,
+  getLiveDeviceSocket,
   broadcastToWatchers,
   broadcastToScreenWatchers,
   pushLog,

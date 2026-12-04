@@ -146,9 +146,14 @@ function wsUrl() {
 }
 
 function syncActiveDevice() {
-  if (!state.activeDeviceId && state.devices.length > 0) {
-    const online = state.devices.find((d) => d.isOnline);
-    state.activeDeviceId = (online || state.devices[0]).id;
+  if (state.devices.length > 0) {
+    const known = state.activeDeviceId && state.devices.some((d) => d.id === state.activeDeviceId);
+    if (!known) {
+      // The saved device was re-paired/removed and got a new id — follow the fleet.
+      const online = state.devices.find((d) => d.isOnline);
+      state.activeDeviceId = (online || state.devices[0]).id;
+      saveSession({ deviceId: state.activeDeviceId });
+    }
   }
   const active = state.devices.find((d) => d.id === state.activeDeviceId) || null;
   state.device = active;
@@ -385,6 +390,17 @@ const handlers = {
     ok('logged out — run "phonelink login <email> <password>" to continue');
   },
 
+  async claim(args) {
+    const pairingToken = args[0];
+    const alias = args[1] || null;
+    if (!pairingToken) throw new Error('usage: claim <pairingToken> [alias]');
+    const res = await httpRequest('POST', '/api/pairing/claim', { pairingToken, alias });
+    const device = res.device;
+    ok(`claimed device ${device.id} (${device.model || device.name || 'unknown'})`);
+    state.activeDeviceId = device.id;
+    saveSession({ deviceId: device.id });
+  },
+
   async devices() {
     const { devices } = await httpRequest('GET', '/api/devices');
     state.devices = devices;
@@ -580,6 +596,18 @@ const handlers = {
     ok(`swiped ${x1},${y1} → ${x2},${y2}`);
   },
 
+  async scroll(args) {
+    const x = Number(args[0]);
+    const y = Number(args[1]);
+    const dirRaw = (args[2] || 'down').toLowerCase();
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('usage: scroll <x> <y> [up|down|left|right]');
+    const dirMap = { up: -1, down: 1, left: 2, right: 3 };
+    const direction = dirMap[dirRaw];
+    if (direction === undefined) throw new Error('direction must be up, down, left, or right');
+    await cmd('scroll', { x, y, direction, normalized: false });
+    ok(`scrolled ${dirRaw} at ${x},${y}`);
+  },
+
   async type(args) {
     const text = args.join(' ');
     if (!text) throw new Error('usage: type <text>');
@@ -613,6 +641,34 @@ const handlers = {
 
   async locate(args) {
     const mode = (args[0] || 'current').toLowerCase();
+    if (mode === 'on' || mode === 'enable') {
+      const res = await cmd('location_on', { lock: true }, 60000);
+      if (res.result === 'applied' || res.enabled === true) {
+        ok(`location on via ${res.method || 'device policy'}${res.locked ? ' (locked on)' : ''}`);
+      } else {
+        fail(`location on failed: ${res.reason || res.error || 'unknown error'}`);
+        return;
+      }
+      if (res.location && typeof res.location.latitude === 'number') {
+        console.log(`location:   ${formatCoords(res.location.latitude, res.location.longitude)}`);
+        console.log(`accuracy:   ±${Math.round(res.location.accuracy ?? 0)} m`);
+        console.log(`map:        ${res.location.maps?.open || ''}`);
+      }
+      return;
+    }
+    if (mode === 'off' || mode === 'disable') {
+      const res = await cmd('location_off');
+      if (res.result === 'applied' || res.enabled === false) ok(`location off via ${res.method || 'device policy'}`);
+      else fail(`location off failed: ${res.reason || res.error || 'unknown error'}`);
+      return;
+    }
+    if (mode === 'status') {
+      const res = await cmd('location_status');
+      console.log(`location:   ${res.enabled ? 'on' : 'off'}`);
+      console.log(`permission: ${res.permission ? 'granted' : 'missing'}`);
+      console.log(`owner:      ${res.deviceOwner ? 'device owner' : 'not device owner'}`);
+      return;
+    }
     if (mode === 'history' || mode === 'final5') {
       const limit = Number(args[1]) || 5;
       const res = await httpRequest('GET', `/api/devices/${encodeURIComponent(state.activeDeviceId)}/locations?limit=${limit}`);
@@ -670,6 +726,11 @@ const handlers = {
     ok(`shutdown triggered (${res?.method || 'requested'})`);
   },
 
+  async restart() {
+    const res = await cmd('reboot');
+    ok(`restart triggered (${res?.method || 'requested'})`);
+  },
+
   async 'set-pin'(args) {
     const pin = args[0];
     if (!pin) throw new Error('usage: set-pin <newPinOrPassword>');
@@ -703,6 +764,37 @@ const handlers = {
   async stop() {
     await cmd('ring_stop');
     ok('stopped');
+  },
+
+  async mute() {
+    await cmd('audio_mute', { mute: true });
+    ok('media audio muted');
+  },
+
+  async unmute() {
+    await cmd('audio_mute', { mute: false });
+    ok('media audio unmuted');
+  },
+
+  async volume(args) {
+    const v = args[0];
+    if (v === undefined) throw new Error('usage: volume <0-100>');
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0 || n > 100) throw new Error('volume must be 0–100');
+    const res = await cmd('audio_volume', { volume: n });
+    ok(`volume set to ${res.level}/${res.max}`);
+  },
+
+  async 'vol+'(args) {
+    const steps = Math.min(15, Math.max(1, Number(args[0]) || 1));
+    const res = await cmd('audio_volume_step', { step: steps });
+    ok(`volume up → ${res.level}/${res.max}`);
+  },
+
+  async 'vol-'(args) {
+    const steps = Math.min(15, Math.max(1, Number(args[0]) || 1));
+    const res = await cmd('audio_volume_step', { step: -steps });
+    ok(`volume down → ${res.level}/${res.max}`);
   },
 
   async clip(args) {
@@ -893,7 +985,7 @@ const handlers = {
   },
 };
 
-const ALIASES = { quit: 'exit', ll: 'ls', dir: 'ls', clipboard: 'clip', curl: 'cat', 'find-phone': 'ring', find: 'ring' };
+const ALIASES = { quit: 'exit', ll: 'ls', dir: 'ls', clipboard: 'clip', curl: 'cat', 'find-phone': 'ring', find: 'ring', pair: 'claim' };
 
 function openScreenWindow() {
   const proto = opts.tls ? 'https' : 'http';
@@ -957,16 +1049,17 @@ function printHelp() {
     --help / -h     show help
 
   Commands:
-    login <email> <pw>   sign in and save session token
-    logout               clear saved session — login again to continue
-    devices              list managed devices
+    login <email> <pw>          sign in and save session token
+    logout                      clear saved session — login again to continue
+    claim <pairingToken> [alias]  link a device using the token shown on the phone (alias: pair)
+    devices                     list managed devices
     use <deviceId>       select active device
     status, ping, info, battery, grants, system, storage, memory, display, network
-    locate [last|live|history]
-    lock, shutdown, set-pin <pin>, password-rules <minLen> [numeric|alphanumeric], wipe <adminPw>
-    wake, ring, stop, clip [text], toast <msg>, open <url>
+    locate [last|live|history|on|off|status]
+    lock, shutdown, restart, set-pin <pin>, password-rules <minLen> [numeric|alphanumeric], wipe <adminPw>
+    wake, ring, stop, mute, unmute, volume <0-100>, vol+ [steps], vol- [steps], clip [text], toast <msg>, open <url>
     screen <open|start|stop|status|screenshot|resolution|fps|quality>
-    tap <x> <y>, swipe <x1> <y1> <x2> <y2>, type <text>, search <text>, key <name|code>
+    tap <x> <y>, swipe <x1> <y1> <x2> <y2>, scroll <x> <y> [up|down|left|right], type <text>, search <text>, key <name|code>
     ls, cd, pwd, cat, download, upload, mkdir, rm, mv`);
 }
 

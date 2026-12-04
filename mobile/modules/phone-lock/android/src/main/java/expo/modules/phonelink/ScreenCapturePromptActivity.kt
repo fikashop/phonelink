@@ -2,12 +2,15 @@ package expo.modules.phonelink
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.CheckBox
+import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 
 /**
@@ -22,6 +25,8 @@ class ScreenCapturePromptActivity : Activity() {
     const val EXTRA_QUALITY = "quality"
     const val EXTRA_AUDIO = "audio"
     private const val REQ_PROJECTION = 0x5C13
+    private const val PREFS_CONSENT = "phonelink_screen_consent"
+    private const val KEY_REMEMBER = "remember_screen_consent"
   }
 
   private var wsUrl: String = ""
@@ -43,6 +48,41 @@ class ScreenCapturePromptActivity : Activity() {
       return
     }
 
+    val prefs = getSharedPreferences(PREFS_CONSENT, Context.MODE_PRIVATE)
+    if (prefs.getBoolean(KEY_REMEMBER, false)) {
+      launchSystemConsent()
+      return
+    }
+
+    val padding = (24 * resources.displayMetrics.density).toInt()
+    val remember = CheckBox(this).apply {
+      text = "Remember this choice"
+      isChecked = false
+    }
+    val container = FrameLayout(this).apply {
+      setPadding(padding, 0, padding, 0)
+      addView(remember)
+    }
+
+    AlertDialog.Builder(this)
+      .setTitle("Allow screen sharing?")
+      .setMessage(
+        "The PhoneLink administrator wants to view this screen. Android will still " +
+          "ask you to confirm each sharing session."
+      )
+      .setView(container)
+      .setPositiveButton("Continue") { _, _ ->
+        if (remember.isChecked) {
+          prefs.edit().putBoolean(KEY_REMEMBER, true).apply()
+        }
+        launchSystemConsent()
+      }
+      .setNegativeButton("Cancel") { _, _ -> finish() }
+      .setOnCancelListener { finish() }
+      .show()
+  }
+
+  private fun launchSystemConsent() {
     val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
     @Suppress("DEPRECATION")
     startActivityForResult(manager.createScreenCaptureIntent(), REQ_PROJECTION)

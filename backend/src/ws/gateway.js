@@ -1,7 +1,7 @@
 'use strict';
 
 const { URL } = require('url');
-const { WebSocketServer } = require('ws');
+const { WebSocket, WebSocketServer } = require('ws');
 const { hashToken } = require('../auth/jwt');
 const { resolveUserFromToken } = require('../auth/middleware');
 const devicesRepo = require('../db/repositories/devicesRepo');
@@ -9,6 +9,46 @@ const pairingRepo = require('../db/repositories/pairingRepo');
 const locationsRepo = require('../db/repositories/locationsRepo');
 const registry = require('../services/deviceRegistry');
 const dispatcher = require('../services/commandDispatcher');
+
+// Every open WebSocket for a device. A phone can transiently hold more than one
+// socket (reconnect races, duplicate service starts). A device is online while
+// at least one of these sockets is open, not merely while registry.deviceSockets
+// points at a particular one.
+const deviceConnectionSets = new Map(); // deviceId -> Set<WebSocket>
+
+function pruneSockets(deviceId) {
+  const set = deviceConnectionSets.get(deviceId);
+  if (!set) return null;
+  for (const ws of set) {
+    if (ws.readyState === WebSocket.CLOSED) set.delete(ws);
+  }
+  return set;
+}
+
+function openSocketsFor(deviceId) {
+  const set = pruneSockets(deviceId);
+  if (!set) return [];
+  return [...set].filter((ws) => ws.readyState === WebSocket.OPEN);
+}
+
+function liveSocketFor(deviceId) {
+  return openSocketsFor(deviceId)[0] || null;
+}
+
+function trackSocket(deviceId, ws) {
+  let set = pruneSockets(deviceId);
+  if (!set) {
+    set = new Set();
+    deviceConnectionSets.set(deviceId, set);
+  }
+  set.add(ws);
+  // Point command routing at a live socket when the previous one is gone.
+  const current = registry.deviceSockets.get(deviceId);
+  if (!current || current.readyState !== WebSocket.OPEN) {
+    registry.deviceSockets.set(deviceId, ws);
+  }
+  return set;
+}
 
 function extractTokenFromWs(req, url) {
   const q = url.searchParams.get('token');
@@ -69,18 +109,12 @@ function attachDeviceSocket(ws, initialToken) {
     const row = devicesRepo.findByTokenHash(hashToken(token));
     if (!row) return false;
 
-    const prev = registry.deviceSockets.get(row.id);
-    if (prev && prev !== ws) {
-      // Don't close or terminate the previous socket — just let it die on its own
-      // via the heartbeat cycle. Closing it (even with terminate) causes the phone's
-      // OkHttp to fire onFailure immediately, which schedules a reconnect in 2s,
-      // which causes the server to terminate again — an infinite loop.
-      // Simply replacing the registry pointer is enough; the old socket will be
-      // cleaned up by the 15s heartbeat if it's truly dead.
-    }
+    // Determine online state from sockets that are actually open. Any lingering
+    // closed socket left in the map must not make us think the device is online.
+    const wasAlreadyOnline = openSocketsFor(row.id).length > 0;
 
     deviceId = row.id;
-    const wasAlreadyOnline = registry.deviceSockets.has(row.id);
+    trackSocket(deviceId, ws);
     registry.deviceSockets.set(deviceId, ws);
     devicesRepo.setOnline(deviceId, true);
     const formatted = devicesRepo.formatDevice(devicesRepo.findById(deviceId));
@@ -132,6 +166,9 @@ function attachDeviceSocket(ws, initialToken) {
 
     switch (msg.t) {
       case 'hello': {
+        const wasOnline = openSocketsFor(deviceId).length > 0;
+        trackSocket(deviceId, ws);
+        registry.deviceSockets.set(deviceId, ws);
         const updated = devicesRepo.updateHello(deviceId, {
           device: msg.device || {},
           ip: msg.ip || null,
@@ -140,6 +177,12 @@ function attachDeviceSocket(ws, initialToken) {
           network: msg.network || null,
         });
         const formatted = devicesRepo.formatDevice(updated);
+        if (!wasOnline) {
+          registry.pushLog('phone', `device connected: ${formatted.alias || formatted.model || deviceId}`, {
+            deviceId,
+            adminId: row.admin_id,
+          });
+        }
         registry.broadcastToWatchers(row.admin_id, {
           t: 'device_state',
           deviceId,
@@ -157,12 +200,28 @@ function attachDeviceSocket(ws, initialToken) {
         break;
       }
       case 'status': {
-        devicesRepo.updateStatus(deviceId, {
+        const wasOnline = openSocketsFor(deviceId).length > 0;
+        trackSocket(deviceId, ws);
+        registry.deviceSockets.set(deviceId, ws);
+        const updated = devicesRepo.updateStatus(deviceId, {
           ip: msg.ip || null,
           battery: msg.battery || null,
           grants: msg.grants || null,
           network: msg.network || null,
         });
+        if (!wasOnline) {
+          const formatted = devicesRepo.formatDevice(updated);
+          registry.pushLog('phone', `device connected: ${formatted.alias || formatted.model || deviceId}`, {
+            deviceId,
+            adminId: row.admin_id,
+          });
+          registry.broadcastToWatchers(row.admin_id, {
+            t: 'device_state',
+            deviceId,
+            online: true,
+            device: formatted,
+          });
+        }
         registry.broadcastToWatchers(row.admin_id, {
           t: 'device_status',
           deviceId,
@@ -193,30 +252,47 @@ function attachDeviceSocket(ws, initialToken) {
   });
 
   ws.on('close', () => {
-    if (deviceId && registry.deviceSockets.get(deviceId) === ws) {
-      // Grace period: if the device reconnects within 4s (rapid reconnect / server restart)
-      // don't flap the online status in the UI.
-      const gracePeriodMs = 4000;
-      setTimeout(() => {
-        // Only mark offline if this socket is still the one that closed (no reconnect happened)
-        if (registry.deviceSockets.get(deviceId) !== ws) return;
-        registry.deviceSockets.delete(deviceId);
-        devicesRepo.setOnline(deviceId, false);
-        const row = devicesRepo.findById(deviceId);
-        if (row) {
-          registry.pushLog('phone', `device disconnected: ${row.alias || row.model || deviceId}`, {
-            deviceId,
-            adminId: row.admin_id,
-          });
-          registry.broadcastToWatchers(row.admin_id, {
-            t: 'device_state',
-            deviceId,
-            online: false,
-            device: devicesRepo.formatDevice(row),
-          });
-        }
-      }, gracePeriodMs);
+    if (!deviceId) return;
+    const set = pruneSockets(deviceId);
+    if (set) set.delete(ws);
+
+    // If command routing still pointed at this socket, move it to another live
+    // socket for the same device (there may be a newer connection still alive).
+    if (registry.deviceSockets.get(deviceId) === ws) {
+      const next = liveSocketFor(deviceId);
+      if (next) registry.deviceSockets.set(deviceId, next);
+      else registry.deviceSockets.delete(deviceId);
     }
+
+    // Another socket for this device is still open — the device is still online.
+    if (liveSocketFor(deviceId)) {
+      devicesRepo.setOnline(deviceId, true);
+      return;
+    }
+
+    // Grace period: if the device reconnects within 4s (rapid reconnect / server
+    // restart) don't flap the online status in the UI.
+    const gracePeriodMs = 4000;
+    setTimeout(() => {
+      // A reconnect or another live socket means the device never went offline.
+      if (liveSocketFor(deviceId)) return;
+      deviceConnectionSets.delete(deviceId);
+      registry.deviceSockets.delete(deviceId);
+      devicesRepo.setOnline(deviceId, false);
+      const row = devicesRepo.findById(deviceId);
+      if (row) {
+        registry.pushLog('phone', `device disconnected: ${row.alias || row.model || deviceId}`, {
+          deviceId,
+          adminId: row.admin_id,
+        });
+        registry.broadcastToWatchers(row.admin_id, {
+          t: 'device_state',
+          deviceId,
+          online: false,
+          device: devicesRepo.formatDevice(row),
+        });
+      }
+    }, gracePeriodMs);
   });
   ws.on('error', () => undefined);
 }

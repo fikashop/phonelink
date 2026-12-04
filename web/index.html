@@ -3,10 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PhoneLink v2</title>
-  <link rel="stylesheet" href="/style.css" />
+  <title>PhoneLink</title>
+  <link rel="stylesheet" href="/style.css?v=20261203" />
 </head>
 <body>
+  <div id="toast-container" class="toast-container"></div>
+
   <div id="login-screen" class="screen hidden">
     <div class="login-card">
       <div class="brand">Phone<span>Link</span></div>
@@ -20,36 +22,46 @@
           <label for="login-password">Password</label>
           <input type="password" id="login-password" required autocomplete="current-password" />
         </div>
-        <button type="submit" class="primary">Sign In</button>
+        <button type="submit" class="primary full-width">Sign In</button>
       </form>
       <p class="small dim" id="login-error"></p>
-      <p class="small dim">Top Admin: stevengiki201@gmail.com</p>
     </div>
   </div>
 
   <div id="app-screen" class="screen hidden">
-    <header>
+    <header class="app-header">
       <div class="brand">Phone<span>Link</span></div>
       <div class="header-right">
+        <div id="fleet-status" class="fleet-status" title="Connection and fleet status">
+          <span id="ws-dot" class="dot offline"></span>
+          <span id="ws-label">Connecting…</span>
+          <span class="fleet-divider"></span>
+          <span id="fleet-counts">0 / 0 online</span>
+        </div>
         <select id="device-selector" class="device-selector" disabled>
           <option value="">Select a device…</option>
         </select>
         <span id="user-email" class="user-email"></span>
+        <button id="btn-toggle-admin" class="ghost hidden" title="Top admin monitor">Top Admin</button>
         <button id="btn-logout" class="ghost" title="Sign out">Logout</button>
       </div>
     </header>
 
     <div class="main-container">
       <aside id="device-sidebar" class="sidebar">
-        <div class="sidebar-header">Managed Devices</div>
+        <div class="sidebar-header">
+          <span>Managed Devices</span>
+          <span id="device-count" class="count-badge">0</span>
+        </div>
         <div id="device-list" class="device-list"></div>
         <div class="sidebar-footer">
-          <button id="btn-add-device" class="primary full-width">+ Link Phone (Scan QR)</button>
+          <button id="btn-add-device" class="primary full-width">+ Link Phone by Token</button>
           <div id="link-token-section" style="margin-top:10px;">
             <div id="link-token-toggle-row" style="display:flex;align-items:center;gap:6px;">
               <button id="btn-link-token-toggle" class="ghost full-width" style="font-size:12px;">Link by Token…</button>
             </div>
             <div id="link-token-form" class="hidden" style="margin-top:8px;">
+              <p class="small dim" style="margin:0 0 8px;">On the client phone open PhoneLink → Client, then copy its pairing token and paste it here.</p>
               <div class="field" style="margin-bottom:6px;">
                 <label for="link-token-input" style="font-size:12px;color:var(--dim);">Pairing Token</label>
                 <input type="text" id="link-token-input" placeholder="Paste pairing token…" autocomplete="off" spellcheck="false" />
@@ -74,6 +86,20 @@
         </div>
 
         <section id="device-tabs" class="device-tabs hidden">
+          <div id="device-status-bar" class="device-status-bar">
+            <div class="dsb-identity">
+              <span id="dsb-dot" class="dot offline"></span>
+              <strong id="dsb-name">Device</strong>
+              <span id="dsb-model" class="small dim"></span>
+            </div>
+            <div class="dsb-stats">
+              <span id="dsb-battery" class="dsb-stat" title="Battery">--</span>
+              <span id="dsb-network" class="dsb-stat" title="Network">--</span>
+              <span id="dsb-ip" class="dsb-stat" title="IP address">--</span>
+              <span id="dsb-seen" class="dsb-stat" title="Last seen">--</span>
+            </div>
+          </div>
+
           <nav class="tab-nav">
             <button data-tab="overview" class="tab active">Overview</button>
             <button data-tab="files" class="tab">Files</button>
@@ -88,6 +114,10 @@
               <div class="card">
                 <h3>Device Info</h3>
                 <div id="overview-info" class="small dim">--</div>
+                <div class="row">
+                  <button id="device-rename" class="ghost">Rename</button>
+                  <button id="device-unlink" class="ghost danger-text">Unlink</button>
+                </div>
               </div>
               <div class="card">
                 <h3>Battery</h3>
@@ -98,8 +128,9 @@
                 <button id="overview-refresh-battery" class="ghost">Refresh</button>
               </div>
               <div class="card">
-                <h3>Grants Status</h3>
-                <div id="overview-grants" class="small dim">--</div>
+                <h3>Grants &amp; Permissions</h3>
+                <div id="overview-grants" class="grant-grid">--</div>
+                <button id="overview-refresh-grants" class="ghost">Refresh Status</button>
               </div>
               <div class="card">
                 <h3>Quick Actions</h3>
@@ -108,6 +139,10 @@
                   <button id="overview-wake" class="ghost">Wake</button>
                   <button id="overview-ring" class="ghost">Ring</button>
                   <button id="overview-ring-stop" class="ghost">Stop Ring</button>
+                </div>
+                <div class="row">
+                  <button id="overview-toast" class="ghost">Send Toast…</button>
+                  <button id="overview-open-url" class="ghost">Open URL…</button>
                 </div>
               </div>
             </div>
@@ -123,26 +158,33 @@
               <button id="files-upload" class="primary">Upload to phone</button>
               <input type="file" id="files-input" multiple hidden />
             </div>
-            <div id="files-status" class="small dim"></div>
-            <table id="files-table">
-              <thead>
-                <tr><th>Name</th><th>Size</th><th>Modified</th><th>Actions</th></tr>
-              </thead>
-              <tbody id="files-body"></tbody>
-            </table>
-            <div id="files-empty" class="empty hidden">no device selected</div>
+            <div id="files-status" class="small dim files-status"></div>
+            <div class="table-wrap">
+              <table id="files-table">
+                <thead>
+                  <tr><th>Name</th><th>Size</th><th>Modified</th><th class="actions-col">Actions</th></tr>
+                </thead>
+                <tbody id="files-body"></tbody>
+              </table>
+            </div>
+            <div id="files-empty" class="empty hidden">No files to show</div>
           </div>
 
           <div id="tab-location" class="tab-pane hidden">
             <div class="files-toolbar">
               <button id="locate-current" class="primary">Track Current Location</button>
-              <button id="locate-refresh" class="ghost">Refresh Last 5</button>
+              <button id="locate-on" class="primary">Turn On Location</button>
+              <button id="locate-refresh" class="ghost">Refresh History</button>
               <span class="spacer"></span>
               <span id="location-count" class="small dim"></span>
             </div>
-            <h3>Last 5 Final Locations (from server)</h3>
-            <div id="locations-list" class="locations-list"></div>
-            <div id="live-location-placeholder" class="empty">Click "Track Current Location" for live updates</div>
+            <div class="location-layout">
+              <div class="locations-list" id="locations-list"></div>
+              <div class="map-panel">
+                <div id="live-location-placeholder" class="empty">Select a location to view the map</div>
+                <iframe id="location-map" class="location-map hidden" title="Device location map"></iframe>
+              </div>
+            </div>
           </div>
 
           <div id="tab-mirror" class="tab-pane hidden">
@@ -187,9 +229,15 @@
               <button data-skey="recents" class="ghost">Recents</button>
               <button data-skey="notifications" class="ghost">Notifications</button>
               <label class="small dim checkbox-label"><input id="screen-audio-mute" type="checkbox" /> Mute</label>
+              <button id="btn-vol-down" class="ghost" title="Volume down">🔉</button>
               <input id="screen-audio-volume" type="range" min="0" max="1" step="0.05" value="0.8" aria-label="Audio volume" />
+              <button id="btn-vol-up" class="ghost" title="Volume up">🔊</button>
+            </div>
+            <div class="screen-controls">
               <input id="screen-text" placeholder="text to type on the phone" />
               <button id="btn-screen-text" class="primary">Type</button>
+              <button id="btn-screen-keycode-enter" class="ghost">Enter</button>
+              <button id="btn-screen-keycode-del" class="ghost">Backspace</button>
             </div>
             <p class="small dim">Click = tap · drag = swipe · mouse wheel = scroll. Requires PhoneLink accessibility service enabled on phone.</p>
           </div>
@@ -223,6 +271,7 @@
                 <h3>Power &amp; Emergency</h3>
                 <div class="row">
                   <button id="sec-shutdown" class="warn-btn">Shut Down Phone</button>
+                  <button id="sec-reboot" class="warn-btn">Restart Phone</button>
                   <button id="sec-wipe" class="danger-btn">Erase All Data (Factory Wipe)</button>
                 </div>
                 <p class="small dim">Wipe requires admin password confirmation + typed device name.</p>
@@ -241,8 +290,9 @@
 
           <div id="tab-logs" class="tab-pane hidden">
             <div class="files-toolbar">
-              <div class="spacer"></div>
-              <button id="logs-clear" class="ghost">Clear</button>
+              <input id="logs-filter" class="logs-filter" placeholder="Filter by command, admin, result…" autocomplete="off" />
+              <button id="logs-refresh" class="ghost">Refresh</button>
+              <button id="logs-clear" class="ghost">Clear view</button>
             </div>
             <div id="logs-content" class="log"></div>
           </div>
@@ -253,6 +303,10 @@
     <div id="top-admin-panel" class="top-admin-panel hidden">
       <div class="top-admin-header">
         <h2>Top Admin Monitor</h2>
+        <div style="display:flex; gap:8px;">
+          <button id="top-admin-refresh" class="ghost">Refresh</button>
+          <button id="top-admin-close" class="ghost">Close</button>
+        </div>
       </div>
       <div class="top-admin-tabs">
         <button data-top-tab="overview" class="top-tab active">Overview</button>
@@ -297,11 +351,11 @@
     <div class="modal-card">
       <div class="modal-head">
         <div class="modal-title">Link New Client Phone</div>
-        <button class="ghost" onclick="closeQrModal()">Close</button>
+        <button id="qr-modal-close" class="ghost">Close</button>
       </div>
       <div class="qr-box">
         <img id="qr-img" alt="pairing QR" style="width: 280px;" />
-        <p class="small dim">Scan with client phone camera — it opens PhoneLink, fills this server address, and shows the QR for you to scan from Admin app.</p>
+        <p class="small dim">Scan with the client phone camera — it opens PhoneLink, fills this server address, and shows the QR for you to scan from the Admin app.</p>
         <div id="qr-code-text" class="code"></div>
       </div>
     </div>
@@ -311,6 +365,7 @@
     <div class="modal-card">
       <div class="modal-head">
         <div class="modal-title">Confirm Factory Wipe</div>
+        <button id="wipe-modal-close" class="ghost">Cancel</button>
       </div>
       <p class="small">This will erase all data on the client device. Type the device name and your admin password to confirm:</p>
       <div class="field">
@@ -322,12 +377,12 @@
         <input type="password" id="wipe-admin-password" placeholder="Your admin password" />
       </div>
       <div class="row">
-        <button class="ghost" onclick="closeWipeModal()">Cancel</button>
+        <button class="ghost" id="wipe-cancel-btn">Cancel</button>
         <button class="danger-btn" id="wipe-confirm-btn">Erase Now</button>
       </div>
     </div>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=20261203"></script>
 </body>
 </html>

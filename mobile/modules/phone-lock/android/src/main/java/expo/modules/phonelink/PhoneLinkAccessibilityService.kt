@@ -41,6 +41,33 @@ class PhoneLinkAccessibilityService : AccessibilityService() {
     fun isActive(): Boolean = activeInstance != null
 
     fun instance(): PhoneLinkAccessibilityService? = activeInstance
+
+    // Samsung One UI shows THREE levels for shutdown/restart:
+    //   Level 1 — power menu:            "Power off"  |  "Restart"  |  …
+    //   Level 2 — action picker dialog:  "Power off"  |  "Restart"
+    //   Level 3 — final confirm dialog:  "Power off"  (or just "OK" / "Confirm")
+    //
+    // STEP1_* = what to click in the initial power menu
+    // STEP2_SHUTDOWN / STEP2_RESTART = what to click in the action-picker dialog
+    // STEP3_CONFIRM = what to click in the final confirmation dialog
+
+    val STEP1_SHUTDOWN = listOf("power off", "shut down", "shutdown", "turn off", "switch off")
+    val STEP1_RESTART  = listOf("restart", "reboot")
+
+    // On Samsung the action-picker reuses the same labels — same as step 1
+    val STEP2_SHUTDOWN = listOf("power off", "shut down", "shutdown", "turn off", "switch off")
+    val STEP2_RESTART  = listOf("restart", "reboot")
+
+    // Final confirm: may be a labelled button or a generic OK/Confirm
+    val STEP3_CONFIRM  = listOf(
+      "power off", "shut down", "shutdown", "turn off", "switch off",
+      "restart", "reboot",
+      "ok", "confirm", "yes", "done"
+    )
+
+    // Keep old names as aliases so DeviceOperations compiles unchanged
+    val SHUTDOWN_CONFIRM_TARGETS get() = STEP3_CONFIRM
+    val RESTART_CONFIRM_TARGETS  get() = STEP3_CONFIRM
   }
 
   override fun onServiceConnected() {
@@ -466,40 +493,100 @@ class PhoneLinkAccessibilityService : AccessibilityService() {
   }
 
   /**
-   * Opens the system power menu and attempts to locate and click the "Power off" / "Shut down"
-   * control automatically so unrooted devices can shut down remotely.
+   * Samsung One UI three-step shutdown (no manual tap needed):
+   *   900 ms  → click "Power off" in the power menu        (step 1)
+   *   +700 ms → click "Power off" in the action picker     (step 2, retried up to 4×)
+   *   +700 ms → click the final confirmation button        (step 3, retried up to 4×)
    */
   fun openPowerDialogAndShutdown(): Boolean {
     if (!performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)) return false
     mainHandler.postDelayed({
-      val targets = listOf("power off", "shut down", "shutdown", "turn off")
-      val roots = buildList {
-        rootInActiveWindow?.let(::add)
-        windows.mapNotNullTo(this) { it.root }
+      clickNodeMatching(STEP1_SHUTDOWN)
+      // Step 2: action-picker dialog ("Power off" | "Restart")
+      retryClick(STEP2_SHUTDOWN, attempts = 4, intervalMs = 700L) {
+        // Step 3: final confirmation dialog
+        retryClick(STEP3_CONFIRM, attempts = 4, intervalMs = 700L)
       }
-      for (root in roots) {
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        while (queue.isNotEmpty()) {
-          val node = queue.removeFirst()
-          val label = listOfNotNull(
-            node.text?.toString(),
-            node.contentDescription?.toString()
-          ).joinToString(" ").lowercase()
-          if (targets.any { label.contains(it) }) {
-            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return@postDelayed
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-            if (bounds.width() > 0 && bounds.height() > 0) {
-              dispatchTap(bounds.exactCenterX(), bounds.exactCenterY())
-              return@postDelayed
-            }
-          }
-          for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
-        }
-      }
-    }, 600L)
+    }, 900L)
     return true
+  }
+
+  /**
+   * Samsung One UI three-step restart (no manual tap needed):
+   *   900 ms  → click "Restart" in the power menu          (step 1)
+   *   +700 ms → click "Restart" in the action picker       (step 2, retried up to 4×)
+   *   +700 ms → click the final confirmation button        (step 3, retried up to 4×)
+   */
+  fun openPowerDialogAndRestart(): Boolean {
+    if (!performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)) return false
+    mainHandler.postDelayed({
+      clickNodeMatching(STEP1_RESTART)
+      // Step 2: action-picker dialog ("Power off" | "Restart")
+      retryClick(STEP2_RESTART, attempts = 4, intervalMs = 700L) {
+        // Step 3: final confirmation dialog
+        retryClick(STEP3_CONFIRM, attempts = 4, intervalMs = 700L)
+      }
+    }, 900L)
+    return true
+  }
+
+  /**
+   * Retries [clickNodeMatching] every [intervalMs] ms up to [attempts] times.
+   * Stops as soon as a click lands, then fires [onSuccess] (if provided).
+   * If all attempts are exhausted without a click, [onSuccess] still fires so
+   * the next step runs regardless (handles ROMs that need no extra confirmation).
+   */
+  private fun retryClick(
+    targets: List<String>,
+    attempts: Int,
+    intervalMs: Long,
+    onSuccess: (() -> Unit)? = null
+  ) {
+    if (attempts <= 0) {
+      onSuccess?.invoke()
+      return
+    }
+    mainHandler.postDelayed({
+      if (clickNodeMatching(targets)) {
+        onSuccess?.invoke()
+      } else {
+        retryClick(targets, attempts - 1, intervalMs, onSuccess)
+      }
+    }, intervalMs)
+  }
+
+  /**
+   * Walks every visible accessibility window and clicks the first node whose text or
+   * content-description contains any of the given [targets] (case-insensitive).
+   * Returns true if a node was clicked.
+   */
+  private fun clickNodeMatching(targets: List<String>): Boolean {
+    val roots = buildList {
+      rootInActiveWindow?.let(::add)
+      windows.mapNotNullTo(this) { it.root }
+    }
+    for (root in roots) {
+      val queue = ArrayDeque<AccessibilityNodeInfo>()
+      queue.add(root)
+      while (queue.isNotEmpty()) {
+        val node = queue.removeFirst()
+        val label = listOfNotNull(
+          node.text?.toString(),
+          node.contentDescription?.toString()
+        ).joinToString(" ").lowercase()
+        if (targets.any { label.contains(it) }) {
+          if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+          val bounds = Rect()
+          node.getBoundsInScreen(bounds)
+          if (bounds.width() > 0 && bounds.height() > 0) {
+            dispatchTap(bounds.exactCenterX(), bounds.exactCenterY())
+            return true
+          }
+        }
+        for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+      }
+    }
+    return false
   }
 
   private fun dispatch(path: Path, durationMs: Long): Boolean {

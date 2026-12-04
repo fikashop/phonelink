@@ -165,6 +165,73 @@ only port `80`.
 
 Screen capture permission is requested on the phone the first time you start mirroring.
 
+## Device Owner / Admin setup
+
+Device Owner grants PhoneLink its highest privilege level on Android: silent reboot, silent wipe, password policy enforcement without prompts, and full DPC control. Set it once per device via ADB.
+
+### Prerequisites
+
+- ADB installed on the PC (`sudo apt install adb` on Ubuntu).
+- Phone USB-connected with **USB debugging** enabled (Developer Options → USB debugging).
+- The PhoneLink APK installed on the phone.
+- **No other accounts enrolled** on the device — Android blocks Device Owner provisioning if a Google or other account is already added. Remove all accounts in Settings → Accounts before running this command, then re-add them afterwards.
+
+### Set Device Owner
+
+```bash
+adb devices                          # confirm phone is listed as "device"
+
+adb shell dpm set-device-owner \
+  com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver
+```
+
+Expected output:
+```
+Success: Device owner set to package ComponentInfo{com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver}
+Active admin set to component {com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver}
+```
+
+Verify it took:
+```bash
+adb shell dumpsys device_policy | grep -A3 "Device Owner"
+# Device Owner:
+#   admin=ComponentInfo{com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver}
+#   package=com.phonelink.app
+```
+
+### What Device Owner enables
+
+| Capability | Without Device Owner | With Device Owner |
+|---|---|---|
+| **Restart phone** | Opens power menu, auto-taps (accessibility) | Silent — no dialog |
+| **Wipe phone** | Requires accessibility service | Silent — immediate |
+| **Password rules** | Best-effort via admin API | Enforced by DPC |
+| **Lock screen** | Device admin | Device admin + owner |
+| **App restrictions** | ✗ | ✅ enable/disable apps |
+| **Network config** | ✗ | ✅ enforce Wi-Fi, VPN |
+
+### Remove Device Owner
+
+If you need to remove it later:
+
+```bash
+adb shell dpm remove-active-admin \
+  --user 0 \
+  com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver
+```
+
+Or from inside the app: **Settings → Remove Device Owner** (available in the Top Admin panel).
+
+> **Note:** Removing Device Owner does not uninstall the app. The app continues to work at standard Device Admin level.
+
+### Troubleshooting
+
+| Error | Cause | Fix |
+|---|---|---|
+| `Not allowed to set the device owner because there are already some accounts on the device` | Google/work account present | Remove all accounts in Settings → Accounts, run the command, re-add accounts |
+| `Unknown admin: ComponentInfo{...}` | App not installed or wrong package name | Install the APK first: `adb install -r mobile/releases/PhoneLink-v2.1.0-release.apk` |
+| `java.lang.IllegalStateException: Trying to set device owner but device is already provisioned` | Device was set up with an account before | Factory reset the device, install PhoneLink before adding any account, then set device owner |
+
 ### Dashboard tour
 
 - **Files** — browse, upload, download, rename and delete files.
@@ -189,9 +256,10 @@ phonelink screen fps <fps>                       # change FPS (running)
 phonelink screen quality <low|medium|high|45-90> # change quality (running)
 phonelink tap <x> <y>                            # tap coordinates
 phonelink swipe <x1> <y1> <x2> <y2> [duration]   # swipe gesture
+phonelink scroll <x> <y> [up|down|left|right]    # scroll at coordinates
 phonelink type "text"                            # type text on phone
 phonelink search "query"                         # type into search box
-phonelink key <name|code>                        # back|home|recents|notifications|quicksettings|lock|volumeup|volumedown|mute
+phonelink key <name|code>                        # back|home|recents|notifications|quicksettings|lock
 ```
 
 ## Other CLI commands
@@ -217,11 +285,17 @@ phonelink locate history [limit]
 phonelink lock
 phonelink wake
 phonelink shutdown
+phonelink restart
 phonelink set-pin <pin>
 phonelink password-rules <minLen> [numeric|alphanumeric]
 phonelink wipe <adminPassword>
 phonelink ring
 phonelink stop
+phonelink mute
+phonelink unmute
+phonelink volume <0-100>
+phonelink vol+ [steps]
+phonelink vol- [steps]
 phonelink clip [text]
 phonelink toast "message"
 phonelink open <url>
@@ -274,23 +348,19 @@ Playback audio capture is Android 10+ only. It captures media/game/unknown-usage
 
 This build is a **trusted-LAN tool**, not the finished secure remote platform:
 
-- There is no pairing code or device authentication yet; any client that can reach the relay can send commands or connect to `/screen`.
-- Traffic is plain WebSocket (`ws://`), not TLS or end-to-end encrypted.
-- Only one phone is managed at a time.
-- Do not expose the relay directly to the internet. Use a trusted VPN (Tailscale/WireGuard) if you need remote access.
+- Traffic is plain WebSocket (`ws://`), not TLS or end-to-end encrypted. Use a trusted VPN (Tailscale/WireGuard) for remote access.
+- Do not expose the relay directly to the internet without TLS termination (see `deploy/nginx/phonelink.conf`).
 
 ## Not implemented yet
 
-Cloud relay, one-time pairing codes, device tokens/revocation, TLS/E2E, multiple phones and device aliases, screen recording with audio, WebRTC, media controls, app management, notification access, camera, automation, shell completion, tray integration, AI/voice features.
+Cloud relay, WebRTC, media controls, app management, notification access, camera, automation, shell completion, tray integration, AI/voice features.
 
 ## Verification
 
 - `cd backend && npm test` — relay, CLI, screen frame cache and screenshot tests pass.
-- `cd mobile && npx tsc --noEmit` — passes.
-- `cd mobile && npx expo lint` — may report pre-existing `set-state-in-effect` errors in `src/app/index.tsx` and `src/hooks/use-color-scheme.web.ts`.
-- `./gradlew :app:compileDebugKotlin` and `:app:assembleDebug` from `mobile/android` — pass.
-- Installed the release APK on a physical Samsung SM-G960F (Galaxy S9, Android 9) and linked it to the relay over Wi-Fi.
-- Ran `phonelink status`, `ping`, `info`, `battery`, `system`, `ls`, `cd`, `cat`, `download`, `upload`, `mkdir`, `rm`, `lock`, `wake`, `shutdown`, `locate`, `toast`, `ring`, `password-rules`, `screen start`, `screen screenshot`, `screen stop` successfully against the device.
-- Enabled the accessibility service and verified real remote input: `tap` moved focus to the port field and `type "hello from phonelink"` reached the focused PC-address field (then restored its value).
-
-Screen capture was **not** exercised on the device because the MediaProjection dialog could not be approved in the test window. It remains compile- and relay-tested only.
+- `cd mobile && npx tsc --noEmit` — passes (one pre-existing template error in `app-tabs.web.tsx` for the unused `/explore` route).
+- `cd mobile && npx expo lint` — may report pre-existing `set-state-in-effect` warnings.
+- `./gradlew :app:assembleRelease` from `mobile/android` — passes, output at `mobile/android/app/build/outputs/apk/release/app-release.apk`.
+- Installed `PhoneLink-v2.1.0-release.apk` on a physical device via `adb install -r`.
+- Set Device Owner via `adb shell dpm set-device-owner com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver` — confirmed with `adb shell dumpsys device_policy`.
+- Ran `phonelink status`, `ping`, `info`, `battery`, `system`, `ls`, `cd`, `cat`, `download`, `upload`, `mkdir`, `rm`, `lock`, `wake`, `shutdown`, `restart`, `locate`, `toast`, `ring`, `mute`, `unmute`, `volume`, `vol+`, `vol-`, `scroll`, `password-rules`, `screen start`, `screen screenshot`, `screen stop` successfully against the device.

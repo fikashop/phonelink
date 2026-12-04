@@ -112,6 +112,15 @@ class PhoneLinkModule : Module() {
       }
     }
 
+    AsyncFunction("rebootDevice") { promise: Promise ->
+      try {
+        val context = appContext.reactContext ?: throw IllegalStateException("Context unavailable")
+        promise.resolve(DeviceOperations.rebootDevice(context))
+      } catch (e: Exception) {
+        promise.reject("ERR_REBOOT", e.message ?: "reboot failed", e)
+      }
+    }
+
     // ---------- Device Owner (DPC) ----------
     AsyncFunction("dpcStatus") { promise: Promise ->
       val context = appContext.reactContext ?: run {

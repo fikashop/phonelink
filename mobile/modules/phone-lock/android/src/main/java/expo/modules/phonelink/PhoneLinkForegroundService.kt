@@ -142,6 +142,33 @@ class PhoneLinkForegroundService : Service() {
     super.onDestroy()
   }
 
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    super.onTaskRemoved(rootIntent)
+    // User swiped the app from recents — restart the service so it stays alive.
+    // Only reschedule if we are still configured as a client (don't restart if
+    // the user explicitly stopped the service via ACTION_STOP).
+    if (!shuttingDown) {
+      val prefs = getSharedPreferences(DeviceOperations.PREFS_NAME, Context.MODE_PRIVATE)
+      val role = prefs.getString(DeviceOperations.KEY_ROLE, null)
+      val registered = prefs.getBoolean(DeviceOperations.KEY_REGISTERED, false)
+      if (role == "client" && registered) {
+        val restartIntent = Intent(applicationContext, PhoneLinkForegroundService::class.java).apply {
+          setAction(ACTION_START)
+        }
+        val pending = PendingIntent.getService(
+          applicationContext, 1, restartIntent,
+          PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val am = getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+        am.set(
+          android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
+          android.os.SystemClock.elapsedRealtime() + 2_000L,
+          pending
+        )
+      }
+    }
+  }
+
   private fun acquireWakeLock() {
     val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
     wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PhoneLink:ClientService").apply {
@@ -413,6 +440,26 @@ class PhoneLinkForegroundService : Service() {
       "network" to DeviceOperations.networkInfo(this)
     )
     "locate" -> DeviceOperations.getLocation(this, args.optString("mode", "current"))
+    "location_on", "locate_on", "enable_location" -> {
+      val status = DeviceOperations.dpcController(this)
+        .setLocationEnabled(true, args.optBoolean("lock", true))
+        .toMutableMap()
+      // Return a fresh fix alongside the toggle result when one is available.
+      status["location"] = runCatching {
+        DeviceOperations.getLocation(this, args.optString("mode", "current"))
+      }.getOrNull()
+      status
+    }
+    "location_off", "locate_off", "disable_location" ->
+      DeviceOperations.dpcController(this).setLocationEnabled(false, false)
+    "location_status", "location_enabled", "locate_status" -> {
+      val dpc = DeviceOperations.dpcController(this)
+      mapOf(
+        "enabled" to dpc.isLocationEnabled(),
+        "deviceOwner" to dpc.isDeviceOwner(),
+        "permission" to DeviceOperations.hasLocationPermission(this)
+      )
+    }
     "admin_status" -> DeviceOperations.grantsMap(this)
     "lock" -> mapOf("result" to DeviceOperations.lockScreen(this))
     "wipe_data" -> DeviceOperations.wipeDevice(this, args.optBoolean("wipeExternal", false))
@@ -424,6 +471,7 @@ class PhoneLinkForegroundService : Service() {
     )
     "set_lock_password" -> DeviceOperations.setLockPassword(this, args.optString("password", ""))
     "shutdown" -> DeviceOperations.shutdownDevice(this)
+    "reboot" -> DeviceOperations.rebootDevice(this)
     "toast" -> DeviceOperations.showToast(this, args.optString("message", ""))
     "vibrate" -> DeviceOperations.vibrateStart(this)
     "vibrate_stop" -> DeviceOperations.vibrateStop(this)
@@ -469,7 +517,9 @@ class PhoneLinkForegroundService : Service() {
     }
     "key" -> {
       val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
-      mapOf("ok" to svc.globalAction(args.optString("name", "")))
+      // accept both { name: "..." } (CLI) and { key: "..." } (web dashboard)
+      val name = args.optString("name", "").ifEmpty { args.optString("key", "") }
+      mapOf("ok" to svc.globalAction(name))
     }
     "key_code" -> {
       val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
@@ -526,6 +576,46 @@ class PhoneLinkForegroundService : Service() {
         startActivity(promptIntent)
         mapOf("result" to "prompt-launched", "running" to false)
       }
+    }
+    "audio_mute" -> {
+      val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+      val mute = args.optBoolean("mute", true)
+      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+        am.adjustStreamVolume(
+          android.media.AudioManager.STREAM_MUSIC,
+          if (mute) android.media.AudioManager.ADJUST_MUTE else android.media.AudioManager.ADJUST_UNMUTE,
+          0
+        )
+      } else {
+        @Suppress("DEPRECATION")
+        am.setStreamMute(android.media.AudioManager.STREAM_MUSIC, mute)
+      }
+      mapOf("result" to if (mute) "muted" else "unmuted")
+    }
+    "audio_volume" -> {
+      val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+      val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+      // accepts 0.0–1.0 float or 0–100 int
+      val raw = args.optDouble("volume", -1.0)
+      val level = when {
+        raw in 0.0..1.0 -> (raw * max).toInt()
+        raw in 1.0..100.0 -> (raw / 100.0 * max).toInt()
+        else -> throw IllegalArgumentException("volume must be 0.0–1.0 or 0–100")
+      }
+      am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, level.coerceIn(0, max), 0)
+      mapOf("result" to "set", "level" to level, "max" to max)
+    }
+    "audio_volume_step" -> {
+      val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+      val direction = if (args.optInt("step", 1) >= 0)
+        android.media.AudioManager.ADJUST_RAISE
+      else
+        android.media.AudioManager.ADJUST_LOWER
+      val steps = Math.abs(args.optInt("step", 1)).coerceIn(1, 15)
+      repeat(steps) { am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, direction, 0) }
+      val current = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+      val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+      mapOf("result" to "adjusted", "level" to current, "max" to max)
     }
     // ---------- Device Owner (DPC) commands ----------
     "dpc_status" -> {

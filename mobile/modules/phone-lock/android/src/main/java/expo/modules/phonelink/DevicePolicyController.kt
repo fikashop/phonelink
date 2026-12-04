@@ -1,10 +1,12 @@
 package expo.modules.phonelink
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
@@ -250,6 +252,137 @@ class DevicePolicyController(private val context: Context) {
     dpm.setPasswordMinimumLength(adminComp, length.coerceIn(1, 16))
     audit("password_min_length_set", mapOf("length" to length))
     return mapOf("result" to "applied", "length" to length)
+  }
+
+  // ============ Location Policy ============
+
+  /** Returns whether the system location master switch is currently on. */
+  fun isLocationEnabled(): Boolean {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      lm?.isLocationEnabled ?: false
+    } else {
+      @Suppress("DEPRECATION")
+      Settings.Secure.getInt(
+        context.contentResolver,
+        Settings.Secure.LOCATION_MODE,
+        Settings.Secure.LOCATION_MODE_OFF
+      ) != Settings.Secure.LOCATION_MODE_OFF
+    }
+  }
+
+  /** Silently grants the location runtime permissions. Device Owner only. */
+  @Suppress("DEPRECATION")
+  fun grantLocationPermissions(): Map<String, Any?> {
+    val dpm = dpm ?: return mapOf("result" to "error", "reason" to "no_device_policy_manager")
+    if (!isDeviceOwner()) return mapOf("result" to "error", "reason" to "device_owner_required")
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return mapOf("result" to "skipped", "reason" to "api_below_android_6")
+    }
+    val permissions = mutableListOf(
+      Manifest.permission.ACCESS_FINE_LOCATION,
+      Manifest.permission.ACCESS_COARSE_LOCATION
+    )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      permissions.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    }
+    val granted = mutableListOf<String>()
+    val failed = mutableListOf<String>()
+    for (permission in permissions) {
+      try {
+        dpm.setPermissionGrantState(
+          adminComp,
+          context.packageName,
+          permission,
+          DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+        )
+        granted.add(permission.substringAfterLast('.'))
+      } catch (e: Exception) {
+        failed.add("${permission.substringAfterLast('.')}: ${e.message}")
+      }
+    }
+    return mapOf("granted" to granted, "failed" to failed)
+  }
+
+  /**
+   * Turns the system location master switch on or off without user interaction.
+   *
+   * Prefers the Device Owner API (Android 11+), then the device-owner secure-settings
+   * path, then a provisioned WRITE_SECURE_SETTINGS grant. Optionally applies the
+   * no_config_location user restriction so the switch cannot be turned off again.
+   */
+  @Suppress("DEPRECATION")
+  fun setLocationEnabled(enabled: Boolean, lock: Boolean = false): Map<String, Any?> {
+    val dpm = dpm
+    val owner = isDeviceOwner()
+    val permissions = if (enabled && owner) grantLocationPermissions() else emptyMap<String, Any?>()
+    var method: String? = null
+    var error: String? = null
+
+    if (owner && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      try {
+        dpm?.setLocationEnabled(adminComp, enabled)
+        method = "device-owner"
+      } catch (e: Exception) {
+        error = e.message
+      }
+    }
+
+    if (method == null && owner && dpm != null) {
+      try {
+        dpm.setSecureSetting(
+          adminComp,
+          Settings.Secure.LOCATION_MODE,
+          if (enabled) Settings.Secure.LOCATION_MODE_HIGH_ACCURACY.toString() else Settings.Secure.LOCATION_MODE_OFF.toString()
+        )
+        method = "device-owner-secure-setting"
+      } catch (e: Exception) {
+        error = e.message
+      }
+    }
+
+    if (method == null &&
+      context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+    ) {
+      try {
+        Settings.Secure.putInt(
+          context.contentResolver,
+          Settings.Secure.LOCATION_MODE,
+          if (enabled) Settings.Secure.LOCATION_MODE_HIGH_ACCURACY else Settings.Secure.LOCATION_MODE_OFF
+        )
+        method = "write-secure-settings"
+      } catch (e: Exception) {
+        error = e.message
+      }
+    }
+
+    if (method == null) {
+      return mapOf(
+        "result" to "error",
+        "reason" to "device_owner_or_write_secure_settings_required",
+        "deviceOwner" to owner,
+        "error" to error
+      )
+    }
+
+    if (owner && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      try {
+        if (lock) dpm?.addUserRestriction(adminComp, "no_config_location")
+        else dpm?.clearUserRestriction(adminComp, "no_config_location")
+      } catch (_: Exception) { /* restriction may be unsupported */ }
+    }
+
+    val out = mutableMapOf<String, Any?>(
+      "result" to "applied",
+      "enabled" to enabled,
+      "method" to method,
+      "deviceOwner" to owner,
+      "locationEnabled" to isLocationEnabled(),
+      "locked" to (lock && owner)
+    )
+    out.putAll(permissions)
+    audit("location_set", mapOf("enabled" to enabled, "method" to method, "lock" to lock))
+    return out
   }
 
   // ============ Audit Logging ============

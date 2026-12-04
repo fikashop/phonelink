@@ -111,7 +111,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const setClientPairedSession = useCallback(
     async (serverUrl: string, deviceId: string, deviceToken: string, adminEmail: string | null) => {
       await saveClientPaired(serverUrl, deviceId, deviceToken, adminEmail);
-      startNativeClientService(serverUrl, deviceId, deviceToken);
+      startNativeClientService(serverUrl, deviceId, deviceToken, true);
       await reload();
     },
     [reload],

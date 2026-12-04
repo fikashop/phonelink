@@ -152,6 +152,7 @@ type PhoneLinkModule = {
   setPasswordRules(minLength: number, pinOnly: boolean, minNumeric: number): Promise<{ result: string; method?: string }>;
   setLockPassword(newPassword: string): Promise<{ result: string; method?: string }>;
   shutdownDevice(): Promise<{ result: string; method?: string }>;
+  rebootDevice(): Promise<{ result: string; method?: string }>;
   hasStorageAccess(): boolean;
   requestStorageAccess(): Promise<boolean>;
   isIgnoringBatteryOptimizations(): boolean;

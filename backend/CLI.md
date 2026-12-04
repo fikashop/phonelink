@@ -39,6 +39,22 @@ phonelink locate live
 phonelink --device <deviceId> battery   # override active device per-call
 ```
 
+## Location
+
+```bash
+phonelink locate on       # turn the phone's location switch on (device owner, no touch)
+phonelink locate off      # turn it off and release the lock
+phonelink locate status   # show switch state, permission, and owner status
+phonelink locate          # current fix
+phonelink locate last     # last known fix
+phonelink locate live 5   # poll 5 fixes
+phonelink locate history  # recent stored fixes
+```
+
+`locate on` uses the Device Owner policy, grants the location permissions silently,
+and applies `no_config_location` so the switch cannot be turned back off. Run
+`locate off` to release that restriction.
+
 ## Logout
 
 ```bash

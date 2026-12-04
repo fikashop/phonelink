@@ -255,6 +255,19 @@ async function main() {
     const topAllDevices = await api('GET', '/api/top-admin/devices', null, topToken);
     check('top admin sees all devices on server', topAllDevices.body?.devices?.length === 2);
 
+    // Regression: a transient/duplicate device socket closing must not mark a
+    // still-connected phone offline (reconnect races used to flap the status).
+    const dupPhoneWs = await connectWs(`/ws/device?token=${encodeURIComponent(paired1.deviceToken)}`);
+    attachFakePhone(dupPhoneWs, 'Pixel 9 Client-1');
+    await wait(200);
+    dupPhoneWs.close();
+    await wait(4500);
+    const afterDupDevices = await api('GET', '/api/devices', null, admin1Token);
+    const alphaAfterDup = afterDupDevices.body?.devices?.find((d) => d.id === claim1.body.device.id);
+    check('phone stays online after duplicate socket closes', alphaAfterDup?.isOnline === true);
+    const pingAfterDup = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'ping', timeoutMs: 5000 }, admin1Token);
+    check('commands still reach phone after duplicate socket closes', pingAfterDup.status === 200 && pingAfterDup.body?.ok === true);
+
     // 6. Commands from Admin 1 & Top Admin
     const lockRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'lock' }, admin1Token);
     check('admin 1 locks phone 1', lockRes.status === 200 && lockRes.body?.data?.result === 'locked');

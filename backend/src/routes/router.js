@@ -58,6 +58,11 @@ function serveStatic(req, res) {
     sendJson(res, 404, { error: 'not found' });
     return;
   }
+  const noCache = {
+    'Cache-Control': 'no-cache, no-store, must-revalidate',
+    Pragma: 'no-cache',
+    Expires: '0',
+  };
   const urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
   let filePath = path.join(env.WEB_DIR, urlPath === '/' ? 'index.html' : urlPath);
   const relative = path.relative(env.WEB_DIR, filePath);
@@ -75,13 +80,13 @@ function serveStatic(req, res) {
           res.end('not found');
           return;
         }
-        res.writeHead(200, { 'Content-Type': MIME['.html'] });
+        res.writeHead(200, { ...noCache, 'Content-Type': MIME['.html'] });
         res.end(data2);
       });
       return;
     }
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    res.writeHead(200, { ...noCache, 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(data);
   });
 }
