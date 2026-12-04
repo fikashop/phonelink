@@ -109,6 +109,11 @@ class PhoneLinkForegroundService : Service() {
     startInForeground()
     running = true
 
+    // Managed devices get storage access without a tap prompt.
+    workerHandler?.post {
+      runCatching { DeviceOperations.dpcController(this).grantStoragePermissions() }
+    }
+
     if (intent?.action == ACTION_RECONNECT) {
       workerHandler?.post {
         closeSocket()
@@ -460,6 +465,7 @@ class PhoneLinkForegroundService : Service() {
         "permission" to DeviceOperations.hasLocationPermission(this)
       )
     }
+    "storage_grant" -> DeviceOperations.dpcController(this).grantStoragePermissions()
     "admin_status" -> DeviceOperations.grantsMap(this)
     "lock" -> mapOf("result" to DeviceOperations.lockScreen(this))
     "wipe_data" -> DeviceOperations.wipeDevice(this, args.optBoolean("wipeExternal", false))

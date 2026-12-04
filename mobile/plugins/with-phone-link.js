@@ -76,6 +76,8 @@ const withManifestChanges = (config) =>
     const root = manifest.manifest;
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
     app.$['android:usesCleartextTraffic'] = 'true';
+    // Android 10 ignores File API access to shared storage without this opt-out.
+    app.$['android:requestLegacyExternalStorage'] = 'true';
 
     const permissions = root['uses-permission'] ?? (root['uses-permission'] = []);
     const ensurePermission = (name, maxSdkVersion) => {

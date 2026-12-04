@@ -254,6 +254,49 @@ class DevicePolicyController(private val context: Context) {
     return mapOf("result" to "applied", "length" to length)
   }
 
+  // ============ Storage Policy ============
+
+  /**
+   * Silently grants the legacy storage runtime permissions. Device Owner only.
+   * On Android 13+ the manifest caps these at API 32, so MANAGE_EXTERNAL_STORAGE
+   * (All files access) must be granted to the app through the provisioning policy.
+   */
+  @Suppress("DEPRECATION")
+  fun grantStoragePermissions(): Map<String, Any?> {
+    val dpm = dpm ?: return mapOf("result" to "error", "reason" to "no_device_policy_manager")
+    if (!isDeviceOwner()) return mapOf("result" to "error", "reason" to "device_owner_required")
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return mapOf("result" to "skipped", "reason" to "api_below_android_6")
+    }
+    val granted = mutableListOf<String>()
+    val failed = mutableListOf<String>()
+    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+      for (permission in listOf(
+        Manifest.permission.READ_EXTERNAL_STORAGE,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE
+      )) {
+        try {
+          dpm.setPermissionGrantState(
+            adminComp,
+            context.packageName,
+            permission,
+            DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+          )
+          granted.add(permission.substringAfterLast('.'))
+        } catch (e: Exception) {
+          failed.add("${permission.substringAfterLast('.')}: ${e.message}")
+        }
+      }
+    }
+    val allFiles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      Environment.isExternalStorageManager()
+    } else {
+      true
+    }
+    audit("storage_permissions_granted", mapOf("granted" to granted, "allFiles" to allFiles))
+    return mapOf("result" to "applied", "granted" to granted, "failed" to failed, "allFiles" to allFiles)
+  }
+
   // ============ Location Policy ============
 
   /** Returns whether the system location master switch is currently on. */
