@@ -2,20 +2,24 @@
 
 This setup runs the Node relay as a `systemd` service and serves the static web
 dashboard with nginx. nginx also proxies the API and all WebSocket traffic, so
-the phone and browser only need port `80` on the LAN.
+the phone and browser only need port `80` on the LAN (and `443` for WAN/TLS).
 
-The current Android client uses `ws://`, not `wss://`. Keep this deployment on
-the trusted LAN or a VPN. Do not put it on the public internet with HTTPS until
-the mobile app supports `wss://`.
+The Android client supports both `ws://` and `wss://` (it derives `wss://`
+automatically from an `https://` server URL) and reconnects on network changes.
+Keep a plain-HTTP LAN deployment on the trusted LAN or a VPN; use TLS for any
+public/WAN deployment.
 
 ## 1. Install Node.js and nginx
+
+The backend uses the built-in `node:sqlite` module, so it needs **Node.js 22.5
+or newer**.
 
 ```bash
 sudo apt update
 sudo apt install -y nginx curl
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt install -y nodejs
-node --version   # should be v20.x or newer
+node --version   # should be v22.5.0 or newer
 ```
 
 ## 2. Create the service user and copy the project
@@ -52,10 +56,20 @@ PHONELINK_DASHBOARD_URL=http://192.168.1.50/
 PHONELINK_QR_HOST=192.168.1.50
 PHONELINK_QR_PORT=80
 PHONELINK_SERVE_WEB=0
+PHONELINK_DB_PATH=/opt/phonelink/data/phonelink.db
+PHONELINK_JWT_SECRET=replace-with-openssl-rand-hex-48
+PHONELINK_TOP_ADMIN_PASSWORD=replace-with-a-strong-password
+PHONELINK_ALLOW_REGISTER=0
 ```
 
-Replace `192.168.1.50` with the server's LAN IP or hostname. Then lock down the
-env file:
+Replace `192.168.1.50` with the server's LAN IP or hostname. Setting
+`PHONELINK_ALLOW_REGISTER=0` disables public admin signup; create admin accounts
+from the Android app before locking it down, or call `POST /api/auth/register`
+directly. The Top Admin account is seeded on first boot — if you leave
+`PHONELINK_TOP_ADMIN_PASSWORD` empty, the generated password is written to
+`/opt/phonelink/data/top-admin-bootstrap.txt`.
+
+Then lock down the env file:
 
 ```bash
 sudo chown root:phonelink /etc/phonelink/backend.env
@@ -112,15 +126,18 @@ sudo systemctl status phonelink-backend
 sudo nginx -t
 ```
 
-Open `http://192.168.1.50/` on a computer on the same network. The dashboard QR
-code should encode `ws://192.168.1.50:80/phone`.
+Open `http://192.168.1.50/` on a computer on the same network. `api/info` should
+report `version: 2` and the dashboard should reach the admin WebSocket at
+`/ws/admin`.
 
 Test from the phone:
 
-1. Scan the dashboard QR code or enter the server IP with port `80`.
-2. Confirm the phone shows as linked in the dashboard.
-3. Open the Screen tab, start mirroring, and approve the phone prompt.
-4. Confirm files, commands, and screen streaming work through nginx.
+1. On the Client phone enter `http://192.168.1.50` (port `80`) and choose
+   **Continue as Client**; grant the requested permissions.
+2. On an Admin phone or the dashboard, claim the Client's pairing QR/token.
+3. Confirm the phone shows as online in the fleet list.
+4. Open the Screen tab, start mirroring, and approve the phone prompt.
+5. Confirm files, commands, and screen streaming work through nginx.
 
 ## Updating
 
@@ -157,6 +174,7 @@ The Android client derives `wss://` automatically from `https://` server URLs vi
 
 ## Notes
 
-- The relay keeps state in memory. Restarting it disconnects the phone and the dashboard, but both reconnect.
-- Only one phone is managed at a time.
-- Authentication is admin-login based (registration is optional). Use TLS + strong passwords when exposed on WAN; on a trusted LAN or VPN the HTTP deployment is acceptable.
+- Durable state (users, devices, pairing sessions, locations, policies, audit logs) is stored in SQLite at `PHONELINK_DB_PATH`. Live sockets and the latest screen frame are in memory; restarting the relay disconnects phones and dashboards, but both reconnect.
+- One admin can manage multiple phones, and multiple admins can share one server. Each admin sees only their own devices; the Top Admin sees everything and can suspend admin accounts.
+- Authentication is admin-login based (public registration is optional). Use TLS + strong passwords when exposed on WAN; on a trusted LAN or VPN the HTTP deployment is acceptable.
+- Back up `/opt/phonelink/data/` (SQLite database and JWT secret) along with the env file.

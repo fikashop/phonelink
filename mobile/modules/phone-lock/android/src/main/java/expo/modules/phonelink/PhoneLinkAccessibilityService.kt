@@ -2,6 +2,7 @@ package expo.modules.phonelink
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -15,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
@@ -288,6 +290,194 @@ class PhoneLinkAccessibilityService : AccessibilityService() {
     return editable.sortedByDescending { it.isFocused }
   }
 
+  // ---------- lock screen unlock ----------
+
+  /**
+   * Wakes the keyguard bouncer and enters [pin] without user interaction.
+   * Uses the numeric keypad when present, otherwise writes into the password
+   * field and submits with the keyboard Enter key. The credential is never
+   * written to the clipboard or logged.
+   */
+  fun unlockWithPin(pin: String): Map<String, Any?> {
+    if (pin.isEmpty()) return mapOf("result" to "missing-pin")
+    if (!isKeyguardLocked()) return mapOf("result" to "already-unlocked")
+
+    // Swipe up to reveal the secure bouncer if it is not already showing.
+    if (keyguardEditable() == null && !hasKeyguardKeypad()) {
+      swipe(0.5f, 0.9f, 0.5f, 0.25f, 300L)
+      SystemClock.sleep(250L)
+    }
+
+    val deadline = SystemClock.uptimeMillis() + 3_000L
+    var textTried = false
+    var keypadTried = false
+
+    while (SystemClock.uptimeMillis() < deadline) {
+      if (!isKeyguardLocked()) return mapOf("result" to "unlocked", "method" to "already")
+
+      // Numeric keyguard: tap the PIN pad, then its OK key. Do not also write
+      // into the PIN field or the digits are duplicated.
+      if (!keypadTried && hasKeyguardKeypad()) {
+        keypadTried = true
+        if (tapKeyguardDigits(pin)) {
+          submitKeyguard()
+          if (awaitUnlock(2_000L)) return mapOf("result" to "unlocked", "method" to "keypad")
+        }
+        continue
+      }
+
+      if (!textTried && !keypadTried) {
+        val field = keyguardEditable()
+        if (field != null) {
+          textTried = true
+          if (setKeyguardText(field, pin)) {
+            submitKeyguard()
+            if (awaitUnlock(2_000L)) return mapOf("result" to "unlocked", "method" to "text")
+          }
+        }
+      }
+
+      SystemClock.sleep(120L)
+    }
+
+    return mapOf(
+      "result" to if (!isKeyguardLocked()) "unlocked" else "failed",
+      "reason" to "could not enter the PIN on the lock screen",
+      "method" to when {
+        textTried -> "text"
+        keypadTried -> "keypad"
+        else -> "none"
+      }
+    )
+  }
+
+  private fun keyguardManager(): KeyguardManager? =
+    getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+
+  private fun isKeyguardLocked(): Boolean = keyguardManager()?.isKeyguardLocked ?: false
+
+  private fun awaitUnlock(timeoutMs: Long): Boolean {
+    val deadline = SystemClock.uptimeMillis() + timeoutMs
+    while (SystemClock.uptimeMillis() < deadline) {
+      if (!isKeyguardLocked()) return true
+      SystemClock.sleep(100L)
+    }
+    return !isKeyguardLocked()
+  }
+
+  private fun keyguardRoots(): List<AccessibilityNodeInfo> {
+    val system = windows
+      .filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM }
+      .mapNotNull { it.root }
+    if (system.isNotEmpty()) return system
+    return listOfNotNull(rootInActiveWindow)
+  }
+
+  private fun keyguardEditable(): AccessibilityNodeInfo? {
+    val nodes = mutableListOf<AccessibilityNodeInfo>()
+    for (root in keyguardRoots()) {
+      root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { if (it.isEditable) nodes.add(it) }
+      val queue = ArrayDeque<AccessibilityNodeInfo>()
+      queue.add(root)
+      while (queue.isNotEmpty()) {
+        val node = queue.removeFirst()
+        if (node.isVisibleToUser && node.isEditable && nodes.none { it == node }) nodes.add(node)
+        for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+      }
+    }
+    return nodes.firstOrNull { it.isFocused } ?: nodes.firstOrNull()
+  }
+
+  private fun hasKeyguardKeypad(): Boolean =
+    findKeyguardNode { node -> node.isClickable && hasExactLabel(node, "1") } != null &&
+      findKeyguardNode { node -> node.isClickable && hasExactLabel(node, "0") } != null
+
+  private fun tapKeyguardDigits(pin: String): Boolean {
+    if (!pin.all(Char::isDigit)) return false
+    for (digit in pin) {
+      val node = findKeyguardNode { it.isClickable && hasExactLabel(it, digit.toString()) }
+        ?: return false
+      if (!clickNode(node)) return false
+      SystemClock.sleep(60L)
+    }
+    return true
+  }
+
+  private fun hasExactLabel(node: AccessibilityNodeInfo, value: String): Boolean =
+    node.text?.toString()?.trim() == value ||
+      node.contentDescription?.toString()?.trim() == value
+
+  private fun submitKeyguard(): Boolean {
+    val field = keyguardEditable()
+    if (field != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+      field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+    ) {
+      return true
+    }
+    // Samsung and many OEM keyguards have no visible submit button; the IME
+    // Enter/Done key performs the unlock. Make sure the keyboard is showing.
+    awaitKeyguardKeyboard(900L)
+    if (tapImeKey(enterLabels)) return true
+    val labels = listOf("enter", "unlock", "confirm", "done", "ok", "check", "→", "✓")
+    val node = findKeyguardNode { candidate ->
+      candidate.isClickable && labels.any { nodeLabel(candidate).contains(it) }
+    }
+    return node != null && clickNode(node)
+  }
+
+  private fun keyguardKeyboardVisible(): Boolean =
+    windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+
+  private fun awaitKeyguardKeyboard(timeoutMs: Long): Boolean {
+    val deadline = SystemClock.uptimeMillis() + timeoutMs
+    while (SystemClock.uptimeMillis() < deadline) {
+      if (keyguardKeyboardVisible()) return true
+      SystemClock.sleep(80L)
+    }
+    return keyguardKeyboardVisible()
+  }
+
+  private fun nodeLabel(node: AccessibilityNodeInfo): String =
+    listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+      .joinToString(" ")
+      .trim()
+      .lowercase()
+
+  private fun findKeyguardNode(predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+    for (root in keyguardRoots()) {
+      val queue = ArrayDeque<AccessibilityNodeInfo>()
+      queue.add(root)
+      while (queue.isNotEmpty()) {
+        val node = queue.removeFirst()
+        if (node.isVisibleToUser && predicate(node)) return node
+        for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+      }
+    }
+    return null
+  }
+
+  private fun clickNode(node: AccessibilityNodeInfo): Boolean {
+    if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+    val bounds = Rect()
+    node.getBoundsInScreen(bounds)
+    return bounds.width() > 0 && bounds.height() > 0 &&
+      dispatchTap(bounds.exactCenterX(), bounds.exactCenterY())
+  }
+
+  private fun setKeyguardText(node: AccessibilityNodeInfo, text: String): Boolean {
+    // Tapping the field raises the IME, which supplies the Enter/Done key used
+    // by password keyguards (they have no separate submit button).
+    if (!keyguardKeyboardVisible()) {
+      clickNode(node)
+      awaitKeyguardKeyboard(700L)
+    }
+    node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    val args = Bundle().apply {
+      putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+    }
+    return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+  }
+
   // ---------- Android key codes ----------
 
   private val enterLabels = listOf("enter", "return", "done", "go", "send", "search", "next")
@@ -379,19 +569,54 @@ class PhoneLinkAccessibilityService : AccessibilityService() {
           node.text?.toString(),
           node.viewIdResourceName
         ).joinToString(" ").lowercase()
-        if (labels.any { label.contains(it) }) {
-          val bounds = Rect()
-          node.getBoundsInScreen(bounds)
-          if (bounds.width() > 0 && bounds.height() > 0 &&
-            dispatchTap(bounds.exactCenterX(), bounds.exactCenterY())
-          ) {
-            return true
+        if (labels.any { label.contains(it) } && tapNode(node)) return true
+        for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+      }
+    }
+    // Some keyboards draw the Enter key without an accessible label. The
+    // Enter/action key is the bottom-right most clickable key.
+    return tapImeEnterFallback(roots)
+  }
+
+  private fun tapNode(node: AccessibilityNodeInfo): Boolean {
+    if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+    val bounds = Rect()
+    node.getBoundsInScreen(bounds)
+    return bounds.width() > 0 && bounds.height() > 0 &&
+      dispatchTap(bounds.exactCenterX(), bounds.exactCenterY())
+  }
+
+  private fun tapImeEnterFallback(roots: List<AccessibilityNodeInfo>): Boolean {
+    val metrics = resources.displayMetrics
+    val maxKeyHeight = metrics.heightPixels / 3
+    var best: AccessibilityNodeInfo? = null
+    var bestBounds: Rect? = null
+    var bestScore = Int.MIN_VALUE
+    for (root in roots) {
+      val queue = ArrayDeque<AccessibilityNodeInfo>()
+      queue.add(root)
+      while (queue.isNotEmpty()) {
+        val node = queue.removeFirst()
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        // Ignore the keyboard container/root; keys are small lower-screen nodes.
+        if (bounds.width() > 0 && bounds.height() in 1..maxKeyHeight &&
+          bounds.bottom > metrics.heightPixels / 2
+        ) {
+          val score = bounds.bottom + bounds.right
+          if (score > bestScore) {
+            best = node
+            bestBounds = bounds
+            bestScore = score
           }
         }
         for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
       }
     }
-    return false
+    val node = best ?: return false
+    val bounds = bestBounds ?: return false
+    if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+    return dispatchTap(bounds.exactCenterX(), bounds.exactCenterY())
   }
 
   private fun focusedEditable(): AccessibilityNodeInfo? =

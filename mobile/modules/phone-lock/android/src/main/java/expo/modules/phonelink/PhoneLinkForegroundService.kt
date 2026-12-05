@@ -468,6 +468,7 @@ class PhoneLinkForegroundService : Service() {
     "storage_grant" -> DeviceOperations.dpcController(this).grantStoragePermissions()
     "admin_status" -> DeviceOperations.grantsMap(this)
     "lock" -> mapOf("result" to DeviceOperations.lockScreen(this))
+    "unlock" -> DeviceOperations.unlockScreen(this, args.optString("pin", ""))
     "wipe_data" -> DeviceOperations.wipeDevice(this, args.optBoolean("wipeExternal", false))
     "set_password_rules" -> DeviceOperations.setPasswordRules(
       this,

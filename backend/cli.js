@@ -721,6 +721,21 @@ const handlers = {
     ok('screen locked');
   },
 
+  async unlock(args) {
+    const pin = args[0];
+    if (!pin) throw new Error('usage: unlock <pin>');
+    const res = await cmd('unlock', { pin }, 45000);
+    if (res?.result === 'already-unlocked') {
+      ok('screen is already unlocked');
+      return;
+    }
+    if (res?.result === 'unlocked') {
+      ok(`screen unlocked (${res.method || 'accessibility'})`);
+      return;
+    }
+    throw new Error(res?.reason || `unlock failed (${res?.result || 'unknown'})`);
+  },
+
   async shutdown() {
     const res = await cmd('shutdown');
     ok(`shutdown triggered (${res?.method || 'requested'})`);
@@ -1056,7 +1071,7 @@ function printHelp() {
     use <deviceId>       select active device
     status, ping, info, battery, grants, system, storage, memory, display, network
     locate [last|live|history|on|off|status]
-    lock, shutdown, restart, set-pin <pin>, password-rules <minLen> [numeric|alphanumeric], wipe <adminPw>
+    lock, unlock <pin>, shutdown, restart, set-pin <pin>, password-rules <minLen> [numeric|alphanumeric], wipe <adminPw>
     wake, ring, stop, mute, unmute, volume <0-100>, vol+ [steps], vol- [steps], clip [text], toast <msg>, open <url>
     screen <open|start|stop|status|screenshot|resolution|fps|quality>
     tap <x> <y>, swipe <x1> <y1> <x2> <y2>, scroll <x> <y> [up|down|left|right], type <text>, search <text>, key <name|code>

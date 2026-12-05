@@ -17,7 +17,9 @@ After install, the `phonelink` command is available everywhere.
 
 ## Server
 
-The CLI is hardcoded to talk to `http://192.168.1.6:7842`. There is no `--server` flag — every installed `phonelink` CLI points at this server. If the server address changes, rebuild and reinstall the CLI.
+The CLI defaults to `http://192.168.1.6:7842`, but the address is only a default:
+use `--host` and `--port` to point any installed copy at another relay. The
+chosen host/port are saved with the login session in `~/.phonelink/session.json`.
 
 ## Quick start (like git push)
 
@@ -25,7 +27,7 @@ The CLI is hardcoded to talk to `http://192.168.1.6:7842`. There is no `--server
 # 1. Login to your PhoneLink server (session saved to ~/.phonelink/session.json)
 phonelink login you@example.com yourpassword
 
-# 2. List your devices
+# 2. List every phone you manage
 phonelink devices
 
 # 3. Select a device (saved as active)
@@ -37,7 +39,14 @@ phonelink stop
 phonelink status
 phonelink locate live
 phonelink --device <deviceId> battery   # override active device per-call
+
+# Link another phone using the token shown on its Client registration screen
+phonelink claim <pairingToken> [alias]
 ```
+
+One admin can manage any number of phones. Device selection is per-command or
+saved as the active device; the server enforces that each admin can only command
+their own devices (the Top Admin can command any device).
 
 ## Location
 
@@ -54,6 +63,21 @@ phonelink locate history  # recent stored fixes
 `locate on` uses the Device Owner policy, grants the location permissions silently,
 and applies `no_config_location` so the switch cannot be turned back off. Run
 `locate off` to release that restriction.
+
+## Lock and unlock
+
+```bash
+phonelink lock              # lock the screen immediately
+phonelink unlock <pin>      # wake the phone and enter its lock-screen PIN
+phonelink set-pin <pin>     # change the lock-screen PIN/password
+```
+
+`unlock` uses the PhoneLink accessibility service to reveal the secure lock
+screen and submit the credential. Numeric PINs use the on-screen keypad;
+alphanumeric passwords are typed into the password field and submitted with the
+keyboard Enter key. The credential is redacted from server audit logs. It
+requires Accessibility to be enabled on the phone; lock screens that draw a
+custom keypad without accessible buttons may reject the tap sequence.
 
 ## Logout
 

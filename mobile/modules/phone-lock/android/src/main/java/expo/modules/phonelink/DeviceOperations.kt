@@ -3,6 +3,7 @@ package expo.modules.phonelink
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -120,6 +121,25 @@ object DeviceOperations {
       return "locked-accessibility"
     }
     return "no-admin"
+  }
+
+  fun unlockScreen(context: Context, pin: String): Map<String, Any?> {
+    if (pin.isEmpty()) return mapOf("result" to "missing-pin", "reason" to "usage: unlock <pin>")
+
+    val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    if (keyguard != null && !keyguard.isKeyguardLocked) {
+      return mapOf("result" to "already-unlocked")
+    }
+
+    val wake = wakeScreen(context)
+    val service = PhoneLinkAccessibilityService.instance()
+      ?: return mapOf(
+        "result" to "accessibility-disabled",
+        "reason" to "enable the PhoneLink accessibility service on the phone",
+        "wake" to wake["result"]
+      )
+
+    return service.unlockWithPin(pin) + mapOf("wake" to wake["result"])
   }
 
   fun wipeDevice(context: Context, wipeExternal: Boolean = false): Map<String, Any?> {

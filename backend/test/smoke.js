@@ -83,6 +83,11 @@ function attachFakePhone(ws, name) {
       case 'lock':
         reply(true, { result: 'locked', method: 'dpm' });
         break;
+      case 'unlock':
+        reply(true, msg.args.pin === '1234'
+          ? { result: 'unlocked', method: 'keypad' }
+          : { result: 'failed', reason: 'could not enter the PIN on the lock screen' });
+        break;
       case 'set_password_rules':
         reply(true, { result: 'applied', method: 'dpm' });
         break;
@@ -272,6 +277,12 @@ async function main() {
     const lockRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'lock' }, admin1Token);
     check('admin 1 locks phone 1', lockRes.status === 200 && lockRes.body?.data?.result === 'locked');
 
+    const unlockRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, {
+      cmd: 'unlock',
+      args: { pin: '1234' },
+    }, admin1Token);
+    check('admin 1 unlocks phone 1 with PIN', unlockRes.status === 200 && unlockRes.body?.data?.result === 'unlocked');
+
     const rulesRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, {
       cmd: 'set_password_rules',
       args: { minLength: 6, pinOnly: true, quality: 'numeric' },
@@ -321,6 +332,8 @@ async function main() {
     // 10. Top Admin global audit log
     const auditRes = await api('GET', '/api/top-admin/audit', null, topToken);
     check('top admin audit log records commands', auditRes.status === 200 && auditRes.body?.audit?.length >= 3);
+    const unlockAudit = auditRes.body?.audit?.find((entry) => entry.cmd === 'unlock');
+    check('unlock PIN is redacted from the audit log', unlockAudit?.args?.pin === '[REDACTED]');
 
     // 11. CLI tests
     const cli = (args) => new Promise((resolve) => {
@@ -343,6 +356,9 @@ async function main() {
 
     r = await cli(['--device', claim1.body.device.id, 'ping']);
     check('cli ping device 1', r.status === 0 && /round trip/.test(r.stdout), r.stderr);
+
+    r = await cli(['--device', claim1.body.device.id, 'unlock', '1234']);
+    check('cli unlock enters the lock PIN', r.status === 0 && /screen unlocked/.test(r.stdout), r.stderr);
 
     r = await cli(['--device', claim1.body.device.id, 'locate', 'history']);
     check('cli locate history prints final 5', r.status === 0 && /5\./.test(r.stdout), r.stdout);
