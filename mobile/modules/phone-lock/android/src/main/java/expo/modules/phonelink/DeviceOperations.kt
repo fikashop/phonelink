@@ -650,7 +650,7 @@ object DeviceOperations {
       if (loc == null) loc = bestLastKnown()
     }
 
-    val found = loc ?: throw IllegalStateException("No location fix available yet — ensure GPS/Location is turned on")
+    val found = loc ?: throw IllegalStateException("No location recorded yet")
     val lat = found.latitude
     val lon = found.longitude
     val delta = 0.004

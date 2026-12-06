@@ -64,6 +64,19 @@ export default function DeviceControlScreen() {
   const [logs, setLogs] = useState<CommandLogItem[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = useCallback((msg: string, ok = true) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast({ msg, ok });
+    toastTimer.current = setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Location tab state
+  const [locEnabled, setLocEnabled] = useState(false);
+  const [lastResult, setLastResult] = useState<{ latitude: number; longitude: number; accuracy?: number } | null>(null);
+  const [liveFixes, setLiveFixes] = useState<{ latitude: number; longitude: number; accuracy?: number }[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
 
   // Overview / toast
   const [toastText, setToastText] = useState('');
@@ -117,11 +130,15 @@ export default function DeviceControlScreen() {
           res && typeof res === 'object' && 'warning' in res
             ? String((res as { warning?: unknown }).warning || '')
             : '';
-        setStatusMsg(warning ? `${cmd}: ${warning}` : `${cmd}: ok`);
+        const msg = warning ? `${cmd}: ${warning}` : `${cmd}: ok`;
+        setStatusMsg(msg);
+        showToast(msg, true);
         void loadDetail();
         return res;
       } catch (e) {
-        setStatusMsg(`${cmd} failed: ${e instanceof Error ? e.message : String(e)}`);
+        const msg = `${cmd} failed: ${e instanceof Error ? e.message : String(e)}`;
+        setStatusMsg(msg);
+        showToast(msg, false);
         return null;
       } finally {
         setBusy(false);
@@ -141,13 +158,172 @@ export default function DeviceControlScreen() {
     [fsPath, runCmd],
   );
 
+  const runLive = useCallback(async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    setLiveFixes([]);
+    const count = 5;
+    const collected: { latitude: number; longitude: number; accuracy?: number }[] = [];
+    for (let i = 0; i < count; i++) {
+      try {
+        const pos = await api.sendCommand<{ latitude: number; longitude: number; accuracy?: number }>(
+          serverUrl,
+          token,
+          deviceId,
+          'locate',
+          { mode: 'current' },
+        );
+        collected.push(pos);
+        setLiveFixes([...collected]);
+        const m = `live ${i + 1}/${count}: ${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)} (±${Math.round(pos.accuracy ?? 0)}m)`;
+        setStatusMsg(m);
+        if (i === count - 1) showToast(m, true);
+      } catch (e) {
+        const m = `live failed: ${e instanceof Error ? e.message : String(e)}`;
+        setStatusMsg(m);
+        showToast(m, false);
+        break;
+      }
+      if (i < count - 1) await new Promise((r) => setTimeout(r, 2000));
+    }
+    setBusy(false);
+    void loadDetail();
+  }, [serverUrl, token, deviceId, loadDetail]);
+
+  const toggleLocation = useCallback(
+    async (value: boolean) => {
+      setBusy(true);
+      setStatusMsg(null);
+      try {
+        if (value) {
+          await api.sendCommand(serverUrl, token, deviceId, 'locate_on', { lock: true });
+          setLocEnabled(true);
+          setStatusMsg('location: on (locked)');
+          showToast('location: on (locked)', true);
+        } else {
+          await api.sendCommand(serverUrl, token, deviceId, 'locate_off');
+          setLocEnabled(false);
+          setStatusMsg('location: off');
+          showToast('location: off', true);
+        }
+        void loadDetail();
+      } catch (e) {
+        const m = `toggle failed: ${e instanceof Error ? e.message : String(e)}`;
+        setStatusMsg(m);
+        showToast(m, false);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [serverUrl, token, deviceId, loadDetail],
+  );
+
+  const runLocate = useCallback(async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.sendCommand<{ latitude: number; longitude: number; accuracy?: number }>(
+        serverUrl,
+        token,
+        deviceId,
+        'locate',
+        { mode: 'current' },
+      );
+      setLastResult(res);
+      const m = `locate: ${res.latitude.toFixed(5)}, ${res.longitude.toFixed(5)} (±${Math.round(res.accuracy ?? 0)}m)`;
+      setStatusMsg(m);
+      showToast(m, true);
+      void loadDetail();
+    } catch (e) {
+      const last = locations[0];
+      if (last) {
+        setLastResult({ latitude: last.latitude, longitude: last.longitude, accuracy: last.accuracy ?? undefined });
+        const m = `last known (history): ${last.latitude.toFixed(5)}, ${last.longitude.toFixed(5)}`;
+        setStatusMsg(m);
+        showToast(m, true);
+      } else {
+        const m = `locate failed: ${e instanceof Error ? e.message : String(e)}`;
+        setStatusMsg(m);
+        showToast(m, false);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [serverUrl, token, deviceId, loadDetail, locations, showToast]);
+
+  const runLast = useCallback(async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.sendCommand<{ latitude: number; longitude: number; accuracy?: number }>(
+        serverUrl,
+        token,
+        deviceId,
+        'locate',
+        { mode: 'last' },
+      );
+      setLastResult(res);
+      const m = `last: ${res.latitude.toFixed(5)}, ${res.longitude.toFixed(5)} (±${Math.round(res.accuracy ?? 0)}m)`;
+      setStatusMsg(m);
+      showToast(m, true);
+      void loadDetail();
+    } catch (e) {
+      const last = locations[0];
+      if (last) {
+        setLastResult({ latitude: last.latitude, longitude: last.longitude, accuracy: last.accuracy ?? undefined });
+        const m = `last known (history): ${last.latitude.toFixed(5)}, ${last.longitude.toFixed(5)}`;
+        setStatusMsg(m);
+        showToast(m, true);
+      } else {
+        const m = `last failed: ${e instanceof Error ? e.message : String(e)}`;
+        setStatusMsg(m);
+        showToast(m, false);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [serverUrl, token, deviceId, loadDetail, locations, showToast]);
+
+  const runStatus = useCallback(async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.sendCommand<{ enabled?: boolean; permission?: boolean; deviceOwner?: boolean }>(
+        serverUrl,
+        token,
+        deviceId,
+        'location_status',
+      );
+      setLocEnabled(Boolean(res.enabled));
+      if (!res.enabled && locations.length > 0) {
+        const last = locations[0];
+        setLastResult({ latitude: last.latitude, longitude: last.longitude, accuracy: last.accuracy ?? undefined });
+      }
+      const m = `status: ${res.enabled ? 'on' : 'off'} · permission: ${res.permission ? 'granted' : 'missing'} · owner: ${res.deviceOwner ? 'yes' : 'no'}`;
+      setStatusMsg(m);
+      showToast(m, true);
+      void loadDetail();
+    } catch (e) {
+      const m = `location_status failed: ${e instanceof Error ? e.message : String(e)}`;
+      setStatusMsg(m);
+      showToast(m, false);
+    } finally {
+      setBusy(false);
+    }
+  }, [serverUrl, token, deviceId, loadDetail, locations, showToast]);
+
+  const prevTabRef = useRef<TabKey | null>(null);
   useAsyncEffect(
     async () => {
       if (tab === 'files' && !fsData && device?.isOnline) {
         await loadFiles('/storage/emulated/0');
       }
+      if (tab === 'location' && prevTabRef.current !== 'location') {
+        await runStatus();
+      }
+      prevTabRef.current = tab;
     },
-    [tab, fsData, device?.isOnline, loadFiles],
+    [tab, fsData, device?.isOnline, loadFiles, runStatus],
   );
 
   // Live screen subscription while the device screen is open, so a mirror
@@ -355,12 +531,6 @@ export default function DeviceControlScreen() {
           ))}
         </ScrollView>
 
-        {statusMsg ? (
-          <View style={styles.banner}>
-            <ThemedText style={styles.bannerText}>{statusMsg}</ThemedText>
-          </View>
-        ) : null}
-
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           {tab === 'overview' ? (
             <>
@@ -464,47 +634,153 @@ export default function DeviceControlScreen() {
 
           {tab === 'location' ? (
             <>
-              <View style={styles.row}>
-                <Pressable
-                  disabled={busy}
-                  onPress={() => void runCmd('locate', { mode: 'current' })}
-                  style={[styles.primaryBtn, styles.flex]}>
-                  <ThemedText style={styles.btnText}>Track Current Location</ThemedText>
-                </Pressable>
-                <Pressable onPress={() => void loadDetail()} style={styles.ghostBtn}>
-                  <ThemedText style={styles.btnText}>Refresh 5</ThemedText>
-                </Pressable>
-              </View>
-              <Pressable
-                disabled={busy}
-                onPress={() => void runCmd('locate_on', { lock: true })}
-                style={[styles.primaryBtn, { marginTop: Spacing.two }]}>
-                <ThemedText style={styles.btnText}>Turn On Location</ThemedText>
-              </Pressable>
-
-              <ThemedText type="smallBold">Last 5 Final Locations on Internet ({locations.length})</ThemedText>
-              {locations.length === 0 ? (
-                <ThemedView type="backgroundElement" style={styles.card}>
-                  <ThemedText type="small" themeColor="textSecondary">No location fixes recorded on server yet.</ThemedText>
-                </ThemedView>
-              ) : (
-                locations.map((loc, idx) => (
-                  <ThemedView key={loc.id} type="backgroundElement" style={styles.card}>
-                    <View style={styles.rowBetween}>
-                      <ThemedText type="smallBold">#{idx + 1} · {loc.source}</ThemedText>
-                      <ThemedText type="small" themeColor="textSecondary">
-                        {new Date(loc.recordedAt).toLocaleString()}
-                      </ThemedText>
-                    </View>
-                    <ThemedText type="small">
-                      {loc.latitude.toFixed(6)}, {loc.longitude.toFixed(6)} (±{Math.round(loc.accuracy ?? 0)}m)
+              {/* Hero status card */}
+              <ThemedView type="backgroundElement" style={styles.locHero}>
+                <View style={styles.rowBetween}>
+                  <View>
+                    <ThemedText type="small" themeColor="textSecondary">Tracking</ThemedText>
+                    <ThemedText type="title" style={{ fontSize: 22 }}>
+                      {locEnabled ? 'On' : 'Off'}
                     </ThemedText>
-                    <Pressable onPress={() => void Linking.openURL(loc.maps.open)} style={styles.primaryBtn}>
-                      <ThemedText style={styles.btnText}>Open in Map</ThemedText>
-                    </Pressable>
-                  </ThemedView>
-                ))
-              )}
+                  </View>
+                  <Switch
+                    value={locEnabled}
+                    onValueChange={(v) => void toggleLocation(v)}
+                    disabled={busy}
+                    trackColor={{ false: '#455060', true: '#34c759' }}
+                    thumbColor="#ffffff"
+                  />
+                </View>
+                <View style={styles.locFacts}>
+                  <View style={styles.locFact}>
+                    <ThemedText type="small" themeColor="textSecondary">Permission</ThemedText>
+                    <ThemedText type="smallBold">{locEnabled ? 'Granted' : '—'}</ThemedText>
+                  </View>
+                  <View style={styles.locFact}>
+                    <ThemedText type="small" themeColor="textSecondary">Owner</ThemedText>
+                    <ThemedText type="smallBold">Device Owner</ThemedText>
+                  </View>
+                  <View style={styles.locFact}>
+                    <ThemedText type="small" themeColor="textSecondary">Fixes</ThemedText>
+                    <ThemedText type="smallBold">{locations.length}</ThemedText>
+                  </View>
+                </View>
+                                <ThemedText type="small" themeColor="textSecondary" style={{ marginTop: 4, minHeight: 32 }} numberOfLines={2}>
+                  {statusMsg ? statusMsg : 'Enable location tracking on the client phone.'}
+                </ThemedText>
+              </ThemedView>
+
+              {/* Quick actions grid */}
+              <ThemedText type="smallBold" style={{ marginTop: 4 }}>Quick actions</ThemedText>
+              <View style={styles.locActionGrid}>
+                {[
+                  { label: 'Locate', glyph: '⊙', color: '#3c87f7', onPress: () => void runLocate() },
+                  { label: 'Last', glyph: '↺', color: '#5856d6', onPress: () => void runLast() },
+                  { label: 'Live ×5', glyph: '◉', color: '#34c759', onPress: () => void runLive() },
+                  { label: 'History', glyph: '☰', color: '#ff9500', onPress: () => { void loadDetail(); setShowHistory((v) => !v); setStatusMsg('history: refreshed'); } },
+                  { label: 'On', glyph: '●', color: '#34c759', onPress: () => void toggleLocation(true) },
+                  { label: 'Off', glyph: '○', color: '#ff3b30', onPress: () => void toggleLocation(false) },
+                  { label: 'Status', glyph: 'ℹ', color: '#8e8e93', onPress: () => void runStatus() },
+                ].map((a) => (
+                  <Pressable
+                    key={a.label}
+                    disabled={busy}
+                    onPress={a.onPress}
+                    style={[styles.locActionTile, { borderColor: a.color + '55' }]}>
+                    <View style={[styles.locActionIcon, { backgroundColor: a.color + '22' }]}>
+                      <ThemedText style={{ fontSize: 16, lineHeight: 18 }}>{a.glyph}</ThemedText>
+                    </View>
+                    <ThemedText type="smallBold" style={{ fontSize: 11 }}>{a.label}</ThemedText>
+                  </Pressable>
+                ))}
+              </View>
+
+              {/* Live ×5 results */}
+              {liveFixes.length > 0 ? (
+                <ThemedView type="backgroundElement" style={styles.card}>
+                  <ThemedText type="smallBold">Live fixes ({liveFixes.length})</ThemedText>
+                  {liveFixes.map((fix, idx) => (
+                    <View key={idx} style={styles.locRow}>
+                      <View style={styles.rowBetween}>
+                        <ThemedText type="smallBold">Fix {idx + 1}</ThemedText>
+                        <ThemedText type="small" themeColor="textSecondary">live</ThemedText>
+                      </View>
+                      <ThemedText type="small">
+                        {fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)} (±{Math.round(fix.accuracy ?? 0)}m)
+                      </ThemedText>
+                      <Pressable
+                        onPress={() =>
+                          void Linking.openURL(
+                            `https://www.openstreetmap.org/?mlat=${fix.latitude}&mlon=${fix.longitude}#map=17/${fix.latitude}/${fix.longitude}`,
+                          )
+                        }
+                        style={styles.locMapLink}>
+                        <ThemedText style={styles.link}>Open in Map</ThemedText>
+                      </Pressable>
+                    </View>
+                  ))}
+                </ThemedView>
+              ) : null}
+
+              {/* Last known */}
+              {lastResult ? (
+                <ThemedView type="backgroundElement" style={styles.card}>
+                  <ThemedText type="smallBold">Last known</ThemedText>
+                  <ThemedText type="small">
+                    {lastResult.latitude.toFixed(5)}, {lastResult.longitude.toFixed(5)} (±{Math.round(lastResult.accuracy ?? 0)}m)
+                  </ThemedText>
+                  <Pressable
+                    onPress={() =>
+                      void Linking.openURL(
+                        `https://www.openstreetmap.org/?mlat=${lastResult.latitude}&mlon=${lastResult.longitude}#map=17/${lastResult.latitude}/${lastResult.longitude}`,
+                      )
+                    }
+                    style={styles.locMapLink}>
+                    <ThemedText style={styles.link}>Open in Map</ThemedText>
+                  </Pressable>
+                </ThemedView>
+              ) : null}
+
+              {/* History */}
+              <ThemedView type="backgroundElement" style={styles.card}>
+                <View style={styles.rowBetween}>
+                  <ThemedText type="smallBold">History ({locations.length})</ThemedText>
+                  <Pressable
+                    disabled={busy}
+                    onPress={() => {
+                      void loadDetail();
+                      setShowHistory((v) => !v);
+                      setStatusMsg('history: refreshed');
+                    }}
+                    style={styles.ghostBtn}>
+                    <ThemedText style={styles.btnText}>{showHistory ? 'Hide' : 'Show'}</ThemedText>
+                  </Pressable>
+                </View>
+                {showHistory ? (
+                  locations.length === 0 ? (
+                    <ThemedText type="small" themeColor="textSecondary">No location fixes recorded on server yet.</ThemedText>
+                  ) : (
+                    locations.map((loc, idx) => (
+                      <View key={loc.id} style={styles.locRow}>
+                        <View style={styles.rowBetween}>
+                          <ThemedText type="smallBold">#{idx + 1} · {loc.source}</ThemedText>
+                          <ThemedText type="small" themeColor="textSecondary">
+                            {new Date(loc.recordedAt).toLocaleString()}
+                          </ThemedText>
+                        </View>
+                        <ThemedText type="small">
+                          {loc.latitude.toFixed(5)}, {loc.longitude.toFixed(5)} (±{Math.round(loc.accuracy ?? 0)}m)
+                        </ThemedText>
+                        <Pressable onPress={() => void Linking.openURL(loc.maps.open)} style={styles.locMapLink}>
+                          <ThemedText style={styles.link}>Open in Map</ThemedText>
+                        </Pressable>
+                      </View>
+                    ))
+                  )
+                ) : (
+                  <ThemedText type="small" themeColor="textSecondary">Tap Show to view recorded locations.</ThemedText>
+                )}
+              </ThemedView>
             </>
           ) : null}
 
@@ -696,6 +972,12 @@ export default function DeviceControlScreen() {
           ) : null}
         </ScrollView>
 
+        {toast ? (
+          <View style={[styles.toast, { backgroundColor: toast.ok ? '#34c759' : '#c62828' }]} pointerEvents="none">
+            <ThemedText style={styles.toastText}>{toast.msg}</ThemedText>
+          </View>
+        ) : null}
+
         <Modal
           visible={mirrorFull}
           animationType="fade"
@@ -813,6 +1095,19 @@ export default function DeviceControlScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  toast: {
+    position: 'absolute',
+    left: Spacing.four,
+    right: Spacing.four,
+    bottom: Spacing.four,
+    paddingVertical: Spacing.two + 2,
+    paddingHorizontal: Spacing.three,
+    borderRadius: Spacing.two,
+    alignItems: 'center',
+    zIndex: 50,
+    elevation: 8,
+  },
+  toastText: { color: '#ffffff', fontWeight: '700', fontSize: 13, textAlign: 'center' },
   safe: { flex: 1 },
   header: {
     flexDirection: 'row',
@@ -844,7 +1139,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(60,135,247,0.16)',
   },
   bannerText: { fontSize: 12 },
-  scroll: { padding: Spacing.four, gap: Spacing.three },
+  scroll: { padding: Spacing.four, paddingBottom: 96, gap: Spacing.three },
   card: { borderRadius: Spacing.three, padding: Spacing.three, gap: Spacing.two },
   input: {
     backgroundColor: 'rgba(128,128,128,0.14)',
@@ -852,6 +1147,55 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two + 2,
     fontSize: 15,
+  },
+  locCmdGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
+  locCmdBtn: {
+    backgroundColor: '#3c87f7',
+    borderRadius: Spacing.two,
+    paddingVertical: Spacing.two + 2,
+    paddingHorizontal: Spacing.three,
+    alignItems: 'center',
+    minWidth: 92,
+  },
+  locCmdBtnDisabled: { opacity: 0.5 },
+  locRow: { gap: Spacing.one, paddingVertical: Spacing.one },
+  locMapLink: { alignSelf: 'flex-start', marginTop: Spacing.one },
+  locHero: {
+    borderRadius: Spacing.three,
+    padding: Spacing.three,
+    gap: Spacing.two,
+    backgroundColor: 'rgba(60,135,247,0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(60,135,247,0.25)',
+  },
+  locFacts: { flexDirection: 'row', justifyContent: 'space-between', gap: Spacing.two },
+  locFact: { flex: 1, gap: 2 },
+  locPrimary: {
+    backgroundColor: '#3c87f7',
+    borderRadius: Spacing.two,
+    paddingVertical: Spacing.two + 6,
+    alignItems: 'center',
+    marginTop: Spacing.one,
+  },
+  locActionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.one + 2 },
+  locActionTile: {
+    flexBasis: '30%',
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.one,
+    borderRadius: Spacing.two,
+    backgroundColor: 'rgba(128,128,128,0.10)',
+    borderWidth: 1,
+  },
+  locActionIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   row: { flexDirection: 'row', gap: Spacing.two, alignItems: 'center' },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
