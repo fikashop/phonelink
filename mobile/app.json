@@ -2,7 +2,7 @@
   "expo": {
     "name": "PhoneLink",
     "slug": "phone-link",
-    "version": "2.1.7",
+    "version": "2.1.9",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "phonelink",
@@ -12,7 +12,7 @@
     },
     "android": {
       "package": "com.phonelink.app",
-      "versionCode": 8,
+      "versionCode": 10,
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.CAMERA",

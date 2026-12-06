@@ -1,3 +1,4 @@
+/* DISABLED: Device Owner QR provisioning deferred to a future release.
 'use strict';
 
 const fs = require('fs');
@@ -107,6 +108,10 @@ async function handleProvisioningRoutes(req, res, urlPath) {
       ? String(body.serverUrl).replace(/\/+$/, '')
       : provisioningBaseUrl(req);
 
+    const wifiSsid = body.wifiSsid ? String(body.wifiSsid).trim() : null;
+    const wifiPassword = body.wifiPassword != null ? String(body.wifiPassword) : null;
+    const wifiHidden = body.wifiHidden === true;
+
     let apkUrl;
     if (/^https?:\/\//i.test(env.APK_URL)) {
       apkUrl = env.APK_URL;
@@ -144,6 +149,25 @@ async function handleProvisioningRoutes(req, res, urlPath) {
         checksums.signatureChecksum;
     }
 
+    if (wifiSsid) {
+      payload['android.app.extra.PROVISIONING_WIFI_SSID'] = wifiSsid;
+      payload['android.app.extra.PROVISIONING_WIFI_PASSWORD'] = wifiPassword || '';
+      payload['android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE'] = wifiPassword ? 'PSK' : 'NONE';
+      if (wifiHidden) payload['android.app.extra.PROVISIONING_WIFI_HIDDEN'] = true;
+    }
+
+    const warnings = [];
+    if (!checksums.signatureChecksum) {
+      warnings.push(
+        'Signature checksum unavailable — set PHONELINK_APK_SIGNATURE_CHECKSUM or install apksigner/java so the device can verify the APK signer.'
+      );
+    }
+    if (!/^https:\/\//i.test(apkUrl)) {
+      warnings.push(
+        `Android 12+ Setup Wizard refuses to download the APK over plain HTTP (${apkUrl}). Serve it over HTTPS with a certificate the phone trusts, then generate a new QR.`
+      );
+    }
+
     const qrPayload = JSON.stringify(payload);
     const qr = await QRCode.toDataURL(qrPayload, {
       width: 480,
@@ -166,9 +190,7 @@ async function handleProvisioningRoutes(req, res, urlPath) {
       expiresAt: invite.expiresAt,
       component: env.PROVISIONING_COMPONENT,
       packageName: env.PROVISIONING_PACKAGE,
-      warning: checksums.signatureChecksum
-        ? null
-        : 'Signature checksum unavailable — set PHONELINK_APK_SIGNATURE_CHECKSUM or install apksigner/java so the device can verify the APK signer.',
+      warning: warnings.length ? warnings.join(' ') : null,
     });
     return true;
   }
@@ -177,3 +199,4 @@ async function handleProvisioningRoutes(req, res, urlPath) {
 }
 
 module.exports = { handleProvisioningRoutes, APK_URL_PATH };
+*/

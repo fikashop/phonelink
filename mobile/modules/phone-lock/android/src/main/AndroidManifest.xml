@@ -32,9 +32,12 @@
     <activity
       android:name="expo.modules.phonelink.DeviceOwnerProvisioningActivity"
       android:exported="true"
+      android:permission="android.permission.BIND_DEVICE_ADMIN"
       android:theme="@android:style/Theme.Translucent.NoTitleBar">
       <intent-filter>
         <action android:name="android.app.action.PROVISION_MANAGED_DEVICE" />
+        <action android:name="android.app.action.GET_PROVISIONING_MODE" />
+        <action android:name="android.app.action.ADMIN_POLICY_COMPLIANCE" />
         <category android:name="android.intent.category.DEFAULT" />
       </intent-filter>
     </activity>

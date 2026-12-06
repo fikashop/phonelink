@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -13,18 +13,19 @@ export function AdminAuthScreen() {
   const theme = useTheme();
   const { session, setAdminSession, resetSession } = useSession();
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [serverUrl, setServerUrl] = useState(session.serverUrl || 'http://192.168.1.6:7842');
+  const [serverUrlDraft, setServerUrlDraft] = useState(() => ({
+    sessionServerUrl: session.serverUrl,
+    value: session.serverUrl || 'http://192.168.1.6:7842',
+  }));
+  const serverUrl =
+    serverUrlDraft.sessionServerUrl === session.serverUrl
+      ? serverUrlDraft.value
+      : session.serverUrl || 'http://192.168.1.6:7842';
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (session.serverUrl && session.serverUrl !== serverUrl) {
-      setServerUrl(session.serverUrl);
-    }
-  }, [session.serverUrl]);
 
   const submit = async () => {
     setBusy(true);
@@ -73,7 +74,9 @@ export function AdminAuthScreen() {
             <TextInput
               style={[styles.input, { color: theme.text }]}
               value={serverUrl}
-              onChangeText={setServerUrl}
+              onChangeText={(value) =>
+                setServerUrlDraft({ sessionServerUrl: session.serverUrl, value })
+              }
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="url"

@@ -9,7 +9,7 @@ const { sendJson } = require('../auth/middleware');
 const { check: rateCheck } = require('../services/rateLimiter');
 const { handleAuthRoutes } = require('./authRoutes');
 const { handlePairingRoutes } = require('./pairingRoutes');
-const { handleProvisioningRoutes } = require('./provisioningRoutes');
+// const { handleProvisioningRoutes } = require('./provisioningRoutes'); // disabled: Device Owner QR provisioning deferred to future release
 const { handleDeviceRoutes } = require('./deviceRoutes');
 const { handleTopAdminRoutes } = require('./adminRoutes');
 
@@ -154,7 +154,7 @@ async function handleHttpRequest(req, res) {
   try {
     if (await handleAuthRoutes(req, res, urlPath)) return;
     if (await handlePairingRoutes(req, res, urlPath)) return;
-    if (await handleProvisioningRoutes(req, res, urlPath)) return;
+    // if (await handleProvisioningRoutes(req, res, urlPath)) return; // disabled: Device Owner QR provisioning deferred to future release
     if (await handleDeviceRoutes(req, res, urlPath)) return;
     if (await handleTopAdminRoutes(req, res, urlPath)) return;
   } catch (err) {

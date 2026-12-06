@@ -176,7 +176,12 @@ export const api = {
     });
   },
 
-  createProvisioningQr(serverUrl: string, token: string, alias?: string) {
+  /* DISABLED: Device Owner QR provisioning deferred to a future release.
+  createProvisioningQr(
+    serverUrl: string,
+    token: string,
+    options?: { alias?: string; wifiSsid?: string; wifiPassword?: string; wifiHidden?: boolean },
+  ) {
     return request<{
       qr: string;
       qrPayload: string;
@@ -196,9 +201,16 @@ export const api = {
     }>(serverUrl, '/api/provisioning/qr', {
       method: 'POST',
       token,
-      body: { serverUrl: normalizeServerUrl(serverUrl), alias },
+      body: {
+        serverUrl: normalizeServerUrl(serverUrl),
+        alias: options?.alias,
+        wifiSsid: options?.wifiSsid,
+        wifiPassword: options?.wifiPassword,
+        wifiHidden: options?.wifiHidden,
+      },
     });
   },
+  */
 
   getAdminInviteStatus(serverUrl: string, token: string, inviteId: string) {
     return request<{

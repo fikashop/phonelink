@@ -183,10 +183,10 @@ For a public deployment, point DNS at the relay host, terminate TLS with a rever
 
 ## Mobile app
 
-The standalone release APKs are in `mobile/releases/` (ignored by git; for example `PhoneLink-v2.1.5-release.apk`). Install one on the phone:
+The standalone release APKs are in `mobile/releases/` (ignored by git). Install one on the phone:
 
 ```bash
-adb install -r mobile/releases/PhoneLink-v2.1.5-release.apk
+adb install -r mobile/releases/PhoneLink-v<version>-release.apk
 ```
 
 To rebuild the standalone APK:
@@ -198,7 +198,7 @@ cd android && NODE_ENV=production ./gradlew :app:assembleRelease
 # output: mobile/android/app/build/outputs/apk/release/app-release.apk
 ```
 
-The generated project signs release builds with the local debug keystore, which is fine for testing but not for publishing. A debug build (`assembleDebug`) expects Metro and will show "Unable to load script" when installed on its own.
+Release builds are signed with the key configured in `~/.phonelink/keystore/release.properties` (`releaseSigningProperties` in `mobile/android/app/build.gradle` overrides the path; `RELEASE_KEYSTORE_FILE`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD` are environment fallbacks). Keep that key for every build you publish — Android refuses to update an installed app with a different signing key, and provisioning QRs pin its checksum. See [Build and publish the APK used by QR provisioning](#build-and-publish-the-apk-used-by-qr-provisioning). A debug build (`assembleDebug`) expects Metro and will show "Unable to load script" when installed on its own.
 
 Run the app from the `mobile/` folder:
 
@@ -284,7 +284,7 @@ With this setup the backend listens on `127.0.0.1:7842`, Caddy serves `web/` and
 
 ## Device Owner / Admin setup
 
-Device Owner grants PhoneLink its highest privilege level on Android: silent reboot, silent wipe, password policy enforcement without prompts, location switch control, and full DPC control. Set it once per device via ADB.
+Device Owner grants PhoneLink its highest privilege level on Android: silent reboot, silent wipe, password policy enforcement without prompts, location switch control, and full DPC control. Set it once per device via ADB or through a provisioning QR.
 
 ### Prerequisites
 
@@ -293,17 +293,68 @@ Device Owner grants PhoneLink its highest privilege level on Android: silent reb
 - The PhoneLink APK installed on the phone.
 - **No other accounts enrolled** on the device — Android blocks Device Owner provisioning if a Google or other account is already added. Remove all accounts in Settings → Accounts before running this command, then re-add them afterwards.
 
+### Build and publish the APK used by QR provisioning
+
+QR provisioning installs a specific APK from the relay, so build and publish it before generating a QR. Each QR embeds the published file URL plus its SHA-256 and signing-cert checksum, so publishing a newer build never invalidates a QR that was already scanned.
+
+1. **Bump the version.** Set `expo.version` and `expo.android.versionCode` in `mobile/app.json`. Android only installs an update over an existing PhoneLink when `versionCode` increases.
+2. **Regenerate the native project** so Gradle picks up the new version: `cd mobile && npx expo prebuild --platform android`. If you keep the generated `mobile/android/` project, instead edit `versionCode`/`versionName` in `mobile/android/app/build.gradle` to match `app.json`.
+3. **Build the signed release APK:**
+
+   ```bash
+   cd mobile/android
+   NODE_ENV=production ./gradlew :app:assembleRelease
+   # output: mobile/android/app/build/outputs/apk/release/app-release.apk
+   ```
+
+   Signing is read from `~/.phonelink/keystore/release.properties`; see the [Mobile app](#mobile-app) section for the overrides. The build fails if the keystore or passwords are missing.
+
+4. **Publish it to the relay:**
+
+   ```bash
+   cd backend
+   npm run publish-apk                      # uses the default release build output
+   npm run publish-apk -- /path/to/app.apk  # or publish an explicit file
+   ```
+
+   `publish-apk` copies the APK into `PHONELINK_APK_DIR` (default `backend/data/apk`) under an immutable `PhoneLink-v<version>-<code>-<timestamp>.apk` name, records its size, SHA-256 and signer checksum in `latest.json`, keeps the newest `PHONELINK_APK_KEEP` builds (default 3), and prints the checksums. QRs generated from now on embed that exact file.
+
+5. **Check the artifact before enrollment:**
+
+   ```bash
+   aapt2 dump badging mobile/android/app/build/outputs/apk/release/app-release.apk | head -1
+   cat backend/data/apk/latest.json
+   ```
+
+   The `versionCode` must be higher than the installed build, and `checksum`/`signatureChecksum` must match the values printed by `publish-apk`. `apksigner verify --print-certs <apk>` confirms the signer when a checksum looks wrong.
+
+`/download/phonelink.apk` always serves the newest published build (manual installs and upgrades), while `/download/<published-file>` stays stable for QRs already created. The reverse proxy must forward `/download/*` to the relay.
+
 ### QR provisioning during Setup Wizard
 
 The web dashboard and admin app can generate a provisioning QR (**Provision Device Owner (QR)**) instead of using ADB. This **only works on a factory-reset, unprovisioned phone**:
 
-1. Build the release APK, then publish it: `cd backend && npm run publish-apk`. This copies the build into `PHONELINK_APK_DIR` under a versioned, immutable name, records its SHA-256 + signer checksum, and updates `latest.json`. The QR generated next embeds that exact `/download/<file>` URL, so an APK rebuilt later cannot break a QR already scanned. The reverse proxy must forward `/download/*` to the relay. (`/download/phonelink.apk` keeps serving the newest published build for manual installs.)
-2. Factory reset the phone.
-3. On the Setup Wizard welcome screen, tap it 6 times to open the QR reader (or use zero-touch enrollment).
-4. Connect to Wi-Fi and scan the QR code.
-5. Android downloads the APK, verifies its SHA-256 and signing-cert checksums, installs PhoneLink as Device Owner and launches it. On first launch the app applies Device Owner defaults (restrictions, permitted accessibility, storage grant) and accepts the admin invite automatically.
+1. Publish the APK as described above, then open **Provision Device Owner (QR)** in the dashboard or admin app. Optionally set a device alias; the provisioning invite is valid for `PHONELINK_PROVISIONING_INVITE_TTL_MS` (default 24 hours).
+2. Factory reset the phone. Do not add a Google or work account during setup — Android refuses to make an app Device Owner once accounts exist.
+3. On the Setup Wizard welcome screen, connect to a Wi-Fi network that can reach the relay, then tap the screen six times to open the QR reader. Zero-touch or NFC enrollment works the same way.
+4. Scan the QR code. Android downloads the APK from the URL in the QR, verifies its SHA-256 and signing-cert checksums, installs `com.phonelink.app`, and provisions it as Device Owner.
+5. The app starts automatically. It saves the QR's `serverUrl` and `inviteToken`, generates a recovery token, applies Device Owner defaults (permitted accessibility, restrictions, storage grant), accepts the admin invite, and starts the background service. The phone then appears in the issuing admin's fleet list.
 
-A normal QR-scanner app **cannot** grant Device Owner — the QR must be scanned by the Android Setup Wizard. The provisioning invite defaults to 24 hours (`PHONELINK_PROVISIONING_INVITE_TTL_MS`). Signature checksums are read from `PHONELINK_APK_SIGNATURE_CHECKSUM`, a `<apk>.sigsha256` sidecar, or computed with `apksigner`.
+Android 7–11 provisions through `PROVISION_MANAGED_DEVICE`; Android 12+ uses the admin-integrated `GET_PROVISIONING_MODE` / `ADMIN_POLICY_COMPLIANCE` flow. Both are implemented by the client app, so publish a build that contains them (2.1.9 / `versionCode` 10 or newer).
+
+On Android 12+ the Setup Wizard rejects a plain-HTTP APK download, so serve the QR's APK URL over HTTPS: set `PHONELINK_DASHBOARD_URL` or `PHONELINK_APK_URL` to an `https://` URL and make sure the proxy forwards `/download/*`.
+
+A normal QR-scanner app **cannot** grant Device Owner — the QR must be scanned by the Android Setup Wizard. Signature checksums are read from `PHONELINK_APK_SIGNATURE_CHECKSUM`, a `<apk>.sigsha256` sidecar, or computed with `apksigner`.
+
+Confirm the result after setup finishes:
+
+```bash
+adb shell dumpsys device_policy | grep -A3 "Device Owner"
+# Device Owner:
+#   admin=ComponentInfo{com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver}
+```
+
+The invite is single-use: scanning the same QR again is rejected with `409` by the relay and needs a new provisioning invite. The DPC permits PhoneLink's accessibility service, but the user still has to enable it in **Settings → Accessibility** for remote-control features.
 
 ### Set Device Owner manually (ADB)
 
@@ -359,8 +410,12 @@ Or from inside the app: **Settings → Remove Device Owner** (available in the T
 | Error | Cause | Fix |
 |---|---|---|
 | `Not allowed to set the device owner because there are already some accounts on the device` | Google/work account present | Remove all accounts in Settings → Accounts, run the command, re-add accounts |
-| `Unknown admin: ComponentInfo{...}` | App not installed or wrong package name | Install the APK first: `adb install -r mobile/releases/PhoneLink-v2.1.5-release.apk` |
+| `Unknown admin: ComponentInfo{...}` | App not installed or wrong package name | Install the APK first: `adb install -r mobile/releases/PhoneLink-v<version>-release.apk` |
 | `java.lang.IllegalStateException: Trying to set device owner but device is already provisioned` | Device was set up with an account before | Factory reset the device, install PhoneLink before adding any account, then set device owner |
+| QR enrollment stalls while downloading the app | Setup Wizard cannot reach the URL or refuses plain HTTP (Android 12+) | Use an `https://` APK URL and check that `/download/*` is proxied and reachable from the phone's network |
+| QR enrollment fails on Android 12+ after scanning | Published APK lacks the `GET_PROVISIONING_MODE` / `ADMIN_POLICY_COMPLIANCE` handlers | Publish a 2.1.9+ build and generate a new QR |
+| `Checksum mismatch` during install | The APK file was changed or republished under the same name after the QR was generated | Generate a new QR; never overwrite a published APK by hand |
+| Invite rejected with `409` after scanning | The QR was already used or the invite expired | Create a new provisioning invite and scan the new QR |
 
 ## Architecture
 

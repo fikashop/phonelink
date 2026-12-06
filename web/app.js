@@ -1401,6 +1401,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
+  /* DISABLED: Device Owner QR provisioning deferred to a future release.
   $('#btn-provision-device').onclick = async () => {
     try {
       const alias = prompt('Optional device alias (leave blank for phone model):', '');
@@ -1427,6 +1428,7 @@ document.addEventListener('DOMContentLoaded', () => {
       toast(e.message, 'error');
     }
   };
+  */
 
   $('#btn-link-token-toggle').onclick = () => {
     const form = $('#link-token-form');

@@ -155,7 +155,13 @@ object DeviceOperations {
       throw IllegalStateException("Device admin is not active on this phone")
     }
     val flags = if (wipeExternal) DevicePolicyManager.WIPE_EXTERNAL_STORAGE else 0
-    dpm.wipeData(flags)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      // wipeData() throws for apps targeting Android 14+ when called from the primary user;
+      // wipeDevice() is the replacement that wipes the whole device regardless of user.
+      dpm.wipeDevice(flags)
+    } else {
+      dpm.wipeData(flags)
+    }
     return mapOf("result" to "wiping", "wipeExternal" to wipeExternal)
   }
 

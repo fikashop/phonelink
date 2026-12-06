@@ -18,6 +18,10 @@ export default function LinkPhoneScreen() {
   const { session } = useSession();
 
   const [alias, setAlias] = useState('');
+  /* DISABLED: Device Owner QR provisioning deferred to a future release.
+  const [wifiSsid, setWifiSsid] = useState('');
+  const [wifiPassword, setWifiPassword] = useState('');
+  */
   const [invite, setInvite] = useState<{
     inviteId: string;
     inviteToken: string;
@@ -25,6 +29,7 @@ export default function LinkPhoneScreen() {
     expiresAt: number;
   } | null>(null);
   const [loadingQr, setLoadingQr] = useState(false);
+  /* DISABLED: Device Owner QR provisioning deferred to a future release.
   const [provisioning, setProvisioning] = useState<{
     qr: string;
     expiresAt: number;
@@ -35,6 +40,7 @@ export default function LinkPhoneScreen() {
     publishedAt: number | null;
   } | null>(null);
   const [loadingProvisioning, setLoadingProvisioning] = useState(false);
+  */
   const [manualToken, setManualToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +69,7 @@ export default function LinkPhoneScreen() {
 
   useAsyncEffect(generateQr, [token, serverUrl]);
 
+  /* DISABLED: Device Owner QR provisioning deferred to a future release.
   const generateProvisioningQr = async () => {
     if (!token || !serverUrl) {
       setError('Admin session missing');
@@ -71,7 +78,11 @@ export default function LinkPhoneScreen() {
     setLoadingProvisioning(true);
     setError(null);
     try {
-      const res = await api.createProvisioningQr(serverUrl, token, alias.trim() || undefined);
+      const res = await api.createProvisioningQr(serverUrl, token, {
+        alias: alias.trim() || undefined,
+        wifiSsid: wifiSsid.trim() || undefined,
+        wifiPassword: wifiPassword || undefined,
+      });
       setProvisioning({
         qr: res.qr,
         expiresAt: res.expiresAt,
@@ -87,6 +98,7 @@ export default function LinkPhoneScreen() {
       setLoadingProvisioning(false);
     }
   };
+  */
 
   // Poll invite status so Admin auto-navigates as soon as the Client phone scans the QR
   useEffect(() => {
@@ -203,6 +215,7 @@ export default function LinkPhoneScreen() {
             </Pressable>
           </ThemedView>
 
+          {/* DISABLED: Device Owner QR provisioning deferred to a future release.
           <ThemedView type="backgroundElement" style={styles.qrCard}>
             <ThemedText type="smallBold">Option 3: Provision Device Owner (Factory Reset)</ThemedText>
             <ThemedText type="small" themeColor="textSecondary" style={styles.centerText}>
@@ -224,6 +237,26 @@ export default function LinkPhoneScreen() {
                 )}
               </View>
             )}
+
+            <TextInput
+              style={[styles.input, { color: theme.text }]}
+              value={wifiSsid}
+              onChangeText={setWifiSsid}
+              placeholder="Wi-Fi SSID (optional, for auto-connect)"
+              placeholderTextColor="#8e8e93"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <TextInput
+              style={[styles.input, { color: theme.text }]}
+              value={wifiPassword}
+              onChangeText={setWifiPassword}
+              placeholder="Wi-Fi password (optional)"
+              placeholderTextColor="#8e8e93"
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
 
             <Pressable
               disabled={loadingProvisioning}
@@ -251,6 +284,7 @@ export default function LinkPhoneScreen() {
               </ThemedText>
             ) : null}
           </ThemedView>
+          */}
         </ScrollView>
       </SafeAreaView>
     </ThemedView>
