@@ -1,25 +1,15 @@
 'use strict';
 
-const crypto = require('crypto');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
 const QRCode = require('qrcode');
 const env = require('../config/env');
 const { sendJson, parseJsonBody, requireAuth } = require('../auth/middleware');
 const pairingRepo = require('../db/repositories/pairingRepo');
+const apkService = require('../services/apkService');
 
 const APK_URL_PATH = '/download/phonelink.apk';
-const checksumCache = new Map();
-
-function base64url(buffer) {
-  return buffer
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-}
+const DOWNLOAD_PATTERN = /^\/download\/([A-Za-z0-9._-]+\.apk)$/;
 
 function provisioningBaseUrl(req) {
   if (env.DASHBOARD_URL) return env.DASHBOARD_URL.replace(/\/+$/, '');
@@ -28,100 +18,25 @@ function provisioningBaseUrl(req) {
   return `${proto}://${host}`;
 }
 
-function findApksigner() {
-  if (env.APKSIGNER_PATH) {
-    return fs.existsSync(env.APKSIGNER_PATH) ? env.APKSIGNER_PATH : null;
-  }
-  const bases = [
-    process.env.ANDROID_HOME,
-    process.env.ANDROID_SDK_ROOT,
-    path.join(os.homedir(), 'Android', 'Sdk'),
-  ].filter(Boolean);
-  for (const base of bases) {
-    try {
-      const buildTools = path.join(base, 'build-tools');
-      const versions = fs.readdirSync(buildTools).sort().reverse();
-      for (const version of versions) {
-        const candidate = path.join(buildTools, version, 'apksigner');
-        if (fs.existsSync(candidate)) return candidate;
-      }
-    } catch {
-      // try the next SDK root
-    }
-  }
-  return null;
-}
-
-function resolveSignatureChecksum(apkPath) {
-  if (env.APK_SIGNATURE_CHECKSUM) return env.APK_SIGNATURE_CHECKSUM;
-  try {
-    const sidecar = fs.readFileSync(`${apkPath}.sigsha256`, 'utf8').trim();
-    if (sidecar) return sidecar;
-  } catch {
-    // no sidecar
-  }
-  const apksigner = findApksigner();
-  if (!apksigner) return null;
-  try {
-    const javaBin = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin') : '';
-    const searchPath = [javaBin, process.env.PATH].filter(Boolean).join(path.delimiter);
-    const output = execFileSync(apksigner, ['verify', '--print-certs', apkPath], {
-      encoding: 'utf8',
-      timeout: 30_000,
-      env: { ...process.env, PATH: searchPath },
-    });
-    const match = output.match(/certificate SHA-256 digest:\s*([0-9a-fA-F]{64})/);
-    if (match) return base64url(Buffer.from(match[1], 'hex'));
-  } catch {
-    // apksigner/java unavailable — caller may omit the optional signature checksum
-  }
-  return null;
-}
-
-async function apkChecksums(apkPath) {
-  const stat = fs.statSync(apkPath);
-  const cacheKey = `${apkPath}:${stat.size}:${stat.mtimeMs}`;
-  if (checksumCache.has(cacheKey)) return checksumCache.get(cacheKey);
-
-  const digest = await new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(apkPath);
-    stream.on('error', reject);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest()));
-  });
-
-  const value = {
-    size: stat.size,
-    checksum: base64url(digest),
-    signatureChecksum: resolveSignatureChecksum(apkPath),
-  };
-  checksumCache.set(cacheKey, value);
-  return value;
-}
-
-function serveApk(req, res) {
-  let stat;
-  try {
-    stat = fs.statSync(env.APK_PATH);
-  } catch {
+function serveFile(req, res, filePath) {
+  if (!filePath) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end(`APK not found at ${env.APK_PATH}. Build the release APK or set PHONELINK_APK_PATH.`);
+    res.end('APK not found. Publish one with: npm run publish-apk');
     return;
   }
 
+  const stat = fs.statSync(filePath);
   const total = stat.size;
   const headers = {
     'Content-Type': 'application/vnd.android.package-archive',
-    'Content-Disposition': 'attachment; filename="phonelink.apk"',
+    'Content-Disposition': `attachment; filename="${path.basename(filePath)}"`,
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   };
 
-  const range = req.headers.range;
-  if (range) {
-    const match = /^bytes=(\d*)-(\d*)$/.exec(String(range));
+  if (req.headers.range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range));
     if (!match) {
       res.writeHead(416, { ...headers, 'Content-Range': `bytes */${total}` });
       res.end();
@@ -144,7 +59,7 @@ function serveApk(req, res) {
       'Content-Length': end - start + 1,
       'Content-Range': `bytes ${start}-${end}/${total}`,
     });
-    fs.createReadStream(env.APK_PATH, { start, end })
+    fs.createReadStream(filePath, { start, end })
       .on('error', () => res.destroy())
       .pipe(res);
     return;
@@ -155,14 +70,21 @@ function serveApk(req, res) {
     res.end();
     return;
   }
-  fs.createReadStream(env.APK_PATH)
+  fs.createReadStream(filePath)
     .on('error', () => res.destroy())
     .pipe(res);
 }
 
 async function handleProvisioningRoutes(req, res, urlPath) {
-  if ((req.method === 'GET' || req.method === 'HEAD') && urlPath === APK_URL_PATH) {
-    serveApk(req, res);
+  const isRead = req.method === 'GET' || req.method === 'HEAD';
+  if (isRead && urlPath === APK_URL_PATH) {
+    serveFile(req, res, apkService.resolveDownloadFile('phonelink.apk'));
+    return true;
+  }
+
+  const downloadMatch = DOWNLOAD_PATTERN.exec(urlPath);
+  if (isRead && downloadMatch) {
+    serveFile(req, res, apkService.resolveDownloadFile(downloadMatch[1]));
     return true;
   }
 
@@ -170,9 +92,11 @@ async function handleProvisioningRoutes(req, res, urlPath) {
     const user = requireAuth(req, res);
     if (!user) return true;
 
-    if (!fs.existsSync(env.APK_PATH)) {
+    const apk = apkService.resolveProvisioningApk();
+    if (!apk) {
       sendJson(res, 409, {
-        error: `Release APK not found at ${env.APK_PATH}. Build it or set PHONELINK_APK_PATH.`,
+        error:
+          'No client APK published. Build the release APK, then run `npm run publish-apk` in backend/ (or set PHONELINK_APK_PATH / PHONELINK_APK_URL).',
       });
       return true;
     }
@@ -182,15 +106,16 @@ async function handleProvisioningRoutes(req, res, urlPath) {
     const baseUrl = body.serverUrl
       ? String(body.serverUrl).replace(/\/+$/, '')
       : provisioningBaseUrl(req);
+
     let apkUrl;
     if (/^https?:\/\//i.test(env.APK_URL)) {
       apkUrl = env.APK_URL;
     } else {
-      const relative = env.APK_URL || APK_URL_PATH;
+      const relative = env.APK_URL || apk.urlPath || APK_URL_PATH;
       apkUrl = `${baseUrl}${relative.startsWith('/') ? '' : '/'}${relative}`;
     }
 
-    const checksums = await apkChecksums(env.APK_PATH);
+    const checksums = await apkService.checksumsFor(apk.filePath);
     const invite = pairingRepo.createAdminInvite({
       adminUserId: user.id,
       alias,
@@ -215,7 +140,8 @@ async function handleProvisioningRoutes(req, res, urlPath) {
       'android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE': adminExtras,
     };
     if (checksums.signatureChecksum) {
-      payload['android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_SIGNATURE_CHECKSUM'] = checksums.signatureChecksum;
+      payload['android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_SIGNATURE_CHECKSUM'] =
+        checksums.signatureChecksum;
     }
 
     const qrPayload = JSON.stringify(payload);
@@ -229,9 +155,13 @@ async function handleProvisioningRoutes(req, res, urlPath) {
       qr,
       qrPayload,
       apkUrl,
+      apkFile: apk.fileName,
       apkSize: checksums.size,
       apkChecksum: checksums.checksum,
       signatureChecksum: checksums.signatureChecksum,
+      versionName: apk.versionName || null,
+      versionCode: apk.versionCode || null,
+      publishedAt: apk.publishedAt || null,
       inviteId: invite.inviteId,
       expiresAt: invite.expiresAt,
       component: env.PROVISIONING_COMPONENT,

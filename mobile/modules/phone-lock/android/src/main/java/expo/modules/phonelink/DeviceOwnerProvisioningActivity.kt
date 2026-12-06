@@ -138,6 +138,17 @@ class DeviceOwnerProvisioningActivity : Activity() {
       appendLine("This screen will close in 10 seconds.")
     }
 
+    // Open the app so it can consume the provisioning invite and pair itself.
+    // getLaunchIntentForPackage() returns null because the launcher icon is hidden.
+    try {
+      val launch = Intent(this, Class.forName("$packageName.MainActivity")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+      }
+      startActivity(launch)
+    } catch (_: Exception) {
+      // The receiver retries on the next app launch.
+    }
+
     // Auto-close after 10 seconds
     Handler(Looper.getMainLooper()).postDelayed({
       finish()

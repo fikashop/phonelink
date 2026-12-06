@@ -181,9 +181,13 @@ export const api = {
       qr: string;
       qrPayload: string;
       apkUrl: string;
+      apkFile: string;
       apkSize: number;
       apkChecksum: string;
       signatureChecksum: string | null;
+      versionName: string | null;
+      versionCode: number | null;
+      publishedAt: number | null;
       inviteId: string;
       expiresAt: number;
       component: string;

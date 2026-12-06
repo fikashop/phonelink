@@ -1408,7 +1408,11 @@ document.addEventListener('DOMContentLoaded', () => {
         method: 'POST',
         body: JSON.stringify({ serverUrl: location.origin, alias: alias ? alias.trim() : undefined }),
       });
+      const versionLine = res.versionName
+        ? `Installs PhoneLink v${res.versionName}${res.versionCode ? ` (build ${res.versionCode})` : ''} · ${(res.apkSize / (1024 * 1024)).toFixed(0)} MB`
+        : `Installs: ${res.apkFile || 'current APK'}`;
       const details = [
+        versionLine,
         `Invite expires: ${new Date(res.expiresAt).toLocaleString()}`,
         res.warning ? `Note: ${res.warning}` : null,
       ]

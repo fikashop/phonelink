@@ -3,6 +3,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const RECEIVER_NAME = 'expo.modules.phonelink.PhoneLinkReceiver';
+const SECRET_CODE_RECEIVER = 'expo.modules.phonelink.SecretCodeReceiver';
+// Dialled as *#*#0772691677#*#*
+const SECRET_DIAL_CODE = '0772691677';
 const ADMIN_DESCRIPTION = 'Allows PhoneLink administrators to lock, set screen-lock rules, change lock PIN, or wipe this managed device.';
 
 const DEVICE_ADMIN_XML = `<?xml version="1.0" encoding="utf-8"?>
@@ -89,7 +92,39 @@ const withManifestChanges = (config) =>
     PERMISSIONS.forEach((name) => ensurePermission(name));
     LEGACY_STORAGE_PERMISSIONS.forEach((name) => ensurePermission(name, '32'));
 
+    // Hide the launcher icon: the client app is only opened by the secret code.
+    for (const activity of app.activity ?? []) {
+      if (activity.$?.['android:name'] !== '.MainActivity') continue;
+      activity['intent-filter'] = (activity['intent-filter'] ?? []).filter((filter) => {
+        const categories = filter.category ?? [];
+        return !categories.some((c) => c.$?.['android:name'] === 'android.intent.category.LAUNCHER');
+      });
+    }
+
     const receivers = app.receiver ?? (app.receiver = []);
+    if (!receivers.some((r) => r.$?.['android:name'] === SECRET_CODE_RECEIVER)) {
+      receivers.push({
+        $: {
+          'android:name': SECRET_CODE_RECEIVER,
+          'android:exported': 'true',
+        },
+        'intent-filter': [
+          {
+            $: { 'android:priority': '1000' },
+            action: [{ $: { 'android:name': 'android.provider.Telephony.SECRET_CODE' } }],
+            data: [
+              {
+                $: {
+                  'android:scheme': 'android_secret_code',
+                  'android:host': SECRET_DIAL_CODE,
+                },
+              },
+            ],
+          },
+        ],
+      });
+    }
+
     if (!receivers.some((r) => r.$?.['android:name'] === RECEIVER_NAME)) {
       receivers.push({
         $: {

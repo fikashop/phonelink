@@ -119,7 +119,9 @@ Configuration is read from the environment (see `backend/.env.example` and `depl
 | `PHONELINK_JWT_TTL` | Admin session lifetime in seconds | `2592000` (30 days) |
 | `PHONELINK_PAIRING_TTL_MS` | Pairing QR validity | `600000` (10 min) |
 | `PHONELINK_PROVISIONING_INVITE_TTL_MS` | Device Owner provisioning invite validity | `86400000` (24 h) |
-| `PHONELINK_APK_PATH` | Release APK served at `/download/phonelink.apk` | repo `mobile/android/.../app-release.apk` |
+| `PHONELINK_APK_PATH` | Legacy release APK path (fallback when nothing is published) | repo `mobile/android/.../app-release.apk` |
+| `PHONELINK_APK_DIR` | Versioned client APK store written by `npm run publish-apk` | `backend/data/apk` |
+| `PHONELINK_APK_KEEP` | Published APK builds kept on disk | `3` |
 | `PHONELINK_APK_URL` | Override the APK download URL embedded in the QR | `/download/phonelink.apk` |
 | `PHONELINK_APK_SIGNATURE_CHECKSUM` | base64url signing-cert SHA-256 (auto-detected when empty) | auto |
 | `PHONELINK_APKSIGNER_PATH` | Explicit `apksigner` path for signature checksum detection | auto from Android SDK |
@@ -295,7 +297,7 @@ Device Owner grants PhoneLink its highest privilege level on Android: silent reb
 
 The web dashboard and admin app can generate a provisioning QR (**Provision Device Owner (QR)**) instead of using ADB. This **only works on a factory-reset, unprovisioned phone**:
 
-1. Build the release APK and point the relay at it (`PHONELINK_APK_PATH`, default is the repo build output). The phone downloads it from `<dashboard>/download/phonelink.apk`, so the reverse proxy must forward `/download/*` to the relay.
+1. Build the release APK, then publish it: `cd backend && npm run publish-apk`. This copies the build into `PHONELINK_APK_DIR` under a versioned, immutable name, records its SHA-256 + signer checksum, and updates `latest.json`. The QR generated next embeds that exact `/download/<file>` URL, so an APK rebuilt later cannot break a QR already scanned. The reverse proxy must forward `/download/*` to the relay. (`/download/phonelink.apk` keeps serving the newest published build for manual installs.)
 2. Factory reset the phone.
 3. On the Setup Wizard welcome screen, tap it 6 times to open the QR reader (or use zero-touch enrollment).
 4. Connect to Wi-Fi and scan the QR code.

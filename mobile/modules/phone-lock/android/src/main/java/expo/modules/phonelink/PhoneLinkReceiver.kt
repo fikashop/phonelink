@@ -57,11 +57,13 @@ class PhoneLinkReceiver : DeviceAdminReceiver() {
     DeviceOperations.applyProvisioningDefaults(context)
     DeviceOperations.logAuditEvent(context, "profile_provisioning_complete", emptyMap())
 
+    // The client app has no launcher icon, so getLaunchIntentForPackage()
+    // returns null; start MainActivity explicitly to finish linking.
     try {
-      context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
-        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(it)
+      val launch = Intent(context, Class.forName("${context.packageName}.MainActivity")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
       }
+      context.startActivity(launch)
     } catch (_: Exception) {
       // Background activity starts may be blocked during setup; the app picks up the
       // provisioning config on its next launch instead.

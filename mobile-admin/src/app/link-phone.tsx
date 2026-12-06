@@ -29,6 +29,10 @@ export default function LinkPhoneScreen() {
     qr: string;
     expiresAt: number;
     warning: string | null;
+    versionName: string | null;
+    versionCode: number | null;
+    apkSize: number;
+    publishedAt: number | null;
   } | null>(null);
   const [loadingProvisioning, setLoadingProvisioning] = useState(false);
   const [manualToken, setManualToken] = useState('');
@@ -68,7 +72,15 @@ export default function LinkPhoneScreen() {
     setError(null);
     try {
       const res = await api.createProvisioningQr(serverUrl, token, alias.trim() || undefined);
-      setProvisioning({ qr: res.qr, expiresAt: res.expiresAt, warning: res.warning });
+      setProvisioning({
+        qr: res.qr,
+        expiresAt: res.expiresAt,
+        warning: res.warning,
+        versionName: res.versionName,
+        versionCode: res.versionCode,
+        apkSize: res.apkSize,
+        publishedAt: res.publishedAt,
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to generate Device Owner QR');
     } finally {
@@ -227,7 +239,14 @@ export default function LinkPhoneScreen() {
             </Pressable>
             {provisioning ? (
               <ThemedText type="small" themeColor="textSecondary" style={styles.centerText}>
-                Invite expires: {new Date(provisioning.expiresAt).toLocaleString()}
+                Installs PhoneLink {provisioning.versionName ? `v${provisioning.versionName}` : ''}
+                {provisioning.versionCode ? ` (build ${provisioning.versionCode})` : ''}
+                {' · '}
+                {(provisioning.apkSize / (1024 * 1024)).toFixed(0)} MB
+                {provisioning.publishedAt
+                  ? ` · published ${new Date(provisioning.publishedAt).toLocaleDateString()}`
+                  : ''}
+                {'\n'}Invite expires: {new Date(provisioning.expiresAt).toLocaleString()}
                 {provisioning.warning ? `\nNote: ${provisioning.warning}` : ''}
               </ThemedText>
             ) : null}

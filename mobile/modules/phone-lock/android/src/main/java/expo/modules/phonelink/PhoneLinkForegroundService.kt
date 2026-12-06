@@ -658,7 +658,15 @@ class PhoneLinkForegroundService : Service() {
   }
 
   private fun startInForeground() {
-    val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+    // The client app has no launcher icon, so getLaunchIntentForPackage() returns
+    // null. Tapping this ongoing notification is one way back into the app.
+    val launchIntent = try {
+      Intent(this, Class.forName("$packageName.MainActivity")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+      }
+    } catch (e: Exception) {
+      null
+    }
     val contentIntent = launchIntent?.let {
       PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
