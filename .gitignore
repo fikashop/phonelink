@@ -73,6 +73,8 @@ backend/data/*.txt
 
 # Build artifacts and releases
 /mobile/releases/*.apk
+/mobile-admin/releases/*.apk
+/mobile-admin/releases/*.aab
 /mobile/releases/*.aab
 /mobile/releases/*.ipa
 /mobile/releases/*.zip
