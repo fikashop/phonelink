@@ -58,6 +58,19 @@ CREATE TABLE IF NOT EXISTS pairing_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_pairing_status ON pairing_sessions(status, expires_at);
 
+CREATE TABLE IF NOT EXISTS admin_invites (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  admin_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  alias TEXT,
+  status TEXT NOT NULL CHECK(status IN ('pending', 'claimed', 'expired')),
+  claimed_device_id TEXT,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_invites_status ON admin_invites(status, expires_at);
+
 CREATE TABLE IF NOT EXISTS device_locations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -81,6 +94,7 @@ CREATE TABLE IF NOT EXISTS device_policies (
   min_length INTEGER,
   pin_only INTEGER NOT NULL DEFAULT 0,
   quality TEXT,
+  password_locked INTEGER NOT NULL DEFAULT 0,
   updated_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   updated_at INTEGER NOT NULL
 );
@@ -111,6 +125,10 @@ function getDb() {
   }
   const db = new DatabaseSync(env.DB_PATH);
   db.exec(SCHEMA_SQL);
+  const policyColumns = db.prepare('PRAGMA table_info(device_policies)').all();
+  if (!policyColumns.some((column) => column.name === 'password_locked')) {
+    db.exec('ALTER TABLE device_policies ADD COLUMN password_locked INTEGER NOT NULL DEFAULT 0');
+  }
   // Reset transient online flags on startup; live sockets mark devices online as they connect.
   db.exec('UPDATE devices SET is_online = 0');
   dbInstance = db;

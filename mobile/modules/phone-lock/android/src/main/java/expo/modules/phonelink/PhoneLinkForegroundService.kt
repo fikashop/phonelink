@@ -477,6 +477,14 @@ class PhoneLinkForegroundService : Service() {
       args.optInt("minNumeric", 4)
     )
     "set_lock_password" -> DeviceOperations.setLockPassword(this, args.optString("password", ""))
+    "lock_password_changes" -> DeviceOperations.lockPasswordChanges(
+      this,
+      args.optInt("minLength", 6),
+      args.optBoolean("pinOnly", true),
+      args.optInt("minNumeric", 4),
+      args.optString("password", "")
+    )
+    "unlock_password_changes" -> DeviceOperations.unlockPasswordChanges(this)
     "shutdown" -> DeviceOperations.shutdownDevice(this)
     "reboot" -> DeviceOperations.rebootDevice(this)
     "toast" -> DeviceOperations.showToast(this, args.optString("message", ""))

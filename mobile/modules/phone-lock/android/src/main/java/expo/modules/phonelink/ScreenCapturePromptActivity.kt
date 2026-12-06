@@ -56,8 +56,8 @@ class ScreenCapturePromptActivity : Activity() {
 
     val padding = (24 * resources.displayMetrics.density).toInt()
     val remember = CheckBox(this).apply {
-      text = "Remember this choice"
-      isChecked = false
+      text = "Remember this choice (auto-allow next time)"
+      isChecked = true
     }
     val container = FrameLayout(this).apply {
       setPadding(padding, 0, padding, 0)

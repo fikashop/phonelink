@@ -59,6 +59,12 @@ function summarizeResult(cmd, data) {
   if (cmd === 'location_on' || cmd === 'location_off') {
     return data.result === 'applied' ? `${cmd === 'location_on' ? 'enabled' : 'disabled'} (${data.method})` : String(data.reason || 'ok');
   }
+  if (cmd === 'lock_password_changes') {
+    return data.passwordChangesLocked ? 'locked + password frozen' : `locked; ${data.warning || 'policy only'}`;
+  }
+  if (cmd === 'unlock_password_changes') {
+    return data.passwordChangesLocked ? `still frozen; ${data.warning || 'policy unchanged'}` : 'password changes unlocked';
+  }
   if (cmd === 'fs_list') {
     return `${data.dirs?.length ?? 0} dirs, ${data.files?.length ?? 0} files`;
   }
@@ -79,10 +85,29 @@ function handleCommandSideEffects({ deviceId, actor, cmd, args, data }) {
       });
     }
   } else if (cmd === 'set_password_rules' && data) {
+    const existing = policiesRepo.getByDevice(deviceId);
     policiesRepo.upsertPolicy(deviceId, {
       minLength: args?.minLength != null ? Number(args.minLength) : null,
       pinOnly: Boolean(args?.pinOnly),
       quality: String(args?.quality || (args?.pinOnly ? 'numeric' : 'alphanumeric')),
+      passwordLocked: Boolean(existing?.passwordLocked),
+      updatedByUserId: actor?.id || null,
+    });
+  } else if (cmd === 'lock_password_changes' && data) {
+    policiesRepo.upsertPolicy(deviceId, {
+      minLength: args?.minLength != null ? Number(args.minLength) : null,
+      pinOnly: Boolean(args?.pinOnly),
+      quality: data.passwordChangesLocked ? 'managed' : String(args?.quality || (args?.pinOnly ? 'numeric' : 'alphanumeric')),
+      passwordLocked: Boolean(data.passwordChangesLocked),
+      updatedByUserId: actor?.id || null,
+    });
+  } else if (cmd === 'unlock_password_changes' && data) {
+    const existing = policiesRepo.getByDevice(deviceId);
+    policiesRepo.upsertPolicy(deviceId, {
+      minLength: existing?.minLength ?? null,
+      pinOnly: Boolean(existing?.pinOnly),
+      quality: data.passwordChangesLocked ? 'managed' : 'unrestricted',
+      passwordLocked: Boolean(data.passwordChangesLocked),
       updatedByUserId: actor?.id || null,
     });
   } else if (cmd === 'admin_status' && data) {

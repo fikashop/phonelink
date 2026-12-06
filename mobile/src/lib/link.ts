@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 
-import PhoneLink, { type ClientServiceStatus, type GrantsStatus, type ClientConfig } from '@/native/phonelink';
+import PhoneLink, { type ClientServiceStatus, type GrantsStatus, type ClientConfig, type ProvisioningConfig, type ScreenStatus } from '@/native/phonelink';
 import { httpToWsUrl } from './storage';
 
 const EMPTY_GRANTS: GrantsStatus = {
@@ -42,6 +42,46 @@ export function getClientConfig(): ClientConfig {
     return PhoneLink.getClientConfig();
   } catch {
     return { role: null, registered: false, deviceToken: null, deviceId: null, wsUrl: null, screenWsUrl: null };
+  }
+}
+
+export function getProvisioningConfig(): ProvisioningConfig {
+  if (Platform.OS !== 'android') {
+    return { serverUrl: null, inviteToken: null, adminEmail: null, alias: null };
+  }
+  try {
+    return PhoneLink.getProvisioningConfig();
+  } catch {
+    return { serverUrl: null, inviteToken: null, adminEmail: null, alias: null };
+  }
+}
+
+export function clearProvisioningConfig() {
+  if (Platform.OS !== 'android') return;
+  try {
+    PhoneLink.clearProvisioningConfig();
+  } catch {
+    // ignore if native module missing
+  }
+}
+
+export function applyProvisioningDefaults() {
+  if (Platform.OS !== 'android') return;
+  try {
+    PhoneLink.applyProvisioningDefaults();
+  } catch {
+    // best effort — restrictions can be applied later from the dashboard
+  }
+}
+
+export function readScreenStatus(): ScreenStatus {
+  if (Platform.OS !== 'android') {
+    return { running: false, width: 0, height: 0, screenWidth: 0, screenHeight: 0, fps: 0, quality: 0, audio: { supported: false, enabled: false, sampleRate: 0, channels: 0, encoding: 'pcm16' }, accessibility: false };
+  }
+  try {
+    return PhoneLink.screenStatus();
+  } catch {
+    return { running: false, width: 0, height: 0, screenWidth: 0, screenHeight: 0, fps: 0, quality: 0, audio: { supported: false, enabled: false, sampleRate: 0, channels: 0, encoding: 'pcm16' }, accessibility: false };
   }
 }
 

@@ -161,6 +161,24 @@ export const api = {
     });
   },
 
+  acceptAdminInvite(
+    serverUrl: string,
+    inviteToken: string,
+    deviceMeta: Record<string, unknown>,
+    deviceId?: string,
+  ) {
+    return request<{
+      deviceId: string;
+      deviceToken: string;
+      adminEmail: string | null;
+      adminName: string | null;
+      device: ManagedDevice;
+    }>(serverUrl, '/api/pairing/accept-invite', {
+      method: 'POST',
+      body: { inviteToken, deviceMeta, deviceId },
+    });
+  },
+
   listDevices(serverUrl: string, token: string) {
     return request<{ devices: ManagedDevice[] }>(serverUrl, '/api/devices', { token });
   },

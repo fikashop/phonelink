@@ -1,17 +1,17 @@
+import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import * as Clipboard from 'expo-clipboard';
-import * as Device from 'expo-device';
-import { Image } from 'expo-image';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { AppState, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { api } from '@/lib/api';
+import { buildDeviceMeta } from '@/lib/deviceMeta';
 import { readNativeGrants, requestLocationPermissions, getClientConfig } from '@/lib/link';
 import { useSession } from '@/lib/session';
-import { httpToWsUrl, savePendingPairing, clearPendingPairing } from '@/lib/storage';
+import { httpToWsUrl, savePendingPairing, clearPendingPairing, normalizeServerUrl } from '@/lib/storage';
 import PhoneLink, { type GrantsStatus } from '@/native/phonelink';
 
 function PermRow({
@@ -49,23 +49,34 @@ export function ClientSetupScreen() {
     pairingId: string;
     pairingToken: string;
     deviceId: string;
-    qr: string;
-  } | null>(null);
+  } | null>(() =>
+    session.pendingPairingId && session.pendingPairingToken
+      ? {
+          pairingId: session.pendingPairingId,
+          pairingToken: session.pendingPairingToken,
+          deviceId: '',
+        }
+      : null,
+  );
   const [error, setError] = useState<string | null>(null);
-  const [loadingQr, setLoadingQr] = useState(false);
+  const [loadingToken, setLoadingToken] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanned, setScanned] = useState(false);
+  const [linkingInvite, setLinkingInvite] = useState(false);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const wsRef = useRef<WebSocket | null>(null);
 
   const refreshGrants = useCallback(() => {
     setGrants(readNativeGrants());
   }, []);
 
-  const copyToken = useCallback(async () => {
+  const copyToken = async () => {
     if (!pairing?.pairingToken) return;
     await Clipboard.setStringAsync(pairing.pairingToken);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-  }, [pairing?.pairingToken]);
+  };
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
@@ -76,22 +87,14 @@ export function ClientSetupScreen() {
 
   const startPairing = useCallback(async () => {
     if (!session.serverUrl) return;
-    setLoadingQr(true);
+    setLoadingToken(true);
     setError(null);
     try {
-      const res = await api.initPairing(session.serverUrl, {
-        name: Device.deviceName ?? Device.modelName ?? 'Client Phone',
-        model: Device.modelName ?? null,
-        brand: Device.brand ?? null,
-        os: Device.osName ?? 'Android',
-        osVersion: Device.osVersion ?? null,
-        sdk: Device.platformApiLevel ?? null,
-      });
+      const res = await api.initPairing(session.serverUrl, buildDeviceMeta());
       setPairing({
         pairingId: res.pairingId,
         pairingToken: res.pairingToken,
         deviceId: res.deviceId,
-        qr: res.qr,
       });
       await savePendingPairing(res.pairingId, res.pairingToken);
 
@@ -119,29 +122,20 @@ export function ClientSetupScreen() {
         }
       };
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to initialize QR pairing');
+      setError(e instanceof Error ? e.message : 'Failed to initialize pairing token');
     } finally {
-      setLoadingQr(false);
+      setLoadingToken(false);
     }
   }, [session.serverUrl, setClientPairedSession]);
 
-  // On mount: restore a persisted pending pairing session so polling can resume
   useEffect(() => {
-    const { pendingPairingId, pendingPairingToken } = session;
-    if (pendingPairingId && pendingPairingToken && !pairing) {
-      setPairing({
-        pairingId: pendingPairingId,
-        pairingToken: pendingPairingToken,
-        deviceId: '',
-        qr: '',
-      });
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    void startPairing();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) return startPairing();
+      return undefined;
+    });
     return () => {
+      active = false;
       wsRef.current?.close();
       wsRef.current = null;
     };
@@ -149,7 +143,7 @@ export function ClientSetupScreen() {
 
   // Polling backup in case WS is interrupted while switching to Settings
   useEffect(() => {
-    if (!pairing) return;
+    if (!pairing || !session.serverUrl) return;
     const timer = setInterval(() => {
       void api
         .pollPairingStatus(session.serverUrl, pairing.pairingId, pairing.pairingToken)
@@ -163,6 +157,62 @@ export function ClientSetupScreen() {
     }, 3000);
     return () => clearInterval(timer);
   }, [pairing, session.serverUrl, setClientPairedSession]);
+
+  const handleAdminQrScanned = async (result: BarcodeScanningResult) => {
+    if (scanned || linkingInvite) return;
+    setScanned(true);
+    setLinkingInvite(true);
+    setError(null);
+
+    let targetServer = session.serverUrl;
+    let inviteToken = result.data.trim();
+    try {
+      const parsed = JSON.parse(result.data) as {
+        type?: string;
+        serverUrl?: string;
+        inviteToken?: string;
+      };
+      if (parsed.type === 'phonelink-admin-invite' && parsed.inviteToken) {
+        inviteToken = parsed.inviteToken.trim();
+        if (parsed.serverUrl) {
+          targetServer = normalizeServerUrl(parsed.serverUrl);
+        }
+      }
+    } catch {
+      // Fallback: treat raw QR payload as inviteToken for current serverUrl
+    }
+
+    try {
+      const res = await api.acceptAdminInvite(
+        targetServer,
+        inviteToken,
+        buildDeviceMeta(),
+        pairing?.deviceId || undefined,
+      );
+      setScannerOpen(false);
+      await clearPendingPairing();
+      await setClientPairedSession(targetServer, res.deviceId, res.deviceToken, res.adminEmail);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to link with Admin QR');
+      setScannerOpen(false);
+      setScanned(false);
+    } finally {
+      setLinkingInvite(false);
+    }
+  };
+
+  const openScanner = async () => {
+    setError(null);
+    setScanned(false);
+    if (!cameraPermission?.granted) {
+      const res = await requestCameraPermission();
+      if (!res.granted) {
+        setError('Camera permission is required to scan the Admin QR code.');
+        return;
+      }
+    }
+    setScannerOpen(true);
+  };
 
   const restoreFromNative = useCallback(async () => {
     const nativeConfig = getClientConfig();
@@ -179,7 +229,7 @@ export function ClientSetupScreen() {
         await setClientPairedSession(serverUrl, nativeConfig.deviceId, nativeConfig.deviceToken, null);
       }
     } else {
-      setError('No native pairing found. Please pair with admin QR.');
+      setError('No native pairing found. Scan the Admin QR or paste your token on Admin.');
     }
   }, [session.serverUrl, setClientPairedSession]);
 
@@ -191,39 +241,68 @@ export function ClientSetupScreen() {
             <ThemedText type="subtitle">Client Registration</ThemedText>
             <Pressable onPress={() => void resetRole()}>
               <ThemedText type="small" style={styles.link}>
-                Change Role
+                Change Server
               </ThemedText>
             </Pressable>
           </ThemedView>
 
           <ThemedText type="small" themeColor="textSecondary">
-            1. Grant the system services below, then let your Administrator scan this QR code. Once linked, this phone runs in the background and displays only the Time Clock.
+            1. Grant the permissions below, then scan the QR code shown in the Admin app — or copy your token below and paste it into the Admin app.
           </ThemedText>
 
-          <ThemedView type="backgroundElement" style={styles.qrCard}>
-            {pairing?.qr ? (
-              <Image source={{ uri: pairing.qr }} style={styles.qrImage} contentFit="contain" />
-            ) : (
-              <ThemedText type="small" themeColor="textSecondary">
-                {loadingQr ? 'Generating pairing QR…' : 'QR unavailable'}
+          <ThemedView type="backgroundElement" style={styles.card}>
+            <ThemedText type="smallBold">Link to Administrator</ThemedText>
+            {session.pendingInviteToken ? (
+              <Pressable
+                disabled={linkingInvite}
+                onPress={() =>
+                  void handleAdminQrScanned({
+                    type: 'qr',
+                    data: session.pendingInviteToken || '',
+                  } as BarcodeScanningResult)
+                }
+                style={[styles.scanBtn, { backgroundColor: '#247a47' }]}>
+                <ThemedText style={styles.badgeText}>
+                  {linkingInvite ? 'Linking…' : 'Complete Link from Scanned Admin QR'}
+                </ThemedText>
+              </Pressable>
+            ) : null}
+            <Pressable
+              disabled={linkingInvite}
+              onPress={() => void openScanner()}
+              style={styles.scanBtn}>
+              <ThemedText style={styles.badgeText}>
+                {linkingInvite ? 'Linking…' : 'Scan Admin QR Code'}
               </ThemedText>
-            )}
+            </Pressable>
+
+            <ThemedText type="small" themeColor="textSecondary">
+              Or copy this pairing token and paste it in the Admin app:
+            </ThemedText>
+
             {pairing ? (
               <ThemedView type="backgroundElement" style={styles.tokenRow}>
                 <ThemedText type="small" themeColor="textSecondary" selectable style={styles.tokenText}>
-                  {pairing.pairingToken.slice(0, 12)}…
+                  {pairing.pairingToken}
                 </ThemedText>
                 <Pressable onPress={() => void copyToken()} style={styles.copyBtn} hitSlop={8}>
                   <ThemedText style={styles.copyBtnText}>{copied ? '✓ Copied' : '⎘ Copy'}</ThemedText>
                 </Pressable>
               </ThemedView>
-            ) : null}
-            <Pressable onPress={() => void startPairing()} style={styles.refreshBtn}>
-              <ThemedText style={styles.badgeText}>Refresh QR</ThemedText>
-            </Pressable>
-            <Pressable onPress={restoreFromNative} style={[styles.refreshBtn, styles.restoreBtn]}>
-              <ThemedText style={styles.badgeText}>Restore from Native</ThemedText>
-            </Pressable>
+            ) : (
+              <ThemedText type="small" themeColor="textSecondary">
+                {loadingToken ? 'Generating pairing token…' : 'Token unavailable'}
+              </ThemedText>
+            )}
+
+            <View style={styles.actionRow}>
+              <Pressable onPress={() => void startPairing()} style={styles.refreshBtn}>
+                <ThemedText style={styles.badgeText}>Refresh Token</ThemedText>
+              </Pressable>
+              <Pressable onPress={restoreFromNative} style={[styles.refreshBtn, styles.restoreBtn]}>
+                <ThemedText style={styles.badgeText}>Restore Native</ThemedText>
+              </Pressable>
+            </View>
           </ThemedView>
 
           {error ? <ThemedText style={styles.err}>{error}</ThemedText> : null}
@@ -270,6 +349,33 @@ export function ClientSetupScreen() {
             }}
           />
         </ScrollView>
+
+        <Modal
+          visible={scannerOpen}
+          animationType="slide"
+          onRequestClose={() => setScannerOpen(false)}>
+          <View style={styles.scannerRoot}>
+            <SafeAreaView style={styles.scannerSafe}>
+              <View style={styles.scannerHeader}>
+                <ThemedText type="subtitle" style={styles.scannerTitle}>
+                  Scan Admin QR Code
+                </ThemedText>
+                <Pressable onPress={() => setScannerOpen(false)}>
+                  <ThemedText style={styles.scannerClose}>Cancel</ThemedText>
+                </Pressable>
+              </View>
+              <CameraView
+                style={styles.camera}
+                facing="back"
+                barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                onBarcodeScanned={scanned ? undefined : (res) => void handleAdminQrScanned(res)}
+              />
+              <ThemedText style={styles.scannerHint}>
+                Point camera at the QR code generated in PhoneLink Admin
+              </ThemedText>
+            </SafeAreaView>
+          </View>
+        </Modal>
       </SafeAreaView>
     </ThemedView>
   );
@@ -281,17 +387,21 @@ const styles = StyleSheet.create({
   scroll: { padding: Spacing.four, gap: Spacing.three },
   topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   link: { color: '#3c87f7', fontWeight: '600' },
-  qrCard: {
+  card: {
     borderRadius: Spacing.three,
     padding: Spacing.three,
-    alignItems: 'center',
-    gap: Spacing.two,
+    gap: Spacing.two + 2,
   },
-  qrImage: {
-    width: 220,
-    height: 220,
-    borderRadius: 12,
-    backgroundColor: '#ffffff',
+  scanBtn: {
+    backgroundColor: '#34c759',
+    borderRadius: Spacing.two,
+    paddingVertical: Spacing.three,
+    alignItems: 'center',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    justifyContent: 'center',
   },
   refreshBtn: {
     backgroundColor: '#3c87f7',
@@ -301,7 +411,6 @@ const styles = StyleSheet.create({
   },
   restoreBtn: {
     backgroundColor: '#6b7280',
-    marginTop: Spacing.two,
   },
   tokenRow: {
     flexDirection: 'row',
@@ -309,16 +418,18 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     borderRadius: Spacing.two,
     paddingHorizontal: Spacing.two,
-    paddingVertical: Spacing.one,
+    paddingVertical: Spacing.two,
+    backgroundColor: 'rgba(128,128,128,0.12)',
   },
   tokenText: {
     fontFamily: 'monospace',
+    fontSize: 12,
     flex: 1,
   },
   copyBtn: {
     backgroundColor: '#2a3a52',
     paddingHorizontal: Spacing.two + 2,
-    paddingVertical: Spacing.one,
+    paddingVertical: Spacing.one + 2,
     borderRadius: 100,
   },
   copyBtnText: {
@@ -341,4 +452,21 @@ const styles = StyleSheet.create({
   },
   badgeText: { color: '#ffffff', fontWeight: '700', fontSize: 13 },
   err: { color: '#ff5252', fontSize: 13 },
+  scannerRoot: { flex: 1, backgroundColor: '#000000' },
+  scannerSafe: { flex: 1 },
+  scannerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: Spacing.four,
+  },
+  scannerTitle: { color: '#ffffff' },
+  scannerClose: { color: '#7eb8f7', fontSize: 16, fontWeight: '600' },
+  camera: { flex: 1 },
+  scannerHint: {
+    color: '#ffffff',
+    textAlign: 'center',
+    padding: Spacing.four,
+    fontSize: 14,
+  },
 });

@@ -130,13 +130,16 @@ function closeModal() {
   $('#modal-body').innerHTML = '';
 }
 
-function openQrModal(qr, text) {
+function openQrModal(qr, text, opts = {}) {
   const img = $('#qr-img');
   if (typeof qr === 'string' && qr.startsWith('data:')) {
     img.src = qr;
   } else {
     img.src = `https://api.qrserver.com/v1/create-qr-code/?size=280x280&data=${encodeURIComponent(qr)}`;
   }
+  $('#qr-modal-title').textContent = opts.title || 'Link New Client Phone';
+  $('#qr-modal-hint').textContent =
+    opts.hint || 'Open PhoneLink on the Client phone, grant permissions, and scan this QR code to link.';
   $('#qr-code-text').textContent = text || '';
   $('#qr-modal').classList.remove('hidden');
 }
@@ -1385,11 +1388,40 @@ document.addEventListener('DOMContentLoaded', () => {
     if (opening) showTopTab('overview');
   };
 
-  $('#btn-add-device').onclick = () => {
-    const form = $('#link-token-form');
-    form.classList.remove('hidden');
-    $('#link-token-error').textContent = '';
-    $('#link-token-input').focus();
+  $('#btn-add-device').onclick = async () => {
+    try {
+      const alias = prompt('Optional device alias (leave blank for phone model):', '');
+      const res = await api('/api/pairing/admin-invite', {
+        method: 'POST',
+        body: JSON.stringify({ serverUrl: location.origin, alias: alias ? alias.trim() : undefined }),
+      });
+      openQrModal(res.qr, `Invite expires: ${new Date(res.expiresAt).toLocaleTimeString()}`);
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  };
+
+  $('#btn-provision-device').onclick = async () => {
+    try {
+      const alias = prompt('Optional device alias (leave blank for phone model):', '');
+      const res = await api('/api/provisioning/qr', {
+        method: 'POST',
+        body: JSON.stringify({ serverUrl: location.origin, alias: alias ? alias.trim() : undefined }),
+      });
+      const details = [
+        `Invite expires: ${new Date(res.expiresAt).toLocaleString()}`,
+        res.warning ? `Note: ${res.warning}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      openQrModal(res.qr, details, {
+        title: 'Provision Device Owner',
+        hint:
+          'This only works on a factory-reset phone from the Android Setup Wizard: tap the welcome screen 6 times, connect to Wi-Fi, then scan this code. A normal scanner app cannot grant Device Owner.',
+      });
+    } catch (e) {
+      toast(e.message, 'error');
+    }
   };
 
   $('#btn-link-token-toggle').onclick = () => {
@@ -1556,6 +1588,20 @@ document.addEventListener('DOMContentLoaded', () => {
     run('set_pin', { pin }).then((data) => {
       if (data) $('#sec-new-pin').value = '';
     });
+  };
+  $('#sec-lock-password').onclick = () => {
+    if (!confirm('Lock the phone and block the client from changing its screen lock password? This requires Device Owner.')) return;
+    run('lock_password_changes', {
+      minLength: +$('#sec-min-length').value,
+      pinOnly: $('#sec-pin-only').checked,
+      password: $('#sec-new-pin').value,
+    }).then((data) => {
+      if (data && !data.warning) $('#sec-new-pin').value = '';
+    });
+  };
+  $('#sec-unlock-password').onclick = () => {
+    if (!confirm('Allow the client to change the screen lock password again?')) return;
+    run('unlock_password_changes', {});
   };
   $('#sec-shutdown').onclick = () => {
     if (confirm('Shut down the phone?')) run('shutdown', {}, { timeoutMs: 60000 });

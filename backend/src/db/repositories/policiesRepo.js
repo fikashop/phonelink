@@ -10,25 +10,27 @@ function getByDevice(deviceId) {
     minLength: row.min_length ?? null,
     pinOnly: Boolean(row.pin_only),
     quality: row.quality || null,
+    passwordLocked: Boolean(row.password_locked),
     updatedByUserId: row.updated_by_user_id || null,
     updatedAt: row.updated_at,
   };
 }
 
-function upsertPolicy(deviceId, { minLength = null, pinOnly = false, quality = 'numeric', updatedByUserId = null }) {
+function upsertPolicy(deviceId, { minLength = null, pinOnly = false, quality = 'numeric', passwordLocked = false, updatedByUserId = null }) {
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO device_policies (device_id, min_length, pin_only, quality, updated_by_user_id, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO device_policies (device_id, min_length, pin_only, quality, password_locked, updated_by_user_id, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(device_id) DO UPDATE SET
          min_length = excluded.min_length,
          pin_only = excluded.pin_only,
          quality = excluded.quality,
+         password_locked = excluded.password_locked,
          updated_by_user_id = excluded.updated_by_user_id,
          updated_at = excluded.updated_at`,
     )
-    .run(deviceId, minLength, pinOnly ? 1 : 0, quality, updatedByUserId, now);
+    .run(deviceId, minLength, pinOnly ? 1 : 0, quality, passwordLocked ? 1 : 0, updatedByUserId, now);
   return getByDevice(deviceId);
 }
 

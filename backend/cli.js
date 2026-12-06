@@ -753,6 +753,28 @@ const handlers = {
     ok(`screen lock updated (${res?.method || 'applied'})`);
   },
 
+  async 'lock-password'(args) {
+    const pin = args[0] || '';
+    const res = await cmd('lock_password_changes', {
+      minLength: 6,
+      pinOnly: true,
+      password: pin,
+    });
+    if (res?.passwordChangesLocked) {
+      ok(`screen locked; password changes blocked (${res.method || 'dpm'})`);
+    } else {
+      ok(`screen locked; password policy applied${res?.warning ? ` — ${res.warning}` : ''}`);
+    }
+  },
+
+  async 'unlock-password'() {
+    const res = await cmd('unlock_password_changes');
+    if (res?.passwordChangesLocked) {
+      throw new Error(res?.warning || 'password is still managed — Device Owner is required');
+    }
+    ok('password changes unlocked — the client can change the screen lock again');
+  },
+
   async 'password-rules'(args) {
     const minLength = Number(args[0]) || 6;
     const pinOnly = args[1] !== 'alphanumeric';
@@ -762,6 +784,110 @@ const handlers = {
       quality: pinOnly ? 'numeric' : 'alphanumeric',
     });
     ok(`password rules applied (minLength=${minLength}, pinOnly=${pinOnly}, method=${res?.method || 'dpm'})`);
+  },
+
+  async policy(args) {
+    const sub = (args[0] || 'status').toLowerCase();
+    if (sub === 'status' || sub === 'show') {
+      const s = await cmd('dpc_status');
+      console.log(`device owner:   ${s.deviceOwner ? 'yes' : 'no'}`);
+      console.log(`device admin:   ${s.admin ? 'yes' : 'no'}`);
+      console.log(`provisioned:    ${s.provisioned ? 'yes' : 'no'}`);
+      console.log(`accessibility:  ${s.accessibilityPermitted ? 'permitted' : 'not permitted'}`);
+      if (Array.isArray(s.permittedServices) && s.permittedServices.length) {
+        console.log(`services:       ${s.permittedServices.join(', ')}`);
+      }
+      if (s.recoveryToken) console.log(`recovery token: ${s.recoveryToken}`);
+      if (s.provisionCommand) console.log(`provision cmd:  ${s.provisionCommand}`);
+      return;
+    }
+    if (sub === 'accessibility' || sub === 'access') {
+      const arg = (args[1] || 'status').toLowerCase();
+      if (arg === 'status') {
+        const s = await cmd('dpc_accessibility_status');
+        console.log(`permitted: ${s.permitted ? 'yes' : 'no'}`);
+        console.log(`active:    ${s.active ? 'yes' : 'no'}`);
+        return;
+      }
+      const on = arg !== 'off' && arg !== 'disable' && arg !== 'false' && arg !== '0';
+      const s = await cmd('dpc_accessibility_status');
+      await cmd('dpc_permit_accessibility', { enable: on });
+      ok(`accessibility ${on ? 'permitted' : 'un-permitted'}${s.active ? '' : ' (service still needs enabling in Settings)'}`);
+      return;
+    }
+    if (sub === 'restrictions' || sub === 'restrict') {
+      const on = (args[1] || 'on').toLowerCase() !== 'off';
+      const r = await cmd(on ? 'dpc_apply_restrictions' : 'dpc_clear_restrictions');
+      ok(`restrictions ${on ? 'applied' : 'cleared'}${r?.result ? ` (${r.result})` : ''}`);
+      return;
+    }
+    if (sub === 'provision' || sub === 'provision-command') {
+      const r = await cmd('dpc_provision_command');
+      console.log(r.command);
+      return;
+    }
+    if (sub === 'audit' || sub === 'logs') {
+      const r = await cmd('dpc_audit_logs');
+      const logs = r.logs || [];
+      if (!logs.length) {
+        console.log('no audit entries');
+        return;
+      }
+      for (const line of logs) console.log(line);
+      return;
+    }
+    if (sub === 'complexity') {
+      const level = (args[1] || 'medium').toLowerCase();
+      const map = { none: 0, low: 0x10000, medium: 0x20000, high: 0x30000 };
+      const value = map[level];
+      if (value === undefined) throw new Error('usage: policy complexity <none|low|medium|high>');
+      const r = await cmd('dpc_set_password_complexity', { complexity: value });
+      ok(`password complexity → ${level}${r?.reason ? ` (${r.reason})` : ''}`);
+      return;
+    }
+    if (sub === 'min-length' || sub === 'minlength') {
+      const n = Number(args[1]);
+      if (!Number.isFinite(n) || n < 1 || n > 16) throw new Error('usage: policy min-length <1-16>');
+      await cmd('dpc_set_min_password_length', { length: n });
+      ok(`password minimum length → ${n}`);
+      return;
+    }
+    if (sub === 'unenroll') {
+      const token = args[1];
+      if (!token) throw new Error('usage: policy unenroll <recoveryToken>');
+      const r = await cmd('dpc_unenroll', { recoveryToken: token });
+      ok(`device owner unenrolled${r?.result ? ` (${r.result})` : ''}`);
+      return;
+    }
+    throw new Error(`unknown policy subcommand: ${sub} (try: status, accessibility [on|off], restrictions [on|off], provision, audit, complexity <level>, min-length <n>, unenroll <token>)`);
+  },
+
+  async accessibility(args) {
+    const arg = (args[0] || 'status').toLowerCase();
+    if (arg === 'status' || arg === '') {
+      const s = await cmd('dpc_accessibility_status');
+      console.log(`permitted: ${s.permitted ? 'yes' : 'no'}`);
+      console.log(`active:    ${s.active ? 'yes' : 'no'}`);
+      return;
+    }
+    const on = arg !== 'off' && arg !== 'disable' && arg !== 'false' && arg !== '0';
+    await cmd('dpc_permit_accessibility', { enable: on });
+    ok(`accessibility service ${on ? 'permitted' : 'un-permitted'}`);
+  },
+
+  async 'storage-grant'() {
+    const r = await cmd('storage_grant');
+    ok(`storage permissions ${r?.result || 'granted'}`);
+  },
+
+  async vibrate() {
+    await cmd('vibrate');
+    ok('phone vibrating — use "vibrate-stop" to cancel');
+  },
+
+  async 'vibrate-stop'() {
+    await cmd('vibrate_stop');
+    ok('vibration stopped');
   },
 
   async wipe(args) {
@@ -988,6 +1114,10 @@ const handlers = {
       console.log(`device admin:     ${g.admin ? 'granted' : 'not granted'}`);
       console.log(`device owner:     ${g.deviceOwner ? 'yes' : 'no'}`);
       console.log(`all-files access: ${g.storage ? 'granted' : 'not granted'}`);
+      console.log(`accessibility:    ${g.accessibility ? 'enabled' : 'disabled'}`);
+      if (g.location !== undefined) console.log(`location:         ${g.location ? 'granted' : 'not granted'}`);
+      if (g.backgroundLocation !== undefined) console.log(`background loc:   ${g.backgroundLocation ? 'granted' : 'not granted'}`);
+      if (g.batteryUnrestricted !== undefined) console.log(`battery:          ${g.batteryUnrestricted ? 'unrestricted' : 'optimized'}`);
     });
   },
 
@@ -1000,7 +1130,7 @@ const handlers = {
   },
 };
 
-const ALIASES = { quit: 'exit', ll: 'ls', dir: 'ls', clipboard: 'clip', curl: 'cat', 'find-phone': 'ring', find: 'ring', pair: 'claim' };
+const ALIASES = { quit: 'exit', ll: 'ls', dir: 'ls', clipboard: 'clip', curl: 'cat', 'find-phone': 'ring', find: 'ring', pair: 'claim', dpc: 'policy', access: 'accessibility', vib: 'vibrate', unfreeze: 'unlock-password' };
 
 function openScreenWindow() {
   const proto = opts.tls ? 'https' : 'http';
@@ -1071,8 +1201,11 @@ function printHelp() {
     use <deviceId>       select active device
     status, ping, info, battery, grants, system, storage, memory, display, network
     locate [last|live|history|on|off|status]
-    lock, unlock <pin>, shutdown, restart, set-pin <pin>, password-rules <minLen> [numeric|alphanumeric], wipe <adminPw>
-    wake, ring, stop, mute, unmute, volume <0-100>, vol+ [steps], vol- [steps], clip [text], toast <msg>, open <url>
+    lock, unlock <pin>, shutdown, restart, set-pin <pin>, lock-password [pin], unlock-password, password-rules <minLen> [numeric|alphanumeric], wipe <adminPw>
+    policy <status|accessibility [on|off]|restrictions [on|off]|provision|audit|complexity <none|low|medium|high>|min-length <1-16>|unenroll <token>>   (alias: dpc)
+    accessibility [status|on|off]
+    wake, ring, stop, vibrate, vibrate-stop, mute, unmute, volume <0-100>, vol+ [steps], vol- [steps], clip [text], toast <msg>, open <url>
+    storage-grant
     screen <open|start|stop|status|screenshot|resolution|fps|quality>
     tap <x> <y>, swipe <x1> <y1> <x2> <y2>, scroll <x> <y> [up|down|left|right], type <text>, search <text>, key <name|code>
     ls, cd, pwd, cat, download, upload, mkdir, rm, mv`);

@@ -1,0 +1,72 @@
+# /etc/caddy/Caddyfile
+# Production PhoneLink reverse proxy (Caddy alternative to nginx).
+#
+# 1. Replace `phonelink.example.com` with your public hostname.
+# 2. Point that DNS name at the server's public IP and open ports 80/443.
+#    Caddy obtains and renews TLS certificates automatically.
+# 3. Install: sudo cp deploy/caddy/Caddyfile.example /etc/caddy/Caddyfile
+#    sudo caddy validate --config /etc/caddy/Caddyfile
+#    sudo systemctl reload caddy
+#
+# Keep the Node relay bound to 127.0.0.1:7842 (PHONELINK_BIND=127.0.0.1)
+# and leave 7842 firewalled. Caddy proxies everything and terminates TLS.
+
+phonelink.example.com {
+    root * /opt/phonelink/web
+    encode gzip zstd
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Frame-Options "DENY"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        -Server
+    }
+
+    # ---- HTTP API (proxied to the Node relay on 127.0.0.1:7842) ----
+    handle /api/* {
+        reverse_proxy 127.0.0.1:7842 {
+            flush_interval -1
+            transport http {
+                dial_timeout 10s
+                read_timeout 300s
+                write_timeout 300s
+            }
+        }
+    }
+
+    # ---- Device Owner provisioning APK download ----
+    handle /download/* {
+        reverse_proxy 127.0.0.1:7842 {
+            transport http {
+                dial_timeout 10s
+                read_timeout 600s
+                write_timeout 600s
+            }
+        }
+    }
+
+    # ---- WebSocket endpoints (HTTPS -> WSS) + legacy endpoints ----
+    # Caddy upgrades WebSockets automatically; no Upgrade/Connection headers.
+    @ws {
+        path /ws/admin /ws/device /ws/screen /ws/pairing
+        path /dashboard /phone /screen
+    }
+    handle @ws {
+        reverse_proxy 127.0.0.1:7842 {
+            flush_interval -1
+            transport http {
+                dial_timeout 10s
+                read_timeout 1h
+                write_timeout 1h
+            }
+        }
+    }
+
+    # ---- Static web dashboard (SPA fallback) ----
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+}

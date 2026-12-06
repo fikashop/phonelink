@@ -6,8 +6,8 @@ PhoneLink is split into four folders:
 
 - **`mobile/`** — Android app built with Expo/React Native, plus the Kotlin module in `mobile/modules/phone-lock/`. One app has two roles: **Client** (the phone being managed) and **Administrator** (the phone that manages a fleet). The native module runs the persistent foreground service, `MediaProjection` screen capture, the `AccessibilityService` remote control, Device Owner policy, file access and background location.
 - **`backend/`** — Node.js relay + CLI (`backend/server.js`, `backend/cli.js`). SQLite persistence, JWT auth, multi-admin accounts, QR pairing, command dispatch, command audit logs, location history and screen relay.
-- **`web/`** — static web dashboard (`web/index.html`, `web/app.js`, `web/style.css`). Served by nginx in production, or by the backend for local development.
-- **`deploy/`** — systemd, nginx and environment examples for running the relay and dashboard on an Ubuntu home server.
+- **`web/`** — static web dashboard (`web/index.html`, `web/app.js`, `web/style.css`). Served by Caddy (or nginx) in production, or by the backend for local development.
+- **`deploy/`** — systemd, Caddy/nginx and environment examples for running the relay and dashboard on an Ubuntu home server.
 
 ## Roles and multi-device management
 
@@ -118,6 +118,11 @@ Configuration is read from the environment (see `backend/.env.example` and `depl
 | `PHONELINK_JWT_SECRET` | JWT signing secret (auto-generated if unset) | `backend/data/.jwt_secret` |
 | `PHONELINK_JWT_TTL` | Admin session lifetime in seconds | `2592000` (30 days) |
 | `PHONELINK_PAIRING_TTL_MS` | Pairing QR validity | `600000` (10 min) |
+| `PHONELINK_PROVISIONING_INVITE_TTL_MS` | Device Owner provisioning invite validity | `86400000` (24 h) |
+| `PHONELINK_APK_PATH` | Release APK served at `/download/phonelink.apk` | repo `mobile/android/.../app-release.apk` |
+| `PHONELINK_APK_URL` | Override the APK download URL embedded in the QR | `/download/phonelink.apk` |
+| `PHONELINK_APK_SIGNATURE_CHECKSUM` | base64url signing-cert SHA-256 (auto-detected when empty) | auto |
+| `PHONELINK_APKSIGNER_PATH` | Explicit `apksigner` path for signature checksum detection | auto from Android SDK |
 | `PHONELINK_TOP_ADMIN_PASSWORD` | Password for the seeded Top Admin | generated + saved to file |
 | `PHONELINK_TOP_ADMIN_NAME` | Display name for the Top Admin | `Top Admin` |
 | `PHONELINK_ALLOW_REGISTER` | Set to `0` to disable public admin registration | enabled |
@@ -157,7 +162,7 @@ npm start
 # open http://localhost:7842
 ```
 
-Or served independently by nginx while the backend runs behind it. See `deploy/README.md` for the Ubuntu home-server setup.
+Or served independently by Caddy (or nginx) while the backend runs behind it. See `deploy/README.md` for the Ubuntu home-server setup.
 
 The dashboard requires an admin login. It shows a live fleet sidebar and device selector, then per-device tabs:
 
@@ -237,10 +242,12 @@ phonelink ping | info | battery | grants | system | storage | memory | display |
 phonelink locate [last|live|history|on|off|status]
 
 phonelink lock | unlock <pin> | wake | shutdown | restart
-phonelink set-pin <pin>
+phonelink set-pin <pin> | lock-password [pin]
 phonelink password-rules <minLen> [numeric|alphanumeric]
+phonelink policy [status|accessibility on|off|restrictions on|off|provision|audit|complexity <level>|min-length <n>|unenroll <token>]
+phonelink accessibility [status|on|off] | storage-grant
 phonelink wipe <adminPassword>
-phonelink ring | stop | mute | unmute
+phonelink ring | stop | vibrate | vibrate-stop | mute | unmute
 phonelink volume <0-100> | vol+ [steps] | vol- [steps]
 phonelink clip [text] | toast "message" | open <url>
 
@@ -264,14 +271,14 @@ Global flags are `--host`, `--port`/`-p`, `--timeout`/`-t`, `--json`, `--device`
 
 Use `deploy/README.md` for the full guide. In short:
 
-1. Install Node.js 22.5+ and nginx.
+1. Install Node.js 22.5+ and Caddy (nginx works too; see `deploy/nginx/`).
 2. Copy `backend/` and `web/` to `/opt/phonelink/`.
 3. Copy `deploy/systemd/phonelink-backend.service` to `/etc/systemd/system/`.
-4. Copy `deploy/backend.env.example` to `/etc/phonelink/backend.env`, set the server IP/hostname, database path, JWT secret and Top Admin password.
-5. Copy `deploy/nginx/phonelink.conf` to `/etc/nginx/sites-available/` and enable TLS for WAN access.
-6. Enable the service and nginx, then open port `80` (and `443` for WAN) only as needed.
+4. Copy `deploy/backend.env.example` to `/etc/phonelink/backend.env`, set the server hostname, database path, JWT secret and Top Admin password.
+5. Copy `deploy/caddy/Caddyfile.example` to `/etc/caddy/Caddyfile` and set your hostname; Caddy handles TLS automatically.
+6. Enable the service and Caddy, then open ports `80` and `443` (keep `7842` closed).
 
-With this setup the backend listens on `127.0.0.1:7842`, nginx serves `web/` and proxies `/api/`, `/ws/admin`, `/ws/device`, `/ws/screen` and `/ws/pairing`, and the phone/browser use only ports `80`/`443`.
+With this setup the backend listens on `127.0.0.1:7842`, Caddy serves `web/` and proxies `/api/`, `/ws/admin`, `/ws/device`, `/ws/screen` and `/ws/pairing` (plus the legacy `/dashboard`, `/phone`, `/screen` routes) on one hostname, and the phone/browser use only ports `80`/`443`.
 
 ## Device Owner / Admin setup
 
@@ -284,7 +291,19 @@ Device Owner grants PhoneLink its highest privilege level on Android: silent reb
 - The PhoneLink APK installed on the phone.
 - **No other accounts enrolled** on the device — Android blocks Device Owner provisioning if a Google or other account is already added. Remove all accounts in Settings → Accounts before running this command, then re-add them afterwards.
 
-### Set Device Owner
+### QR provisioning during Setup Wizard
+
+The web dashboard and admin app can generate a provisioning QR (**Provision Device Owner (QR)**) instead of using ADB. This **only works on a factory-reset, unprovisioned phone**:
+
+1. Build the release APK and point the relay at it (`PHONELINK_APK_PATH`, default is the repo build output). The phone downloads it from `<dashboard>/download/phonelink.apk`, so the reverse proxy must forward `/download/*` to the relay.
+2. Factory reset the phone.
+3. On the Setup Wizard welcome screen, tap it 6 times to open the QR reader (or use zero-touch enrollment).
+4. Connect to Wi-Fi and scan the QR code.
+5. Android downloads the APK, verifies its SHA-256 and signing-cert checksums, installs PhoneLink as Device Owner and launches it. On first launch the app applies Device Owner defaults (restrictions, permitted accessibility, storage grant) and accepts the admin invite automatically.
+
+A normal QR-scanner app **cannot** grant Device Owner — the QR must be scanned by the Android Setup Wizard. The provisioning invite defaults to 24 hours (`PHONELINK_PROVISIONING_INVITE_TTL_MS`). Signature checksums are read from `PHONELINK_APK_SIGNATURE_CHECKSUM`, a `<apk>.sigsha256` sidecar, or computed with `apksigner`.
+
+### Set Device Owner manually (ADB)
 
 ```bash
 adb devices                          # confirm phone is listed as "device"
@@ -380,7 +399,7 @@ Playback audio capture is Android 10+ only. It captures media/game/unknown-usage
 ## Security limitations (important)
 
 - Traffic is plain WebSocket (`ws://`) by default. For remote access use TLS (`wss://`) through a reverse proxy or a trusted VPN (Tailscale/WireGuard). The Android client upgrades to `wss://` automatically when given an `https://` server URL.
-- Do not expose the relay directly to the internet without TLS termination (see `deploy/nginx/phonelink.conf`).
+- Do not expose the relay directly to the internet without TLS termination (see `deploy/caddy/Caddyfile.example`, or `deploy/nginx/phonelink.conf`).
 - Open registration is enabled by default. Set `PHONELINK_ALLOW_REGISTER=0` on public deployments and create admin accounts deliberately.
 - Use a strong `PHONELINK_TOP_ADMIN_PASSWORD` and `PHONELINK_JWT_SECRET`; the JWT secret is generated automatically under `backend/data/` when unset.
 - Per-IP rate limits apply to login, registration and pairing. A command rate-limit setting exists but is not yet enforced.

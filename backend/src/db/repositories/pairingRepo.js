@@ -64,10 +64,70 @@ function consumeIssuedDeviceToken(sessionId) {
   return token;
 }
 
+/* ---------- Admin-generated QR invites (Client scans Admin QR) ---------- */
+
+function createAdminInvite({ adminUserId, alias = null, ttlMs = null }) {
+  const db = getDb();
+  const id = crypto.randomUUID();
+  const inviteToken = randomToken(24);
+  const tokenHash = hashToken(inviteToken);
+  const now = Date.now();
+  const expiresAt = now + (Number(ttlMs) > 0 ? Number(ttlMs) : env.PAIRING_TTL_MS);
+
+  db.prepare(
+    `INSERT INTO admin_invites (
+       id, token_hash, admin_user_id, alias, status, expires_at, created_at
+     ) VALUES (?, ?, ?, ?, 'pending', ?, ?)`,
+  ).run(id, tokenHash, adminUserId, alias ? String(alias).trim() : null, expiresAt, now);
+
+  return {
+    inviteId: id,
+    inviteToken,
+    expiresAt,
+  };
+}
+
+function findAdminInviteById(id) {
+  const db = getDb();
+  const row = db.prepare('SELECT * FROM admin_invites WHERE id = ?').get(id) || null;
+  if (row && row.status === 'pending' && row.expires_at < Date.now()) {
+    db.prepare(`UPDATE admin_invites SET status = 'expired' WHERE id = ?`).run(row.id);
+    return { ...row, status: 'expired' };
+  }
+  return row;
+}
+
+function findPendingAdminInviteByToken(inviteToken) {
+  const db = getDb();
+  const tokenHash = hashToken(inviteToken);
+  const row = db.prepare('SELECT * FROM admin_invites WHERE token_hash = ?').get(tokenHash);
+  if (!row) return null;
+  if (row.status === 'pending' && row.expires_at < Date.now()) {
+    db.prepare(`UPDATE admin_invites SET status = 'expired' WHERE id = ?`).run(row.id);
+    return { ...row, status: 'expired' };
+  }
+  return row;
+}
+
+function markAdminInviteClaimed({ inviteId, deviceId }) {
+  getDb()
+    .prepare(
+      `UPDATE admin_invites
+       SET status = 'claimed', claimed_device_id = ?
+       WHERE id = ?`,
+    )
+    .run(deviceId, inviteId);
+  return findAdminInviteById(inviteId);
+}
+
 module.exports = {
   createPairingSession,
   findById,
   findPendingByToken,
   markClaimed,
   consumeIssuedDeviceToken,
+  createAdminInvite,
+  findAdminInviteById,
+  findPendingAdminInviteByToken,
+  markAdminInviteClaimed,
 };

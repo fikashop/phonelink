@@ -66,6 +66,13 @@ export type ClientConfig = {
   screenWsUrl: string | null;
 };
 
+export type ProvisioningConfig = {
+  serverUrl: string | null;
+  inviteToken: string | null;
+  adminEmail: string | null;
+  alias: string | null;
+};
+
 export type PowerStatus = {
   screenOn: boolean;
   powerSave: boolean;
@@ -170,6 +177,9 @@ type PhoneLinkModule = {
   stopClientService(): boolean;
   clientServiceStatus(): ClientServiceStatus;
   getClientConfig(): ClientConfig;
+  getProvisioningConfig(): ProvisioningConfig;
+  clearProvisioningConfig(): boolean;
+  applyProvisioningDefaults(): { result: string; [key: string]: unknown };
   powerStatus(): PowerStatus;
   wakeScreen(): { result?: string; screenOn?: boolean; error?: string };
   systemInfo(): SystemInfo;
@@ -181,7 +191,7 @@ type PhoneLinkModule = {
     quality: number,
     audio: boolean,
   ): Promise<ScreenStatus>;
-  stopScreenCapture(): { result: string };
+  stopScreenCapture(): Promise<{ result: string }>;
   screenStatus(): ScreenStatus;
   screenOptions(width: number, fps: number, quality: number): ScreenStatus;
   accessibilityActive(): boolean;

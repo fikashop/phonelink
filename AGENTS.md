@@ -2,8 +2,8 @@
 
 - `mobile/` — Expo / React Native Android app. Run Expo commands from this folder.
 - `backend/` — Node.js relay server and CLI.
-- `web/` — static web dashboard served by nginx or the relay.
-- `deploy/` — systemd, nginx and environment examples for the Ubuntu home server.
+- `web/` — static web dashboard served by Caddy (or nginx) or the relay.
+- `deploy/` — systemd, Caddy/nginx and environment examples for the Ubuntu home server.
 
 # Expo HAS CHANGED
 

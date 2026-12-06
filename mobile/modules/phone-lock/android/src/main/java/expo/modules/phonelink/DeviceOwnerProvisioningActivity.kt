@@ -5,9 +5,11 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.widget.TextView
 
 /**
@@ -67,6 +69,17 @@ class DeviceOwnerProvisioningActivity : Activity() {
   }
 
   private fun handleProvisioningIntent(intent: Intent) {
+    val extras = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      intent.getParcelableExtra(
+        DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE,
+        PersistableBundle::class.java
+      )
+    } else {
+      @Suppress("DEPRECATION")
+      intent.getParcelableExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE)
+    }
+    DeviceOperations.saveProvisioningConfig(this, extras)
+
     val root = findViewById<android.view.View>(android.R.id.content)
     val tv = if (root is android.view.ViewGroup) {
       root.getChildAt(0) as? TextView
@@ -107,6 +120,9 @@ class DeviceOwnerProvisioningActivity : Activity() {
     // Apply device owner restrictions
     val restResult = dpc.applyDeviceOwnerRestrictions()
 
+    // Silently grant the storage permissions Device Owner is allowed to grant.
+    val storageResult = dpc.grantStoragePermissions()
+
     tv?.text = buildString {
       appendLine("PhoneLink Device Owner provisioned")
       appendLine()
@@ -117,6 +133,7 @@ class DeviceOwnerProvisioningActivity : Activity() {
       appendLine("Note: User must still enable PhoneLink accessibility in Settings > Accessibility")
       appendLine()
       appendLine("Restrictions applied: ${(restResult["restrictions"] as? List<*>)?.joinToString(", ") ?: "none"}")
+      appendLine("Storage grant: ${storageResult["result"]}")
       appendLine()
       appendLine("This screen will close in 10 seconds.")
     }

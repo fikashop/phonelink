@@ -55,10 +55,11 @@
         </div>
         <div id="device-list" class="device-list"></div>
         <div class="sidebar-footer">
-          <button id="btn-add-device" class="primary full-width">+ Link Phone by Token</button>
+          <button id="btn-add-device" class="primary full-width">+ Link Phone (QR Code)</button>
+          <button id="btn-provision-device" class="ghost full-width" style="margin-top:8px;">Provision Device Owner (QR)</button>
           <div id="link-token-section" style="margin-top:10px;">
             <div id="link-token-toggle-row" style="display:flex;align-items:center;gap:6px;">
-              <button id="btn-link-token-toggle" class="ghost full-width" style="font-size:12px;">Link by Token…</button>
+              <button id="btn-link-token-toggle" class="ghost full-width" style="font-size:12px;">Link by Client Token…</button>
             </div>
             <div id="link-token-form" class="hidden" style="margin-top:8px;">
               <p class="small dim" style="margin:0 0 8px;">On the client phone open PhoneLink → Client, then copy its pairing token and paste it here.</p>
@@ -265,6 +266,9 @@
                   <input type="password" id="sec-new-pin" placeholder="min 4 characters" minlength="4" />
                 </div>
                 <button id="sec-set-pin" class="primary">Set Screen Lock</button>
+                <button id="sec-lock-password" class="warn-btn">Lock &amp; Freeze Password</button>
+                <button id="sec-unlock-password">Unlock Password</button>
+                <p class="small dim">Freeze requires Device Owner. It locks the phone and makes the screen lock password managed so the client cannot change it. Enter a new PIN above first if needed. Unlock Password releases that freeze so the client can change it again.</p>
               </div>
 
               <div class="card">
@@ -350,12 +354,12 @@
   <div id="qr-modal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <div class="modal-title">Link New Client Phone</div>
+        <div id="qr-modal-title" class="modal-title">Link New Client Phone</div>
         <button id="qr-modal-close" class="ghost">Close</button>
       </div>
       <div class="qr-box">
         <img id="qr-img" alt="pairing QR" style="width: 280px;" />
-        <p class="small dim">Scan with the client phone camera — it opens PhoneLink, fills this server address, and shows the QR for you to scan from the Admin app.</p>
+        <p id="qr-modal-hint" class="small dim">Open PhoneLink on the Client phone, grant permissions, and scan this QR code to link.</p>
         <div id="qr-code-text" class="code"></div>
       </div>
     </div>

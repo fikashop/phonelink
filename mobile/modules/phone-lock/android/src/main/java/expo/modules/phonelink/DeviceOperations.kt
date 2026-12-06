@@ -28,6 +28,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
@@ -43,6 +44,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.security.SecureRandom
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -61,6 +63,11 @@ object DeviceOperations {
   const val KEY_DEVICE_ID = "device_id"
   const val KEY_REGISTERED = "client_registered"
   const val KEY_ADMIN_PIN_HASH = "admin_pin_hash"
+  const val KEY_PROVISION_SERVER_URL = "provision_server_url"
+  const val KEY_PROVISION_INVITE_TOKEN = "provision_invite_token"
+  const val KEY_PROVISION_ADMIN_EMAIL = "provision_admin_email"
+  const val KEY_PROVISION_ALIAS = "provision_alias"
+  private const val PASSWORD_QUALITY_MANAGED = 0x00080000
 
   private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -200,13 +207,184 @@ object DeviceOperations {
     if (!dpm.isAdminActive(comp)) {
       throw IllegalStateException("Device admin is not active on this phone")
     }
+
+    val owner = dpm.isDeviceOwnerApp(context.packageName)
+
+    // API 26+ rejects DevicePolicyManager.resetPassword() for device/profile owners
+    // (SecurityException). Device Owner must use secure passcode reset with a token.
+    if (owner && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      return resetPasswordWithToken(context, dpm, comp, newPassword)
+    }
+
     return try {
       val ok = dpm.resetPassword(newPassword, 0)
       if (!ok) throw IllegalStateException("System rejected lock password update (check password rules or Android version restrictions)")
-      mapOf("result" to "updated", "method" to if (dpm.isDeviceOwnerApp(context.packageName)) "device-owner" else "device-admin")
+      mapOf("result" to "updated", "method" to "device-admin")
     } catch (e: SecurityException) {
-      throw IllegalStateException("Android ${Build.VERSION.RELEASE} blocks resetPassword for non-Device-Owner admins. Provision as Device Owner via ADB to enable on Android 8+.")
+      throw IllegalStateException("Android ${Build.VERSION.RELEASE} blocks resetPassword for non-Device-Owner admins. Provision as Device Owner via ADB to enable on Android 8+.", e)
     }
+  }
+
+  private fun resetPasswordWithToken(
+    context: Context,
+    dpm: DevicePolicyManager,
+    comp: ComponentName,
+    newPassword: String
+  ): Map<String, Any?> {
+    val token = resetPasswordToken(context, dpm, comp)
+    return try {
+      val ok = dpm.resetPasswordWithToken(comp, newPassword, token, 0)
+      if (!ok) {
+        throw IllegalStateException("System rejected the new password — it must satisfy the active password policy")
+      }
+      mapOf("result" to "updated", "method" to "device-owner-token")
+    } catch (e: SecurityException) {
+      throw IllegalStateException("Secure passcode reset was rejected: ${e.message}", e)
+    } catch (e: IllegalStateException) {
+      throw IllegalStateException("Secure passcode reset token is not active: ${e.message}", e)
+    }
+  }
+
+  /** Returns the device's active reset-password token, provisioning one on first use. */
+  private fun resetPasswordToken(
+    context: Context,
+    dpm: DevicePolicyManager,
+    comp: ComponentName
+  ): ByteArray {
+    val prefs = context.getSharedPreferences("phonelink_dpc", Context.MODE_PRIVATE)
+    val stored = prefs.getString("reset_password_token", null)
+    if (stored != null) {
+      val token = Base64.decode(stored, Base64.NO_WRAP)
+      val active = try {
+        dpm.isResetPasswordTokenActive(comp)
+      } catch (_: Exception) {
+        false
+      }
+      if (active) return token
+    }
+
+    val token = ByteArray(32)
+    SecureRandom().nextBytes(token)
+    val set = dpm.setResetPasswordToken(comp, token)
+    if (!set) throw IllegalStateException("Could not provision a password reset token — is this a Device Owner with a secure lock screen?")
+    prefs.edit().putString("reset_password_token", Base64.encodeToString(token, Base64.NO_WRAP)).apply()
+
+    val active = try {
+      dpm.isResetPasswordTokenActive(comp)
+    } catch (_: Exception) {
+      false
+    }
+    if (!active) {
+      // A token only auto-activates when no lock credential is set. If a credential
+      // exists, the device user must confirm it once (KeyguardManager confirm flow).
+      throw IllegalStateException("Password reset token is not active yet — unlock/confirm the phone's current screen lock once to activate it")
+    }
+    return token
+  }
+
+  @Suppress("DEPRECATION")
+  fun lockPasswordChanges(
+    context: Context,
+    minLength: Int,
+    pinOnly: Boolean,
+    minNumeric: Int,
+    newPassword: String
+  ): Map<String, Any?> {
+    val dpm = admin(context) ?: throw IllegalStateException("DevicePolicyManager unavailable")
+    val comp = adminComponent(context)
+    if (!dpm.isAdminActive(comp)) {
+      throw IllegalStateException("Device admin is not active on this phone")
+    }
+
+    var passwordUpdated = false
+    var warning: String? = null
+    if (newPassword.isNotBlank()) {
+      try {
+        setLockPassword(context, newPassword)
+        passwordUpdated = true
+      } catch (e: Exception) {
+        warning = e.message ?: "lock password update failed"
+      }
+    }
+
+    val owner = dpm.isDeviceOwnerApp(context.packageName)
+    var managed = false
+    if (owner) {
+      try {
+        dpm.setPasswordQuality(comp, PASSWORD_QUALITY_MANAGED)
+        managed = true
+      } catch (e: Exception) {
+        warning = listOfNotNull(warning, "password freeze unavailable: ${e.message}").joinToString("; ")
+      }
+    }
+
+    var rulesMethod: String? = null
+    if (!managed) {
+      try {
+        rulesMethod = setPasswordRules(context, minLength, pinOnly, minNumeric)["method"]?.toString()
+      } catch (e: Exception) {
+        warning = listOfNotNull(warning, e.message).joinToString("; ")
+      }
+      if (warning == null && !owner) {
+        warning = "Device Owner is required to prevent the user from changing the screen lock password"
+      }
+    }
+
+    val lock = lockScreen(context)
+    return mapOf(
+      "result" to if (managed) "locked" else "locked-policy-only",
+      "passwordChangesLocked" to managed,
+      "method" to if (managed) "device-owner-managed" else (rulesMethod ?: "device-admin"),
+      "lock" to lock,
+      "passwordUpdated" to passwordUpdated,
+      "minLength" to minLength,
+      "pinOnly" to pinOnly,
+      "warning" to warning
+    )
+  }
+
+  @Suppress("DEPRECATION")
+  fun unlockPasswordChanges(context: Context): Map<String, Any?> {
+    val dpm = admin(context) ?: throw IllegalStateException("DevicePolicyManager unavailable")
+    val comp = adminComponent(context)
+    if (!dpm.isAdminActive(comp)) {
+      throw IllegalStateException("Device admin is not active on this phone")
+    }
+    if (!dpm.isDeviceOwnerApp(context.packageName)) {
+      throw IllegalStateException("Device Owner is required to release a managed password lock")
+    }
+
+    var warning: String? = null
+    try {
+      dpm.setPasswordQuality(comp, DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED)
+      dpm.setPasswordMinimumLength(comp, 0)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        dpm.requiredPasswordComplexity = DevicePolicyManager.PASSWORD_COMPLEXITY_NONE
+      }
+    } catch (e: Exception) {
+      warning = e.message ?: "could not clear password policy"
+    }
+
+    val tokenCleared = try {
+      dpm.clearResetPasswordToken(comp)
+    } catch (_: Exception) {
+      false
+    }
+    context.getSharedPreferences("phonelink_dpc", Context.MODE_PRIVATE)
+      .edit().remove("reset_password_token").apply()
+
+    val stillManaged = try {
+      dpm.getPasswordQuality(comp) == PASSWORD_QUALITY_MANAGED
+    } catch (_: Exception) {
+      false
+    }
+
+    return mapOf(
+      "result" to if (stillManaged) "still-managed" else "unlocked",
+      "passwordChangesLocked" to stillManaged,
+      "resetTokenCleared" to tokenCleared,
+      "warning" to warning
+    )
   }
 
   fun shutdownDevice(context: Context): Map<String, Any?> {
@@ -722,6 +900,73 @@ object DeviceOperations {
   fun getDpcRecoveryToken(context: Context): String? {
     val prefs = context.getSharedPreferences(DevicePolicyController.PREFS_DPC, Context.MODE_PRIVATE)
     return prefs.getString(DevicePolicyController.KEY_RECOVERY_TOKEN, null)
+  }
+
+  fun saveProvisioningConfig(context: Context, extras: PersistableBundle?) {
+    if (extras == null) return
+    val values = mapOf(
+      KEY_PROVISION_SERVER_URL to extras.getString("serverUrl"),
+      KEY_PROVISION_INVITE_TOKEN to extras.getString("inviteToken"),
+      KEY_PROVISION_ADMIN_EMAIL to extras.getString("adminEmail"),
+      KEY_PROVISION_ALIAS to extras.getString("alias")
+    )
+    val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+    for ((key, value) in values) {
+      if (!value.isNullOrBlank()) editor.putString(key, value.trim())
+    }
+    editor.apply()
+    logAuditEvent(context, "provisioning_config_saved", mapOf("serverUrl" to (values[KEY_PROVISION_SERVER_URL] ?: "")))
+  }
+
+  fun getProvisioningConfig(context: Context): Map<String, Any?> {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return mapOf(
+      "serverUrl" to prefs.getString(KEY_PROVISION_SERVER_URL, null),
+      "inviteToken" to prefs.getString(KEY_PROVISION_INVITE_TOKEN, null),
+      "adminEmail" to prefs.getString(KEY_PROVISION_ADMIN_EMAIL, null),
+      "alias" to prefs.getString(KEY_PROVISION_ALIAS, null)
+    )
+  }
+
+  fun clearProvisioningConfig(context: Context) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+      .remove(KEY_PROVISION_SERVER_URL)
+      .remove(KEY_PROVISION_INVITE_TOKEN)
+      .remove(KEY_PROVISION_ADMIN_EMAIL)
+      .remove(KEY_PROVISION_ALIAS)
+      .apply()
+  }
+
+  fun applyProvisioningDefaults(context: Context): Map<String, Any?> {
+    val dpc = dpcController(context)
+    if (!dpc.isDeviceOwner()) {
+      return mapOf("result" to "not_device_owner")
+    }
+    if (!isDpcProvisioned(context)) {
+      dpc.markDeviceOwnerProvisioned(java.util.UUID.randomUUID().toString())
+    }
+    val accessibility = try {
+      dpc.setPermittedAccessibilityServices(true)
+    } catch (e: Exception) {
+      mapOf("result" to "error", "reason" to (e.message ?: "accessibility permit failed"))
+    }
+    val restrictions = try {
+      dpc.applyDeviceOwnerRestrictions()
+    } catch (e: Exception) {
+      mapOf("result" to "error", "reason" to (e.message ?: "restrictions failed"))
+    }
+    val storage = try {
+      dpc.grantStoragePermissions()
+    } catch (e: Exception) {
+      mapOf("result" to "error", "reason" to (e.message ?: "storage grant failed"))
+    }
+    logAuditEvent(context, "provisioning_defaults_applied", emptyMap())
+    return mapOf(
+      "result" to "applied",
+      "accessibility" to accessibility,
+      "restrictions" to restrictions,
+      "storage" to storage
+    )
   }
 
   fun setPermittedAccessibilityServices(context: Context, enable: Boolean): Map<String, Any?> =

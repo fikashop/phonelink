@@ -70,6 +70,8 @@ and applies `no_config_location` so the switch cannot be turned back off. Run
 phonelink lock              # lock the screen immediately
 phonelink unlock <pin>      # wake the phone and enter its lock-screen PIN
 phonelink set-pin <pin>     # change the lock-screen PIN/password
+phonelink lock-password [pin]    # lock and block the client from changing the password
+phonelink unlock-password        # release that block so the client can change it again
 ```
 
 `unlock` uses the PhoneLink accessibility service to reveal the secure lock
@@ -78,6 +80,57 @@ alphanumeric passwords are typed into the password field and submitted with the
 keyboard Enter key. The credential is redacted from server audit logs. It
 requires Accessibility to be enabled on the phone; lock screens that draw a
 custom keypad without accessible buttons may reject the tap sequence.
+
+`lock-password` requires Device Owner. It locks the phone and switches the
+screen lock to a managed credential so the client user cannot change it. The
+optional PIN is applied before the lock is frozen.
+
+`unlock-password` (alias `unfreeze`) is the inverse: it needs Device Owner, clears
+the managed password quality and complexity constraints, and drops the stored
+reset token so the client can change the screen lock again. It does **not** unlock
+the screen — use `unlock <pin>` for that. If the device reports
+`still frozen`, the managed lock could not be cleared (check the returned
+warning).
+
+`set-pin` uses Android's **secure passcode reset** on Device Owner devices: the
+app provisions a 32-byte reset token (stored privately on the device) and calls
+`resetPasswordWithToken()`, because `resetPassword()` is blocked on API 26+. If a
+device already has a lock credential and the token has not been activated, the
+device user must confirm the current screen lock once; after that, remote
+`set-pin` works without prompts.
+
+## Device Owner QR provisioning
+
+Provisioning is started from the web dashboard or admin app (**Provision Device Owner (QR)**) and requires the relay to serve the release APK at `/download/phonelink.apk`. The QR is only valid from a **factory-reset** phone's Setup Wizard — a normal scanner app cannot grant Device Owner. See the main README for the full flow and environment variables.
+
+## Device Owner / policy
+
+```bash
+phonelink policy                       # owner/admin/provisioned status (alias: dpc)
+phonelink policy accessibility         # is the accessibility service permitted/active
+phonelink policy accessibility on|off  # permit or un-permit the accessibility service
+phonelink policy restrictions on|off   # apply or clear Device Owner restrictions
+phonelink policy provision             # print the ADB device-owner provisioning command
+phonelink policy audit                 # show the on-device DPC audit log
+phonelink policy complexity <none|low|medium|high>   # required password complexity
+phonelink policy min-length <1-16>     # minimum lock credential length
+phonelink policy unenroll <recoveryToken>   # remove Device Owner
+phonelink accessibility [status|on|off]     # shorthand for accessibility policy
+phonelink storage-grant                # silently grant storage permissions (Device Owner)
+```
+
+`policy` and `accessibility` require the app to hold Device Owner (or active
+Device Admin where noted); otherwise the phone returns a `device_owner_required`
+error.
+
+## Vibrate
+
+```bash
+phonelink vibrate          # start a continuous vibration (alias: vib)
+phonelink vibrate-stop     # stop it
+phonelink ring             # alias for vibrate
+phonelink stop             # alias for vibrate-stop
+```
 
 ## Logout
 

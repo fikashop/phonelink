@@ -1,8 +1,11 @@
 package expo.modules.phonelink
 
 import android.app.admin.DeviceAdminReceiver
+import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.PersistableBundle
 import android.widget.Toast
 
 class PhoneLinkReceiver : DeviceAdminReceiver() {
@@ -35,6 +38,34 @@ class PhoneLinkReceiver : DeviceAdminReceiver() {
   override fun onPasswordSucceeded(context: Context, intent: Intent, userHandle: android.os.UserHandle) {
     super.onPasswordSucceeded(context, intent, userHandle)
     DeviceOperations.logAuditEvent(context, "password_succeeded", mapOf("user" to userHandle.toString()))
+  }
+
+  override fun onProfileProvisioningComplete(context: Context, intent: Intent) {
+    super.onProfileProvisioningComplete(context, intent)
+
+    val extras = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      intent.getParcelableExtra(
+        DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE,
+        PersistableBundle::class.java
+      )
+    } else {
+      @Suppress("DEPRECATION")
+      intent.getParcelableExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE)
+    }
+
+    DeviceOperations.saveProvisioningConfig(context, extras)
+    DeviceOperations.applyProvisioningDefaults(context)
+    DeviceOperations.logAuditEvent(context, "profile_provisioning_complete", emptyMap())
+
+    try {
+      context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(it)
+      }
+    } catch (_: Exception) {
+      // Background activity starts may be blocked during setup; the app picks up the
+      // provisioning config on its next launch instead.
+    }
   }
 
   override fun onReceive(context: Context, intent: Intent) {

@@ -20,6 +20,7 @@ export type StoredSession = {
   clientAdminEmail: string | null;
   pendingPairingId: string | null;
   pendingPairingToken: string | null;
+  pendingInviteToken: string | null;
 };
 
 const KEYS = {
@@ -31,6 +32,7 @@ const KEYS = {
   clientAdminEmail: 'phonelink.v2.clientAdminEmail',
   pendingPairingId: 'phonelink.v2.pendingPairingId',
   pendingPairingToken: 'phonelink.v2.pendingPairingToken',
+  pendingInviteToken: 'phonelink.v2.pendingInviteToken',
   adminToken: 'phonelink_v2_admin_token',
   clientDeviceToken: 'phonelink_v2_device_token',
 };
@@ -81,6 +83,7 @@ export async function loadStoredSession(): Promise<StoredSession> {
       KEYS.clientAdminEmail,
       KEYS.pendingPairingId,
       KEYS.pendingPairingToken,
+      KEYS.pendingInviteToken,
     ]),
     getSecure(KEYS.adminToken),
     getSecure(KEYS.clientDeviceToken),
@@ -110,6 +113,7 @@ export async function loadStoredSession(): Promise<StoredSession> {
     clientAdminEmail: map.get(KEYS.clientAdminEmail) || null,
     pendingPairingId: map.get(KEYS.pendingPairingId) || null,
     pendingPairingToken: map.get(KEYS.pendingPairingToken) || null,
+    pendingInviteToken: map.get(KEYS.pendingInviteToken) || null,
   };
 }
 
@@ -161,7 +165,11 @@ export async function savePendingPairing(pairingId: string, pairingToken: string
 }
 
 export async function clearPendingPairing() {
-  await AsyncStorage.multiRemove([KEYS.pendingPairingId, KEYS.pendingPairingToken]);
+  await AsyncStorage.multiRemove([KEYS.pendingPairingId, KEYS.pendingPairingToken, KEYS.pendingInviteToken]);
+}
+
+export async function savePendingInvite(inviteToken: string) {
+  await AsyncStorage.setItem(KEYS.pendingInviteToken, inviteToken);
 }
 
 export async function clearAdminAuth() {
@@ -182,6 +190,7 @@ export async function resetAllSession() {
       KEYS.clientAdminEmail,
       KEYS.pendingPairingId,
       KEYS.pendingPairingToken,
+      KEYS.pendingInviteToken,
     ]),
     setSecure(KEYS.adminToken, null),
     setSecure(KEYS.clientDeviceToken, null),

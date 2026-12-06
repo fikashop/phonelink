@@ -1,17 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet } from 'react-native';
 
-import { AdminAuthScreen } from '@/components/AdminAuthScreen';
-import { AdminFleetScreen } from '@/components/AdminFleetScreen';
 import { ClientClockScreen } from '@/components/ClientClockScreen';
 import { ClientSetupScreen } from '@/components/ClientSetupScreen';
 import { RoleSelectScreen } from '@/components/RoleSelectScreen';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { api } from '@/lib/api';
-import { getClientConfig, startNativeClientService } from '@/lib/link';
+import { buildDeviceMeta } from '@/lib/deviceMeta';
+import {
+  applyProvisioningDefaults,
+  clearProvisioningConfig,
+  getClientConfig,
+  getProvisioningConfig,
+  startNativeClientService,
+} from '@/lib/link';
 import { useSession } from '@/lib/session';
-import { httpToWsUrl, saveClientPaired } from '@/lib/storage';
+import { normalizeServerUrl, saveClientPaired } from '@/lib/storage';
 
 type StartupPhase =
   | 'loading'      // reading storage
@@ -30,7 +35,7 @@ export default function EntryGateScreen() {
 
     void (async () => {
       // ── Path 1: already fully registered in JS storage ──────────────────
-      if (session.role === 'client' && session.clientRegistered && session.clientDeviceToken && session.serverUrl) {
+      if (session.clientRegistered && session.clientDeviceToken && session.serverUrl) {
         setPhase('checking');
         setCheckLabel('Verifying link with server…');
         try {
@@ -45,8 +50,38 @@ export default function EntryGateScreen() {
         }
       }
 
-      // ── Path 2: role not yet chosen, but native module already has config ─
-      if (!session.role || !session.clientRegistered) {
+      // ── Path 1b: Device Owner provisioning left us a server + invite ────
+      if (!session.clientRegistered) {
+        const provisioning = getProvisioningConfig();
+        if (provisioning.inviteToken && provisioning.serverUrl) {
+          const serverUrl = normalizeServerUrl(provisioning.serverUrl);
+          setPhase('checking');
+          setCheckLabel('Finishing Device Owner setup…');
+          applyProvisioningDefaults();
+          try {
+            const res = await api.acceptAdminInvite(
+              serverUrl,
+              provisioning.inviteToken,
+              buildDeviceMeta(),
+            );
+            await saveClientPaired(serverUrl, res.deviceId, res.deviceToken, res.adminEmail);
+            clearProvisioningConfig();
+            startNativeClientService(serverUrl, res.deviceId, res.deviceToken, true);
+            await reload();
+            setPhase('ready');
+            return;
+          } catch {
+            // Invite expired or the server is unreachable — fall through to the
+            // manual setup screen, where a fresh QR code can be scanned.
+            clearProvisioningConfig();
+            setPhase('ready');
+            return;
+          }
+        }
+      }
+
+      // ── Path 2: not yet registered, but native module already has config ─
+      if (!session.clientRegistered) {
         const native = getClientConfig();
         if (native.registered && native.deviceToken && native.deviceId && native.wsUrl) {
           let serverUrl = session.serverUrl;
@@ -69,14 +104,14 @@ export default function EntryGateScreen() {
               setPhase('ready');
               return;
             } catch {
-              // Not registered on server, continue to role select
+              // Not registered on server, continue to setup
             }
           }
         }
       }
 
       // ── Path 3: pending pairing session that was claimed off-screen ──────
-      if (session.role === 'client' && !session.clientRegistered &&
+      if (!session.clientRegistered &&
           session.pendingPairingId && session.pendingPairingToken && session.serverUrl) {
         setPhase('checking');
         setCheckLabel('Checking pairing status…');
@@ -123,13 +158,9 @@ export default function EntryGateScreen() {
     );
   }
 
-  // phase === 'ready'
-  if (session.role === 'client') {
-    return session.clientRegistered ? <ClientClockScreen /> : <ClientSetupScreen />;
-  }
-  if (session.role === 'admin') {
-    return session.adminToken ? <AdminFleetScreen /> : <AdminAuthScreen />;
-  }
+  // phase === 'ready' (client-only)
+  if (session.clientRegistered) return <ClientClockScreen />;
+  if (session.serverUrl) return <ClientSetupScreen />;
   return <RoleSelectScreen />;
 }
 

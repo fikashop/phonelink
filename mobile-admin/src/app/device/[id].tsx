@@ -82,6 +82,7 @@ export default function DeviceControlScreen() {
   const [frameBox, setFrameBox] = useState({ width: 0, height: 0 });
   const wsRef = useRef<WebSocket | null>(null);
   const autoOpenedRef = useRef(false);
+  const streamingRef = useRef(false);
 
   // Security & MDM
   const [minLength, setMinLength] = useState('6');
@@ -170,11 +171,16 @@ export default function DeviceControlScreen() {
         if (msg.t === 'screen_frame' && msg.deviceId === deviceId && typeof msg.b64 === 'string') {
           setScreenFrame({ b64: msg.b64, width: msg.width || 360, height: msg.height || 640 });
         } else if (msg.t === 'screen_frame_get' && msg.ok && msg.frame) {
-          setScreenFrame({ b64: msg.frame.b64, width: msg.frame.width || 360, height: msg.frame.height || 640 });
+          // The server keeps the last frame after a stop; show it only while a
+          // stream is actually live so a stopped mirror stays blank.
+          if (streamingRef.current) {
+            setScreenFrame({ b64: msg.frame.b64, width: msg.frame.width || 360, height: msg.frame.height || 640 });
+          }
         } else if (msg.t === 'screen_state' && msg.deviceId === deviceId) {
           // Streaming may have been started here, on the web dashboard or on
           // another phone — pop the mirror up full screen once per session.
           const streaming = Boolean(msg.streaming);
+          streamingRef.current = streaming;
           setMirrorStreaming(streaming);
           if (streaming) {
             if (!autoOpenedRef.current) {
@@ -184,6 +190,9 @@ export default function DeviceControlScreen() {
           } else {
             autoOpenedRef.current = false;
             setMirrorFull(false);
+            // Drop the last captured frame so the mirror section goes blank
+            // instead of showing a stale screenshot of the stopped session.
+            setScreenFrame(null);
           }
         }
       } catch {
@@ -317,6 +326,7 @@ export default function DeviceControlScreen() {
     autoOpenedRef.current = false;
     setMirrorStreaming(false);
     setMirrorFull(false);
+    setScreenFrame(null);
     void runCmd('screen_stop');
   };
 
@@ -626,9 +636,30 @@ export default function DeviceControlScreen() {
                   style={[styles.warnBtn, !device?.grants.deviceOwner && { opacity: 0.5 }]}>
                   <ThemedText style={styles.btnText}>Lock & Freeze Password</ThemedText>
                 </Pressable>
+                <Pressable
+                  disabled={busy || !device?.grants.deviceOwner || !device?.policy?.passwordLocked}
+                  onPress={() =>
+                    Alert.alert(
+                      'Unlock Password?',
+                      'Allow the client to change the screen lock password again?',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Unlock',
+                          onPress: () => void runCmd('unlock_password_changes'),
+                        },
+                      ],
+                    )
+                  }
+                  style={[
+                    styles.primaryBtn,
+                    (!device?.grants.deviceOwner || !device?.policy?.passwordLocked) && { opacity: 0.5 },
+                  ]}>
+                  <ThemedText style={styles.btnText}>Unlock Password</ThemedText>
+                </Pressable>
                 <ThemedText type="small" themeColor="textSecondary">
                   {device?.policy?.passwordLocked
-                    ? 'Password changes are locked on this device.'
+                    ? 'Password changes are locked on this device. Use Unlock Password to release the freeze.'
                     : 'Requires Device Owner. Optionally enter a new PIN above before locking.'}
                 </ThemedText>
               </ThemedView>

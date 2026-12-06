@@ -94,6 +94,12 @@ function attachFakePhone(ws, name) {
       case 'set_lock_password':
         reply(true, { result: 'updated', method: 'dpm' });
         break;
+      case 'lock_password_changes':
+        reply(true, { result: 'locked', passwordChangesLocked: true, method: 'device-owner-managed' });
+        break;
+      case 'unlock_password_changes':
+        reply(true, { result: 'unlocked', passwordChangesLocked: false });
+        break;
       case 'wipe_data':
         reply(true, { result: 'wiping' });
         break;
@@ -231,6 +237,19 @@ async function main() {
     const poll2 = await api('GET', `/api/pairing/status/${encodeURIComponent(pair2.body.pairingId)}?token=${encodeURIComponent(pair2.body.pairingToken)}`);
     check('client 2 picks up deviceToken via status poll', poll2.body?.status === 'claimed' && Boolean(poll2.body?.deviceToken));
 
+    // Client 3 via Admin-generated QR invite -> Client scans QR & accepts
+    const adminInvite = await api('POST', '/api/pairing/admin-invite', { alias: 'Phone Gamma' }, admin1Token);
+    check('admin 1 generates invite QR code', adminInvite.status === 201 && adminInvite.body?.qr?.startsWith('data:image/png'));
+    const acceptInvite = await api('POST', '/api/pairing/accept-invite', {
+      inviteToken: adminInvite.body.inviteToken,
+      deviceMeta: { model: 'OnePlus Client-3', brand: 'OnePlus', osVersion: '15' },
+    });
+    check('client 3 accepts admin invite QR', acceptInvite.status === 200 && Boolean(acceptInvite.body?.deviceToken) && acceptInvite.body?.device?.alias === 'Phone Gamma');
+    const inviteStatus = await api('GET', `/api/pairing/admin-invite/${encodeURIComponent(adminInvite.body.inviteId)}`, null, admin1Token);
+    check('admin invite reports claimed with deviceId', inviteStatus.status === 200 && inviteStatus.body?.status === 'claimed' && inviteStatus.body?.deviceId === acceptInvite.body?.deviceId);
+    // Clean up Client 3 device so count checks remain 2 or update expected counts cleanly
+    await api('DELETE', `/api/devices/${encodeURIComponent(acceptInvite.body.deviceId)}`, null, admin1Token);
+
     // 4. Connect both clients & connect Admin 1 + Top Admin sockets
     const phone1Ws = await connectWs(`/ws/device?token=${encodeURIComponent(paired1.deviceToken)}`);
     attachFakePhone(phone1Ws, 'Pixel 9 Client-1');
@@ -289,6 +308,21 @@ async function main() {
     }, topToken);
     check('top admin sets password rules on any device', rulesRes.status === 200);
 
+    const freezeRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, {
+      cmd: 'lock_password_changes',
+      args: { minLength: 6, pinOnly: true },
+    }, topToken);
+    check('lock_password_changes freezes password changes', freezeRes.status === 200 && freezeRes.body?.data?.passwordChangesLocked === true);
+    const frozenDevice = await api('GET', `/api/devices/${claim1.body.device.id}`, null, admin1Token);
+    check('policy records the password freeze', frozenDevice.body?.policy?.passwordLocked === true);
+
+    const unfreezeRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, {
+      cmd: 'unlock_password_changes',
+    }, topToken);
+    check('unlock_password_changes releases the freeze', unfreezeRes.status === 200 && unfreezeRes.body?.data?.passwordChangesLocked === false);
+    const unfrozenDevice = await api('GET', `/api/devices/${claim1.body.device.id}`, null, admin1Token);
+    check('policy clears the password freeze', unfrozenDevice.body?.policy?.passwordLocked === false);
+
     const shutdownRes = await api('POST', `/api/devices/${claim2.body.device.id}/command`, { cmd: 'shutdown' }, topToken);
     check('top admin triggers shutdown on phone 2', shutdownRes.status === 200);
 
@@ -337,7 +371,7 @@ async function main() {
 
     // 11. CLI tests
     const cli = (args) => new Promise((resolve) => {
-      const p = spawn('node', [path.join(__dirname, '..', 'cli.js'), '--port', String(PORT), ...args], {
+      const p = spawn('node', [path.join(__dirname, '..', 'cli.js'), '--host', '127.0.0.1', '--port', String(PORT), ...args], {
         timeout: 30000,
         env: { ...process.env, PHONELINK_SESSION_FILE: TEST_SESSION },
       });

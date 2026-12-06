@@ -55,6 +55,7 @@ This document lists what is **NOT** being pushed to GitHub to protect sensitive 
 - `LICENSE`
 
 ### Infrastructure
+- `deploy/caddy/` - Caddy configuration and deployment guide
 - `deploy/nginx/` - Nginx configuration template
 - `deploy/systemd/` - Systemd service template
 

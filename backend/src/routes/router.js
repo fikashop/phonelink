@@ -9,6 +9,7 @@ const { sendJson } = require('../auth/middleware');
 const { check: rateCheck } = require('../services/rateLimiter');
 const { handleAuthRoutes } = require('./authRoutes');
 const { handlePairingRoutes } = require('./pairingRoutes');
+const { handleProvisioningRoutes } = require('./provisioningRoutes');
 const { handleDeviceRoutes } = require('./deviceRoutes');
 const { handleTopAdminRoutes } = require('./adminRoutes');
 
@@ -109,7 +110,7 @@ async function handleHttpRequest(req, res) {
   const ip = clientIp(req);
 
   // Rate-limit authentication and pairing endpoints exposed to the network.
-  const urlPath = new URL(req.url, 'http://localhost').pathname;
+  const urlPath = new URL(req.url, 'http://localhost').pathname.replace(/\/+$/, '') || '/';
   if (urlPath === '/api/auth/login') {
     const r = rateCheck(ip, 'auth:login', env.RATE_LIMIT_LOGIN);
     if (!r.allowed) {
@@ -153,6 +154,7 @@ async function handleHttpRequest(req, res) {
   try {
     if (await handleAuthRoutes(req, res, urlPath)) return;
     if (await handlePairingRoutes(req, res, urlPath)) return;
+    if (await handleProvisioningRoutes(req, res, urlPath)) return;
     if (await handleDeviceRoutes(req, res, urlPath)) return;
     if (await handleTopAdminRoutes(req, res, urlPath)) return;
   } catch (err) {

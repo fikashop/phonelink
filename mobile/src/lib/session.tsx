@@ -42,6 +42,7 @@ const EMPTY_SESSION: StoredSession = {
   clientAdminEmail: null,
   pendingPairingId: null,
   pendingPairingToken: null,
+  pendingInviteToken: null,
 };
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -88,7 +89,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void reload();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) return reload();
+      return undefined;
+    });
+    return () => {
+      active = false;
+    };
   }, [reload]);
 
   const chooseRole = useCallback(async (role: AppRole, serverUrl: string) => {

@@ -356,6 +356,22 @@ class PhoneLinkModule : Module() {
       )
     }
 
+    Function("getProvisioningConfig") {
+      val context = appContext.reactContext ?: return@Function mapOf("error" to "no-context")
+      DeviceOperations.getProvisioningConfig(context)
+    }
+
+    Function("clearProvisioningConfig") {
+      val context = appContext.reactContext ?: return@Function mapOf("error" to "no-context")
+      DeviceOperations.clearProvisioningConfig(context)
+      true
+    }
+
+    Function("applyProvisioningDefaults") {
+      val context = appContext.reactContext ?: return@Function mapOf("error" to "no-context")
+      DeviceOperations.applyProvisioningDefaults(context)
+    }
+
     // ---------- power / system ----------
 
     Function("powerStatus") {
