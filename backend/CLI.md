@@ -107,8 +107,8 @@ Provisioning is started from the web dashboard or admin app (**Provision Device 
 
 ```bash
 phonelink policy                       # owner/admin/provisioned status (alias: dpc)
-phonelink policy accessibility         # is the accessibility service permitted/active
-phonelink policy accessibility on|off  # permit or un-permit the accessibility service
+phonelink policy accessibility         # show whether the PhoneLink accessibility policy is on
+phonelink policy accessibility on|off  # block all accessibility services or clear the restriction
 phonelink policy restrictions on|off   # apply or clear Device Owner restrictions
 phonelink policy provision             # print the ADB device-owner provisioning command
 phonelink policy audit                 # show the on-device DPC audit log
@@ -118,6 +118,11 @@ phonelink policy unenroll <recoveryToken>   # remove Device Owner
 phonelink accessibility [status|on|off]     # shorthand for accessibility policy
 phonelink storage-grant                # silently grant storage permissions (Device Owner)
 ```
+
+`accessibility on` blocks all accessibility services through the Device Owner policy,
+including PhoneLink, and Android greys out their Installed services controls.
+`accessibility off` clears the restriction and restores service selection. Services
+disabled by the policy may need to be re-enabled manually in Settings.
 
 `policy` and `accessibility` require the app to hold Device Owner (or active
 Device Admin where noted); otherwise the phone returns a `device_owner_required`

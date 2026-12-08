@@ -107,6 +107,9 @@ object DeviceOperations {
     return pm.isIgnoringBatteryOptimizations(context.packageName)
   }
 
+  fun enforceAccessibilityLock(context: Context): Boolean =
+    dpcController(context).enforceAccessibilityLock()
+
   fun grantsMap(context: Context): Map<String, Any?> = mapOf(
     "admin" to isAdminActive(context),
     "deviceOwner" to isDeviceOwner(context),
@@ -981,6 +984,9 @@ object DeviceOperations {
   fun isAccessibilityPermitted(context: Context): Boolean =
     dpcController(context).isAccessibilityPermitted()
 
+  fun isAccessibilityLocked(context: Context): Boolean =
+    dpcController(context).isAccessibilityLocked()
+
   fun getPermittedAccessibilityServices(context: Context): List<String> =
     dpcController(context).getPermittedAccessibilityServices()
 
@@ -989,6 +995,12 @@ object DeviceOperations {
 
   fun clearDeviceOwnerRestrictions(context: Context): Map<String, Any?> =
     dpcController(context).clearDeviceOwnerRestrictions()
+
+  fun setInstallAppsBlocked(context: Context, blocked: Boolean): Map<String, Any?> =
+    dpcController(context).setInstallAppsBlocked(blocked)
+
+  fun setUninstallAppsBlocked(context: Context, blocked: Boolean): Map<String, Any?> =
+    dpcController(context).setUninstallAppsBlocked(blocked)
 
   fun unenrollDeviceOwner(context: Context, recoveryToken: String): Map<String, Any?> =
     dpcController(context).unenroll(recoveryToken)

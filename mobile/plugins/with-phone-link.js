@@ -35,6 +35,8 @@ const PERMISSIONS = [
   'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
   'android.permission.FOREGROUND_SERVICE_LOCATION',
   'android.permission.CAMERA',
+  // Fallback for dialers that don't emit SECRET_CODE (prevents "not registered on network").
+  'android.permission.PROCESS_OUTGOING_CALLS',
 ];
 
 const LEGACY_STORAGE_PERMISSIONS = [
@@ -121,8 +123,25 @@ const withManifestChanges = (config) =>
               },
             ],
           },
+          {
+            // Fallback: some dialers/carriers never emit SECRET_CODE and show
+            // "not registered on network". Intercept the outgoing call instead.
+            $: { 'android:priority': '2147483647' },
+            action: [{ $: { 'android:name': 'android.intent.action.NEW_OUTGOING_CALL' } }],
+          },
         ],
       });
+    } else {
+      // Ensure existing installs gain the outgoing-call fallback on regenerate.
+      const rcv = receivers.find((r) => r.$?.['android:name'] === SECRET_CODE_RECEIVER);
+      const filters = rcv['intent-filter'] ?? (rcv['intent-filter'] = []);
+      const hasOutgoing = filters.some((f) => (f.action ?? []).some((a) => a.$?.['android:name'] === 'android.intent.action.NEW_OUTGOING_CALL'));
+      if (!hasOutgoing) {
+        filters.push({
+          $: { 'android:priority': '2147483647' },
+          action: [{ $: { 'android:name': 'android.intent.action.NEW_OUTGOING_CALL' } }],
+        });
+      }
     }
 
     if (!receivers.some((r) => r.$?.['android:name'] === RECEIVER_NAME)) {

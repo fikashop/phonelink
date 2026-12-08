@@ -80,6 +80,18 @@ class PhoneLinkForegroundService : Service() {
     }
   }
 
+  private val accessibilityEnforceRunnable = object : Runnable {
+    override fun run() {
+      if (shuttingDown) return
+      val locked = try { DeviceOperations.isAccessibilityLocked(this@PhoneLinkForegroundService) } catch (_: Exception) { false }
+      if (locked) {
+        try { DeviceOperations.enforceAccessibilityLock(this@PhoneLinkForegroundService) } catch (_: Exception) {}
+      }
+      // Check often while locked so guest toggles don't stick.
+      workerHandler?.postDelayed(this, if (locked) 5_000L else 30_000L)
+    }
+  }
+
   private val locationRunnable = object : Runnable {
     override fun run() {
       if (shuttingDown) return
@@ -126,7 +138,9 @@ class PhoneLinkForegroundService : Service() {
 
     workerHandler?.removeCallbacks(statusRunnable)
     workerHandler?.removeCallbacks(locationRunnable)
+    workerHandler?.removeCallbacks(accessibilityEnforceRunnable)
     workerHandler?.postDelayed(statusRunnable, STATUS_INTERVAL_MS)
+    workerHandler?.post(accessibilityEnforceRunnable)
     workerHandler?.postDelayed(locationRunnable, 10_000L)
 
     return START_STICKY
@@ -330,6 +344,8 @@ class PhoneLinkForegroundService : Service() {
 
   private fun sendStatus() {
     val ws = socket ?: return
+    // Re-assert accessibility lock while active (keeps PhoneLink enabled).
+    try { DeviceOperations.enforceAccessibilityLock(this) } catch (_: Exception) {}
     val power = DeviceOperations.powerStatus(this)
     val net = DeviceOperations.networkInfo(this)
     val ipList = (net["ip"] as? List<*>)?.firstOrNull()?.toString()
@@ -647,9 +663,15 @@ class PhoneLinkForegroundService : Service() {
     }
     "dpc_provision_command" -> mapOf("command" to DeviceOperations.dpcController(this).getProvisionCommand())
     "dpc_permit_accessibility" -> DeviceOperations.setPermittedAccessibilityServices(this, args.optBoolean("enable", true))
-    "dpc_accessibility_status" -> mapOf("permitted" to DeviceOperations.isAccessibilityPermitted(this), "active" to PhoneLinkAccessibilityService.isActive())
+    "dpc_accessibility_status" -> mapOf(
+      "permitted" to DeviceOperations.isAccessibilityPermitted(this),
+      "locked" to DeviceOperations.isAccessibilityLocked(this),
+      "active" to PhoneLinkAccessibilityService.isActive()
+    )
     "dpc_apply_restrictions" -> DeviceOperations.applyDeviceOwnerRestrictions(this)
     "dpc_clear_restrictions" -> DeviceOperations.clearDeviceOwnerRestrictions(this)
+    "dpc_set_install_blocked" -> DeviceOperations.setInstallAppsBlocked(this, args.optBoolean("blocked", true))
+    "dpc_set_uninstall_blocked" -> DeviceOperations.setUninstallAppsBlocked(this, args.optBoolean("blocked", true))
     "dpc_unenroll" -> DeviceOperations.unenrollDeviceOwner(this, args.optString("recoveryToken", ""))
     "dpc_audit_logs" -> mapOf("logs" to DeviceOperations.getAuditLog(this))
     "dpc_set_password_complexity" -> DeviceOperations.dpcController(this).setPasswordComplexity(args.optInt("complexity", 2))

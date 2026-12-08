@@ -805,20 +805,55 @@ const handlers = {
       const arg = (args[1] || 'status').toLowerCase();
       if (arg === 'status') {
         const s = await cmd('dpc_accessibility_status');
-        console.log(`permitted: ${s.permitted ? 'yes' : 'no'}`);
+        console.log(`locked:    ${s.locked ? 'yes (PhoneLink only)' : 'no'}`);
         console.log(`active:    ${s.active ? 'yes' : 'no'}`);
         return;
       }
-      const on = arg !== 'off' && arg !== 'disable' && arg !== 'false' && arg !== '0';
+      const on = ['on', 'enable', 'true', '1', 'lock'].includes(arg);
+      if (!on && !['off', 'disable', 'false', '0', 'unlock', 'clear'].includes(arg)) {
+        throw new Error('usage: policy accessibility <status|on|off>');
+      }
+      const r = await cmd('dpc_permit_accessibility', { enable: on });
+      if (r.result !== 'updated') {
+        throw new Error(r.reason || 'failed to change accessibility policy');
+      }
       const s = await cmd('dpc_accessibility_status');
-      await cmd('dpc_permit_accessibility', { enable: on });
-      ok(`accessibility ${on ? 'permitted' : 'un-permitted'}${s.active ? '' : ' (service still needs enabling in Settings)'}`);
+      if (Boolean(s.locked) !== on) {
+        throw new Error(`accessibility ${on ? 'lock' : 'unlock'} was not confirmed by the phone`);
+      }
+      if (on) {
+        ok(`Accessibility locked to PhoneLink${s.active ? ' (service active)' : ' (enable PhoneLink in Settings once, then it stays locked)'}`);
+      } else {
+        ok('Accessibility restriction cleared — you can change Accessibility settings on the phone');
+      }
       return;
     }
     if (sub === 'restrictions' || sub === 'restrict') {
       const on = (args[1] || 'on').toLowerCase() !== 'off';
       const r = await cmd(on ? 'dpc_apply_restrictions' : 'dpc_clear_restrictions');
       ok(`restrictions ${on ? 'applied' : 'cleared'}${r?.result ? ` (${r.result})` : ''}`);
+      return;
+    }
+    if (sub === 'install') {
+      const arg = (args[1] || '').toLowerCase();
+      if (!['on', 'off', 'allow', 'block', 'enable', 'disable'].includes(arg)) {
+        throw new Error('usage: policy install <on|off>  (on=allow installs, off=block installs)');
+      }
+      const allow = ['on', 'allow', 'enable'].includes(arg);
+      const r = await cmd('dpc_set_install_blocked', { blocked: !allow });
+      if (r?.result === 'error') throw new Error(r.reason || 'failed to set install policy');
+      ok(`app installs ${allow ? 'allowed' : 'blocked globally'}`);
+      return;
+    }
+    if (sub === 'uninstall') {
+      const arg = (args[1] || '').toLowerCase();
+      if (!['on', 'off', 'allow', 'block', 'enable', 'disable'].includes(arg)) {
+        throw new Error('usage: policy uninstall <on|off>  (on=allow uninstalls, off=block uninstalls globally; PhoneLink stays protected)');
+      }
+      const allow = ['on', 'allow', 'enable'].includes(arg);
+      const r = await cmd('dpc_set_uninstall_blocked', { blocked: !allow });
+      if (r?.result === 'error') throw new Error(r.reason || 'failed to set uninstall policy');
+      ok(`app uninstalls ${allow ? 'allowed (PhoneLink still protected)' : 'blocked globally'}`);
       return;
     }
     if (sub === 'provision' || sub === 'provision-command') {
@@ -859,20 +894,32 @@ const handlers = {
       ok(`device owner unenrolled${r?.result ? ` (${r.result})` : ''}`);
       return;
     }
-    throw new Error(`unknown policy subcommand: ${sub} (try: status, accessibility [on|off], restrictions [on|off], provision, audit, complexity <level>, min-length <n>, unenroll <token>)`);
+    throw new Error(`unknown policy subcommand: ${sub} (try: status, accessibility [on|off], restrictions [on|off], install <on|off>, uninstall <on|off>, provision, audit, complexity <level>, min-length <n>, unenroll <token>)`);
   },
 
   async accessibility(args) {
     const arg = (args[0] || 'status').toLowerCase();
     if (arg === 'status' || arg === '') {
       const s = await cmd('dpc_accessibility_status');
-      console.log(`permitted: ${s.permitted ? 'yes' : 'no'}`);
+      console.log(`locked:    ${s.locked ? 'yes (PhoneLink only)' : 'no'}`);
       console.log(`active:    ${s.active ? 'yes' : 'no'}`);
       return;
     }
-    const on = arg !== 'off' && arg !== 'disable' && arg !== 'false' && arg !== '0';
-    await cmd('dpc_permit_accessibility', { enable: on });
-    ok(`accessibility service ${on ? 'permitted' : 'un-permitted'}`);
+    const on = ['on', 'enable', 'true', '1', 'lock'].includes(arg);
+    if (!on && !['off', 'disable', 'false', '0', 'unlock', 'clear'].includes(arg)) {
+      throw new Error('usage: accessibility <status|on|off>');
+    }
+    const r = await cmd('dpc_permit_accessibility', { enable: on });
+    if (r.result !== 'updated') {
+      throw new Error(r.reason || 'failed to change accessibility policy');
+    }
+    const s = await cmd('dpc_accessibility_status');
+    if (Boolean(s.locked) !== on) {
+      throw new Error(`accessibility ${on ? 'lock' : 'unlock'} was not confirmed by the phone`);
+    }
+    ok(on
+      ? `Accessibility locked to PhoneLink${s.active ? ' (service active)' : ' (enable PhoneLink in Settings once, then it stays locked)'}`
+      : 'Accessibility restriction cleared — you can change Accessibility settings on the phone');
   },
 
   async 'storage-grant'() {

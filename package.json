@@ -15,5 +15,8 @@
     "backend:dev": "npm --prefix backend run dev",
     "cli": "npm --prefix backend run cli --",
     "test": "npm --prefix backend test"
+  },
+  "dependencies": {
+    "phonelink-cli": "^2.5.2"
   }
 }

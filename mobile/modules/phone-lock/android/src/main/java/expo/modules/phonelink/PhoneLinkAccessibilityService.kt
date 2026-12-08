@@ -75,6 +75,13 @@ class PhoneLinkAccessibilityService : AccessibilityService() {
   override fun onServiceConnected() {
     super.onServiceConnected()
     activeInstance = this
+    try {
+      // If admin locked accessibility to PhoneLink, re-assert policy on (re)connect.
+      val ctx = applicationContext
+      if (DeviceOperations.isAccessibilityLocked(ctx)) {
+        DeviceOperations.enforceAccessibilityLock(ctx)
+      }
+    } catch (_: Exception) {}
   }
 
   override fun onDestroy() {

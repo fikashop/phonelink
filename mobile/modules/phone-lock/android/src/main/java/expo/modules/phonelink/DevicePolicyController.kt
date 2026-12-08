@@ -9,6 +9,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.Settings
 import java.io.File
 import java.text.SimpleDateFormat
@@ -38,7 +39,6 @@ class DevicePolicyController(private val context: Context) {
     const val PREFS_DPC = "phonelink_dpc_prefs"
     const val KEY_DEVICE_OWNER_SET = "dpc_device_owner_set"
     const val KEY_RECOVERY_TOKEN = "dpc_recovery_token"
-    const val KEY_ACCESSIBILITY_PERMITTED = "dpc_accessibility_permitted"
   }
 
   init {
@@ -124,10 +124,10 @@ class DevicePolicyController(private val context: Context) {
   // ============ Permitted Accessibility Services ============
 
   /**
-   * Configures which accessibility services are permitted on this device.
-   * Requires Device Owner. Only adds PhoneLink's own accessibility service to the permitted list;
-   * the end user must still manually enable it in Settings > Accessibility.
-   * This does NOT auto-enable or permanently lock the accessibility service.
+   * Locks accessibility to PhoneLink only (keeps it on, greys out others / prevents changes),
+   * or clears the restriction (null = unrestricted).
+   *
+   * Note: setPermittedAccessibilityServices() takes PACKAGE names (not component names).
    */
   @Suppress("DEPRECATION")
   fun setPermittedAccessibilityServices(enable: Boolean): Map<String, Any?> {
@@ -135,48 +135,124 @@ class DevicePolicyController(private val context: Context) {
     if (!isDeviceOwner()) {
       return mapOf("result" to "error", "reason" to "device_owner_required")
     }
-
-    val serviceComp = ComponentName(context, PhoneLinkAccessibilityService::class.java)
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      val current: List<String> = dpm.getPermittedAccessibilityServices(adminComp) ?: emptyList()
-      val serviceFlat = serviceComp.flattenToString()
-      val updated: List<String> = if (enable) {
-        if (current.contains(serviceFlat)) current else current + serviceFlat
-      } else {
-        current.filter { it != serviceFlat }
-      }
-      dpm.setPermittedAccessibilityServices(adminComp, updated)
-    } else {
-      // Pre-Android 11: no permitted-services API; accessibility is fully user-controlled
-      return mapOf("result" to "unsupported", "reason" to "api_below_android_11")
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+      return mapOf("result" to "unsupported", "reason" to "api_below_android_5")
     }
 
-    val prefs = context.getSharedPreferences(PREFS_DPC, Context.MODE_PRIVATE)
-    prefs.edit().putBoolean(KEY_ACCESSIBILITY_PERMITTED, enable).apply()
+    val serviceComp = ComponentName(context, PhoneLinkAccessibilityService::class.java)
+    val serviceFlat = serviceComp.flattenToString()
+    val packageName = context.packageName
+    // null = no restriction; a list = only these PACKAGES may host accessibility services.
+    val permittedServices: List<String>? = if (enable) listOf(packageName) else null
 
-    audit("accessibility_permitted_changed", mapOf("enabled" to enable, "service" to serviceComp.flattenToString()))
+    if (enable) {
+      // Force-enable PhoneLink accessibility so it stays on while locked.
+      forceEnableAccessibilityService(dpm, serviceFlat)
+    }
+
+    val currentPermitted = dpm.getPermittedAccessibilityServices(adminComp)
+    if (currentPermitted?.toSet() != permittedServices?.toSet()) {
+      val applied = dpm.setPermittedAccessibilityServices(adminComp, permittedServices)
+      val actual = dpm.getPermittedAccessibilityServices(adminComp)
+      if (actual?.toSet() != permittedServices?.toSet()) {
+        return mapOf(
+          "result" to "error",
+          "reason" to "accessibility_policy_not_applied",
+          "applied" to applied,
+          "actual" to (actual ?: emptyList<String>()),
+          "expected" to (permittedServices ?: emptyList<String>())
+        )
+      }
+    }
+
+    val permitted = dpm.getPermittedAccessibilityServices(adminComp)
+    if (permitted?.toSet() != permittedServices?.toSet()) {
+      return mapOf("result" to "error", "reason" to "accessibility_policy_not_applied")
+    }
+    val locked = permitted != null
+
+    audit("accessibility_permitted_changed", mapOf(
+      "enabled" to enable,
+      "locked" to locked,
+      "package" to packageName,
+      "service" to serviceFlat,
+      "permittedServices" to (permitted ?: emptyList<String>())
+    ))
     return mapOf(
       "result" to "updated",
       "enabled" to enable,
-      "service" to serviceComp.flattenToString(),
-      "note" to "User must still enable the accessibility service in Settings > Accessibility"
+      "locked" to locked,
+      "package" to packageName,
+      "service" to serviceFlat,
+      "active" to PhoneLinkAccessibilityService.isActive(),
+      "note" to if (enable) {
+        "Accessibility locked to PhoneLink (service kept on; other services greyed out)"
+      } else {
+        "Accessibility restriction cleared; you can change Accessibility settings on the device"
+      }
     )
   }
 
-  /** Returns whether PhoneLink's accessibility service is in the permitted list. */
+  /** Force-enable our accessibility service via Device Owner secure setting. */
+  private fun forceEnableAccessibilityService(dpm: DevicePolicyManager, serviceFlat: String) {
+    try {
+      val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+      val parts = current.split(":").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+      if (!parts.contains(serviceFlat)) parts.add(serviceFlat)
+      val value = parts.joinToString(":")
+      try {
+        dpm.setSecureSetting(adminComp, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, value)
+        dpm.setSecureSetting(adminComp, Settings.Secure.ACCESSIBILITY_ENABLED, "1")
+      } catch (_: Exception) {
+        // Fallback for environments where setSecureSetting is unavailable.
+        if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED) {
+          Settings.Secure.putString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, value)
+          Settings.Secure.putString(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, "1")
+        }
+      }
+    } catch (_: Exception) {
+      // Best-effort: policy lock below still constrains allowed services.
+    }
+  }
+
+  /** Re-apply lock: keep PhoneLink permitted and force-enabled while restriction is active. */
+  fun enforceAccessibilityLock(): Boolean {
+    val dpm = dpm ?: return false
+    if (!isDeviceOwner() || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
+    val permitted = dpm.getPermittedAccessibilityServices(adminComp) ?: return false
+    val serviceComp = ComponentName(context, PhoneLinkAccessibilityService::class.java)
+    val serviceFlat = serviceComp.flattenToString()
+    val packageName = context.packageName
+    // Ensure policy still points to our package only.
+    if (permitted.toSet() != setOf(packageName)) {
+      try { dpm.setPermittedAccessibilityServices(adminComp, listOf(packageName)) } catch (_: Exception) {}
+    }
+    // Keep our service enabled (re-apply secure setting). This makes guest toggles snap back.
+    forceEnableAccessibilityService(dpm, serviceFlat)
+    // Also re-apply the permitted list after forcing enable, to keep the restriction enforced.
+    try { dpm.setPermittedAccessibilityServices(adminComp, listOf(packageName)) } catch (_: Exception) {}
+    return true
+  }
+
+  /** Returns whether PhoneLink's accessibility service is permitted by Device Owner policy. */
   fun isAccessibilityPermitted(): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
     val dpm = dpm ?: return false
     if (!isDeviceOwner()) return false
-    val current: List<String> = dpm.getPermittedAccessibilityServices(adminComp) ?: emptyList()
-    val serviceFlat = ComponentName(context, PhoneLinkAccessibilityService::class.java).flattenToString()
-    return current.contains(serviceFlat)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
+    val current = dpm.getPermittedAccessibilityServices(adminComp) ?: return true
+    return current.contains(context.packageName)
+  }
+
+  /** Returns whether an explicit Device Owner accessibility restriction is active. */
+  fun isAccessibilityLocked(): Boolean {
+    val dpm = dpm ?: return false
+    if (!isDeviceOwner() || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
+    return dpm.getPermittedAccessibilityServices(adminComp) != null
   }
 
   /** Returns the currently permitted accessibility services. */
   fun getPermittedAccessibilityServices(): List<String> {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return emptyList()
     val dpm = dpm ?: return emptyList()
     if (!isDeviceOwner()) return emptyList()
     return dpm.getPermittedAccessibilityServices(adminComp) ?: emptyList()
@@ -194,8 +270,14 @@ class DevicePolicyController(private val context: Context) {
       return mapOf("result" to "error", "reason" to "device_owner_required")
     }
 
-    // Block uninstallation of apps (including this one) by ordinary users
-    dpm.addUserRestriction(adminComp, "no_uninstall_apps")
+    // Protect PhoneLink itself from uninstall, but allow uninstalling other apps.
+    try {
+      dpm.setUninstallBlocked(adminComp, context.packageName, true)
+    } catch (_: Exception) { /* best-effort */ }
+    // Remove legacy global uninstall restriction if it was applied before.
+    try {
+      dpm.clearUserRestriction(adminComp, "no_uninstall_apps")
+    } catch (_: Exception) { /* best-effort */ }
 
     // Block safe boot (prevents bypassing device admin on reboot)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -207,7 +289,7 @@ class DevicePolicyController(private val context: Context) {
 
     audit("device_owner_restrictions_applied", emptyMap())
     return mapOf("result" to "applied", "restrictions" to listOf(
-      "disallow_uninstall_apps",
+      "block_uninstall_phonelink",
       "disallow_safe_boot",
       "disallow_account_management"
     ))
@@ -216,15 +298,55 @@ class DevicePolicyController(private val context: Context) {
   /** Clears all device owner restrictions (called during unenrollment). */
   fun clearDeviceOwnerRestrictions(): Map<String, Any?> {
     val dpm = dpm ?: return mapOf("result" to "error", "reason" to "no_device_policy_manager")
-    // removeUserRestriction may not exist on all API levels — use reflection
-    for (restriction in listOf("no_uninstall_apps", "no_safe_boot", "no_account_management")) {
+    // Allow PhoneLink to be uninstalled again (when no longer Device Owner / during unenroll).
+    try {
+      dpm.setUninstallBlocked(adminComp, context.packageName, false)
+    } catch (_: Exception) { /* ignore */ }
+    for (restriction in listOf(
+      "no_uninstall_apps",
+      "no_safe_boot",
+      "no_account_management"
+    )) {
       try {
-        dpm::class.java.getMethod("removeUserRestriction", ComponentName::class.java, String::class.java)
-          .invoke(dpm, adminComp, restriction)
-      } catch (_: Exception) { /* method may not exist on this API level */ }
+        dpm.clearUserRestriction(adminComp, restriction)
+      } catch (_: Exception) { /* best-effort */ }
     }
     audit("device_owner_restrictions_cleared", emptyMap())
     return mapOf("result" to "cleared")
+  }
+
+  /** Block or allow installing apps globally (Device Owner). Does not affect PhoneLink uninstall protection. */
+  fun setInstallAppsBlocked(blocked: Boolean): Map<String, Any?> {
+    val dpm = dpm ?: return mapOf("result" to "error", "reason" to "no_device_policy_manager")
+    if (!isDeviceOwner()) {
+      return mapOf("result" to "error", "reason" to "device_owner_required")
+    }
+    try {
+      if (blocked) dpm.addUserRestriction(adminComp, "no_install_apps")
+      else dpm.clearUserRestriction(adminComp, "no_install_apps")
+    } catch (e: Exception) {
+      return mapOf("result" to "error", "reason" to (e.message ?: "failed"))
+    }
+    audit("install_apps_blocked_changed", mapOf("blocked" to blocked))
+    return mapOf("result" to "applied", "installBlocked" to blocked)
+  }
+
+  /** Block or allow uninstalling apps globally (Device Owner). Keeps PhoneLink itself uninstall-blocked. */
+  fun setUninstallAppsBlocked(blocked: Boolean): Map<String, Any?> {
+    val dpm = dpm ?: return mapOf("result" to "error", "reason" to "no_device_policy_manager")
+    if (!isDeviceOwner()) {
+      return mapOf("result" to "error", "reason" to "device_owner_required")
+    }
+    try {
+      // Always keep PhoneLink itself protected from uninstall.
+      try { dpm.setUninstallBlocked(adminComp, context.packageName, true) } catch (_: Exception) {}
+      if (blocked) dpm.addUserRestriction(adminComp, "no_uninstall_apps")
+      else dpm.clearUserRestriction(adminComp, "no_uninstall_apps")
+    } catch (e: Exception) {
+      return mapOf("result" to "error", "reason" to (e.message ?: "failed"))
+    }
+    audit("uninstall_apps_blocked_changed", mapOf("blocked" to blocked))
+    return mapOf("result" to "applied", "uninstallBlocked" to blocked, "phonelinkUninstallBlocked" to true)
   }
 
   // ============ Password / Lock Policies ============

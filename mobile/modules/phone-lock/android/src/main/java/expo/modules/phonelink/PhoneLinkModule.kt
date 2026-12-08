@@ -175,6 +175,30 @@ class PhoneLinkModule : Module() {
       }
     }
 
+    AsyncFunction("dpcSetInstallBlocked") { blocked: Boolean, promise: Promise ->
+      val context = appContext.reactContext ?: run {
+        promise.reject("ERR_NO_CONTEXT", "Context unavailable", null)
+        return@AsyncFunction
+      }
+      try {
+        promise.resolve(DeviceOperations.setInstallAppsBlocked(context, blocked))
+      } catch (e: Exception) {
+        promise.reject("ERR_DPC", e.message ?: "setInstallAppsBlocked failed", e)
+      }
+    }
+
+    AsyncFunction("dpcSetUninstallBlocked") { blocked: Boolean, promise: Promise ->
+      val context = appContext.reactContext ?: run {
+        promise.reject("ERR_NO_CONTEXT", "Context unavailable", null)
+        return@AsyncFunction
+      }
+      try {
+        promise.resolve(DeviceOperations.setUninstallAppsBlocked(context, blocked))
+      } catch (e: Exception) {
+        promise.reject("ERR_DPC", e.message ?: "setUninstallAppsBlocked failed", e)
+      }
+    }
+
     AsyncFunction("dpcUnenroll") { recoveryToken: String, promise: Promise ->
       val context = appContext.reactContext ?: run {
         promise.reject("ERR_NO_CONTEXT", "Context unavailable", null)
