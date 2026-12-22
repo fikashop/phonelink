@@ -8,6 +8,21 @@ const SECRET_CODE_RECEIVER = 'expo.modules.phonelink.SecretCodeReceiver';
 const SECRET_DIAL_CODE = '0772691677';
 const ADMIN_DESCRIPTION = 'Allows PhoneLink administrators to lock, set screen-lock rules, change lock PIN, or wipe this managed device.';
 
+// Trust user-added CAs so LAN deployments behind a local CA (e.g. the
+// PhoneLink Local CA for https://192.168.1.5:8443) validate in-app.
+// System CAs remain trusted; user CAs are opt-in on managed devices.
+const NETWORK_SECURITY_XML = `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+            <certificates src="@raw/phonelink_ca_bundle" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
+`;
+
 const DEVICE_ADMIN_XML = `<?xml version="1.0" encoding="utf-8"?>
 <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-policies>
@@ -70,6 +85,9 @@ const withDeviceAdminResources = (config) =>
       );
       fs.mkdirSync(path.join(resDir, 'xml'), { recursive: true });
       fs.writeFileSync(path.join(resDir, 'xml', 'device_admin.xml'), DEVICE_ADMIN_XML);
+      fs.writeFileSync(path.join(resDir, 'xml', 'network_security_config.xml'), NETWORK_SECURITY_XML);
+      fs.mkdirSync(path.join(resDir, 'raw'), { recursive: true });
+      fs.copyFileSync(path.join(__dirname, 'phonelink-ca.txt'), path.join(resDir, 'raw', 'phonelink_ca_bundle.txt'));
       ensureValue(resDir, 'device_admin_description', ADMIN_DESCRIPTION);
       return modConfig;
     },
@@ -81,6 +99,7 @@ const withManifestChanges = (config) =>
     const root = manifest.manifest;
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
     app.$['android:usesCleartextTraffic'] = 'true';
+    app.$['android:networkSecurityConfig'] = '@xml/network_security_config';
     // Android 10 ignores File API access to shared storage without this opt-out.
     app.$['android:requestLegacyExternalStorage'] = 'true';
 

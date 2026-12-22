@@ -29,8 +29,10 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.util.Base64
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
+import javax.crypto.spec.SecretKeySpec
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -123,6 +125,13 @@ class ScreenCaptureService : Service() {
   private var audioThread: HandlerThread? = null
   private var audioHandler: Handler? = null
   private var audioSequence = 0L
+
+  // End-to-end encryption state (see ScreenCrypto). Set only after a browser
+  // handshake (e2e_hello) completes; while set, frames/audio are NEVER sent
+  // in plaintext. Cleared when the screen socket drops.
+  @Volatile private var e2eKey: SecretKeySpec? = null
+  @Volatile private var e2eSessionId: String? = null
+  private var frameSequence = 0L
 
   private val audioRunnable = object : Runnable {
     override fun run() {
@@ -333,19 +342,66 @@ class ScreenCaptureService : Service() {
     }
   }
 
+  private fun clearE2E() {
+    e2eKey = null
+    e2eSessionId = null
+  }
+
+  private fun handleE2EHello(webSocket: WebSocket, msg: JSONObject) {
+    val sessionId = msg.optString("sessionId").takeIf { it.isNotBlank() && it.length <= 128 } ?: return
+    val peerPub = msg.optString("pub").takeIf { it.isNotBlank() && it.length <= 256 } ?: return
+    try {
+      val keyPair = ScreenCrypto.generateKeyPair()
+      val peer = ScreenCrypto.decodePublicKey(peerPub)
+      val shared = ScreenCrypto.agree(keyPair.private, peer)
+      val derived = ScreenCrypto.deriveKey(shared, sessionId)
+      e2eKey = derived
+      e2eSessionId = sessionId
+      frameSequence = 0L
+      webSocket.send(
+        JSONObject()
+          .put("t", "e2e_ack")
+          .put("sessionId", sessionId)
+          .put("pub", ScreenCrypto.encodePublicKey(keyPair.public))
+          .put("enc", "aes-gcm-p256")
+          .toString()
+      )
+    } catch (e: Exception) {
+      Log.w("PhoneLink", "screen E2E handshake failed", e)
+      clearE2E()
+    }
+  }
+
   private fun sendAudio(bytes: ByteArray) {
     val current = socket ?: return
     if (current.queueSize() > MAX_QUEUED_BYTES) return
+    val seq = audioSequence++
+    val key = e2eKey
+    val sid = e2eSessionId
     val payload = JSONObject()
-      .put("t", "audio")
-      .put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
       .put("sampleRate", AUDIO_SAMPLE_RATE)
       .put("channels", AUDIO_CHANNELS)
       .put("encoding", "pcm16")
-      .put("seq", audioSequence++)
+      .put("seq", seq)
       .put("at", System.currentTimeMillis())
-      .toString()
-    current.send(payload)
+    if (key != null && sid != null) {
+      try {
+        val enc = ScreenCrypto.encrypt(key, ScreenCrypto.aad("audio", sid, seq), bytes)
+        payload
+          .put("t", "audio_enc")
+          .put("sessionId", sid)
+          .put("enc", "aes-gcm-p256")
+          .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
+          .put("data", Base64.encodeToString(enc.data, Base64.NO_WRAP))
+      } catch (_: Exception) {
+        return // In E2E mode a failed encryption drops the chunk; never plaintext.
+      }
+    } else {
+      payload
+        .put("t", "audio")
+        .put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+    }
+    current.send(payload.toString())
   }
 
   private fun cleanupAudio() {
@@ -416,6 +472,29 @@ class ScreenCaptureService : Service() {
   private fun sendFrame(bytes: ByteArray, width: Int, height: Int) {
     val current = socket ?: return
     if (current.queueSize() > MAX_QUEUED_BYTES) return
+    val key = e2eKey
+    val sid = e2eSessionId
+    if (key != null && sid != null) {
+      val seq = frameSequence++
+      try {
+        val enc = ScreenCrypto.encrypt(key, ScreenCrypto.aad("frame", sid, seq), bytes)
+        val payload = JSONObject()
+          .put("t", "frame_enc")
+          .put("sessionId", sid)
+          .put("seq", seq)
+          .put("enc", "aes-gcm-p256")
+          .put("width", width)
+          .put("height", height)
+          .put("at", System.currentTimeMillis())
+          .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
+          .put("data", Base64.encodeToString(enc.data, Base64.NO_WRAP))
+          .toString()
+        current.send(payload)
+      } catch (_: Exception) {
+        // In E2E mode a failed encryption drops the frame; never plaintext.
+      }
+      return
+    }
     val payload = JSONObject()
       .put("t", "frame")
       .put("width", width)
@@ -446,13 +525,24 @@ class ScreenCaptureService : Service() {
         )
       }
 
+      override fun onMessage(webSocket: WebSocket, text: String) {
+        try {
+          val msg = JSONObject(text)
+          if (msg.optString("t") == "e2e_hello") handleE2EHello(webSocket, msg)
+        } catch (_: Exception) {
+          // Ignore malformed control messages on the screen socket.
+        }
+      }
+
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
         socket = null
+        clearE2E()
         scheduleReconnect()
       }
 
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
         socket = null
+        clearE2E()
         scheduleReconnect()
       }
     })
@@ -515,6 +605,7 @@ class ScreenCaptureService : Service() {
     shuttingDown = true
     running = false
     instance = null
+    clearE2E()
     cleanupAudio()
     socket?.close(1000, "capture stopped")
     socket = null
