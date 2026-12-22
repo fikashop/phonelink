@@ -1,0 +1,368 @@
+'use client';
+
+import React, { use, useCallback, useEffect, useRef, useState } from 'react';
+import { useConsole } from '@/lib/console';
+import { createE2eSession, decryptChunk, deriveSessionKey, type E2eSession } from '@/lib/screenCrypto';
+
+function normalizedPoint(img: HTMLImageElement, clientX: number, clientY: number) {
+  const rect = img.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+    y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
+  };
+}
+
+export default function DeviceMirrorPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const { sendCommand, runCommand, sendRaw, subscribe, requestScreenFrame, toast } = useConsole();
+
+  const [resolution, setResolution] = useState(720);
+  const [fps, setFps] = useState(8);
+  const [quality, setQuality] = useState(70);
+  const [audio, setAudio] = useState(false);
+  const [status, setStatus] = useState('screen sharing off — click Start Mirror and approve on phone');
+  const [streaming, setStreaming] = useState(false);
+  const [hasFrame, setHasFrame] = useState(false);
+  const [text, setText] = useState('');
+  const [volume, setVolume] = useState(0.8);
+  const [e2eState, setE2eState] = useState<'off' | 'negotiating' | 'encrypted' | 'unsupported'>('off');
+
+  const imgRef = useRef<HTMLImageElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const streamingRef = useRef(false);
+  const sendCommandRef = useRef(sendCommand);
+  sendCommandRef.current = sendCommand;
+  const idRef = useRef(id);
+  idRef.current = id;
+  const e2eRef = useRef<E2eSession | null>(null);
+  const decryptChainRef = useRef<Promise<void>>(Promise.resolve());
+  const objectUrlRef = useRef<string | null>(null);
+  const helloRetryRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const plainSeenRef = useRef(false);
+  const e2eStartedAtRef = useRef(0);
+
+  const renderFrame = useCallback((msg: any) => {
+    const img = imgRef.current;
+    if (!img || !msg?.b64) return;
+    img.src = `data:image/jpeg;base64,${msg.b64}`;
+    img.classList.remove('hidden');
+    setHasFrame(true);
+    const size = msg.width && msg.height ? ` · ${msg.width}×${msg.height}` : '';
+    setStatus(`streaming${size}`);
+  }, []);
+
+  const renderDecrypted = useCallback((bytes: Uint8Array, width?: number, height?: number) => {
+    const img = imgRef.current;
+    if (!img) return;
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/jpeg' }));
+    const old = objectUrlRef.current;
+    objectUrlRef.current = url;
+    img.src = url;
+    img.classList.remove('hidden');
+    if (old) URL.revokeObjectURL(old);
+    setHasFrame(true);
+    const size = width && height ? ` · ${width}×${height}` : '';
+    setStatus(`streaming (E2E encrypted)${size}`);
+  }, []);
+
+  const sendHello = useCallback(() => {
+    const sess = e2eRef.current;
+    if (!sess) return;
+    sendRaw({ t: 'screen_e2e_hello', deviceId: id, sessionId: sess.sessionId, pub: sess.pubB64 });
+  }, [id, sendRaw]);
+
+  const ensureE2E = useCallback(async (force = false) => {
+    if (!e2eRef.current) {
+      e2eRef.current = await createE2eSession();
+      e2eStartedAtRef.current = Date.now();
+      setE2eState('negotiating');
+      if (helloRetryRef.current) clearInterval(helloRetryRef.current);
+      helloRetryRef.current = setInterval(() => {
+        const sess = e2eRef.current;
+        if (!sess || sess.aesKey) return;
+        sendHello();
+        if (plainSeenRef.current && Date.now() - e2eStartedAtRef.current > 10000) {
+          setE2eState('unsupported');
+        }
+      }, 1200);
+    }
+    const sess = e2eRef.current;
+    if (!sess.aesKey || force) sendHello();
+  }, [sendHello]);
+
+  const handleEncryptedFrame = useCallback((msg: any) => {
+    decryptChainRef.current = decryptChainRef.current.then(async () => {
+      const sess = e2eRef.current;
+      if (!sess || !sess.aesKey || msg.sessionId !== sess.sessionId) return;
+      const seq = Number(msg.seq) || 0;
+      if (seq <= sess.lastSeq) return;
+      try {
+        const plain = await decryptChunk(sess, 'frame', msg);
+        sess.lastSeq = seq;
+        renderDecrypted(plain, msg.width, msg.height);
+      } catch {
+        setStatus('E2E decryption failed — stream key mismatch, restart mirror');
+      }
+    });
+  }, [renderDecrypted]);
+
+  // Subscribe to frames for this device while mounted. Starts (or resumes)
+  // the E2E handshake; plaintext frames are refused once a session exists.
+  useEffect(() => {
+    const off = subscribe((msg) => {
+      if (msg.deviceId && msg.deviceId !== id) return;
+      if (msg.t === 'screen_e2e_ack') {
+        const sess = e2eRef.current;
+        if (!sess || msg.sessionId !== sess.sessionId || sess.aesKey) return;
+        decryptChainRef.current = decryptChainRef.current.then(async () => {
+          try {
+            sess.aesKey = await deriveSessionKey(sess, String(msg.pub || ''));
+            setE2eState('encrypted');
+            setStatus('encrypted stream negotiated — waiting for first frame');
+          } catch {
+            setStatus('E2E handshake failed');
+            setE2eState('negotiating');
+          }
+        });
+      } else if (msg.t === 'screen_frame_enc') {
+        handleEncryptedFrame(msg);
+      } else if (msg.t === 'screen_audio_enc') {
+        if (e2eRef.current?.aesKey) setE2eState('encrypted');
+      } else if (msg.t === 'screen_frame') {
+        if (e2eRef.current) {
+          // E2E was requested: never render plaintext stream data.
+          plainSeenRef.current = true;
+          return;
+        }
+        renderFrame(msg);
+      } else if (msg.t === 'screen_state') {
+        streamingRef.current = Boolean(msg.streaming);
+        setStreaming(Boolean(msg.streaming));
+        setStatus(msg.streaming ? 'screen streaming active' : 'screen sharing off');
+        if (msg.streaming && e2eRef.current && !e2eRef.current.aesKey) sendHello();
+      } else if (msg.t === 'screen_audio_state' && msg.enabled) {
+        setStatus(`screen streaming active · audio ${msg.sampleRate || 48000} Hz`);
+      }
+    });
+    sendRaw({ t: 'subscribe_screen', deviceId: id });
+    void ensureE2E();
+    return () => {
+      off();
+      sendRaw({ t: 'subscribe_screen', deviceId: null });
+      if (helloRetryRef.current) { clearInterval(helloRetryRef.current); helloRetryRef.current = null; }
+      e2eRef.current = null;
+      if (objectUrlRef.current) { URL.revokeObjectURL(objectUrlRef.current); objectUrlRef.current = null; }
+    };
+  }, [id, subscribe, sendRaw, renderFrame, ensureE2E, handleEncryptedFrame, sendHello]);
+
+  // Pointer gestures (tap/swipe/scroll) directly on the <img> element.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img) return;
+    let dragStart: { x: number; y: number } | null = null;
+    let dragging = false;
+
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      try { img.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      dragStart = normalizedPoint(img, e.clientX, e.clientY);
+      dragging = false;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!dragStart) return;
+      const p = normalizedPoint(img, e.clientX, e.clientY);
+      if (Math.abs(p.x - dragStart.x) > 0.02 || Math.abs(p.y - dragStart.y) > 0.02) dragging = true;
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!dragStart) return;
+      const p = normalizedPoint(img, e.clientX, e.clientY);
+      const cmd = sendCommandRef.current;
+      if (dragging) {
+        void cmd(idRef.current, 'swipe', { x1: dragStart.x, y1: dragStart.y, x2: p.x, y2: p.y, normalized: true, durationMs: 250 }).catch(() => {});
+      } else {
+        void cmd(idRef.current, 'tap', { x: p.x, y: p.y, normalized: true }).catch(() => {});
+      }
+      dragStart = null;
+      dragging = false;
+    };
+    const onCancel = () => { dragStart = null; dragging = false; };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const p = normalizedPoint(img, e.clientX, e.clientY);
+      void sendCommandRef.current(idRef.current, 'scroll', { x: p.x, y: p.y, normalized: true, direction: e.deltaY > 0 ? -1 : 1 }).catch(() => {});
+    };
+
+    img.addEventListener('pointerdown', onDown);
+    img.addEventListener('pointermove', onMove);
+    img.addEventListener('pointerup', onUp);
+    img.addEventListener('pointercancel', onCancel);
+    img.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      img.removeEventListener('pointerdown', onDown);
+      img.removeEventListener('pointermove', onMove);
+      img.removeEventListener('pointerup', onUp);
+      img.removeEventListener('pointercancel', onCancel);
+      img.removeEventListener('wheel', onWheel);
+    };
+  }, [hasFrame]);
+
+  // Keyboard shortcuts while on this page (Escape → back, Home → home).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const map: Record<string, string> = { Escape: 'back', Home: 'home' };
+      if (map[e.key]) {
+        e.preventDefault();
+        void runCommand(id, 'key', { key: map[e.key] }, { silent: true });
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [id, runCommand]);
+
+  const startMirror = async () => {
+    await ensureE2E(true);
+    const data = await runCommand(id, 'screen_start', { width: resolution, fps, quality, audio }, { silent: true });
+    if (!data) return;
+    sendRaw({ t: 'subscribe_screen', deviceId: id });
+    setStatus('screen_start sent — approve the capture prompt on the phone');
+    toast('Screen start requested', 'ok');
+  };
+
+  const stopMirror = async () => {
+    await runCommand(id, 'screen_stop', {}, { silent: true });
+    sendRaw({ t: 'subscribe_screen', deviceId: null });
+    streamingRef.current = false;
+    setStreaming(false);
+    const img = imgRef.current;
+    if (img) { img.classList.add('hidden'); img.removeAttribute('src'); }
+    if (objectUrlRef.current) { URL.revokeObjectURL(objectUrlRef.current); objectUrlRef.current = null; }
+    setHasFrame(false);
+    setStatus('screen sharing off');
+    toast('Screen stopped', 'ok');
+  };
+
+  const applyOptions = async () => {
+    if (!streamingRef.current) {
+      toast('Options saved — they apply on next Start Mirror', 'info');
+      return;
+    }
+    const data = await runCommand(id, 'screen_options', { width: resolution, fps, quality });
+    if (data) toast(`Options applied: ${data.width}p @ ${data.fps}fps`, 'ok');
+  };
+
+  const takeScreenshot = async () => {
+    const res = await requestScreenFrame(id);
+    if (res.ok && res.frame?.enc === 'aes-gcm-p256') {
+      const sess = e2eRef.current;
+      if (!sess?.aesKey || res.frame.sessionId !== sess.sessionId) {
+        toast('Screenshot failed: encrypted frame for a different session', 'error');
+        return;
+      }
+      try {
+        const plain = await decryptChunk(sess, 'frame', res.frame);
+        renderDecrypted(plain, res.frame.width, res.frame.height);
+        toast('Screenshot captured', 'ok');
+      } catch {
+        toast('Screenshot failed: E2E decryption failed', 'error');
+      }
+    } else if (res.ok && res.frame?.b64 && !e2eRef.current) {
+      renderFrame(res.frame);
+      toast('Screenshot captured', 'ok');
+    } else {
+      toast(`Screenshot failed: ${res.err || 'no frame'}`, 'error');
+    }
+  };
+
+  const sendText = async () => {
+    if (!text) return;
+    const data = await runCommand(id, 'text', { text }, { silent: true });
+    if (data?.ok) { setText(''); toast('Text sent', 'ok'); }
+    else toast('Text not accepted by any field', 'warn');
+  };
+
+  return (
+    <div>
+      <div className="toolbar">
+        <button className="primary" onClick={startMirror}>Start Mirror</button>
+        <button className="ghost" onClick={stopMirror}>Stop</button>
+        <span className="spacer" />
+        <label className="small dim" htmlFor="screen-resolution">Size</label>
+        <select id="screen-resolution" className="inline" value={resolution} onChange={(e) => setResolution(Number(e.target.value))}>
+          <option value={480}>480p</option>
+          <option value={720}>720p</option>
+          <option value={1080}>1080p</option>
+        </select>
+        <label className="small dim" htmlFor="screen-fps">FPS</label>
+        <select id="screen-fps" className="inline" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
+          <option value={2}>2</option>
+          <option value={5}>5</option>
+          <option value={8}>8</option>
+          <option value={15}>15</option>
+        </select>
+        <label className="small dim" htmlFor="screen-quality">Quality</label>
+        <select id="screen-quality" className="inline" value={quality} onChange={(e) => setQuality(Number(e.target.value))}>
+          <option value={45}>low</option>
+          <option value={70}>medium</option>
+          <option value={90}>high</option>
+        </select>
+        <label className="small dim checkbox-label">
+          <input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} /> Audio
+        </label>
+        <button className="ghost" onClick={applyOptions}>Apply</button>
+        <button className="ghost" onClick={takeScreenshot}>Screenshot</button>
+        <button className="ghost" onClick={() => wrapRef.current?.requestFullscreen?.().catch(() => {})}>Fullscreen</button>
+        {streaming ? <span className="badge ok">streaming</span> : null}
+        {e2eState === 'encrypted' ? <span className="badge ok">🔒 E2E encrypted</span> : null}
+        {e2eState === 'negotiating' ? <span className="badge warn">negotiating E2E…</span> : null}
+        {e2eState === 'unsupported' ? <span className="badge off">client app too old for E2E — update PhoneLink client</span> : null}
+      </div>
+
+      <div className="small dim" style={{ marginBottom: 8 }}>{status}</div>
+
+      <div className="mirror-wrap" ref={wrapRef}>
+        <div className="phone-frame">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img ref={imgRef} className="mirror-img hidden" alt="live phone screen" draggable={false} />
+          {!hasFrame ? <div className="empty">no live screen yet</div> : null}
+        </div>
+      </div>
+
+      <div className="screen-controls">
+        <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'back' }, { silent: true })}>Back</button>
+        <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'home' }, { silent: true })}>Home</button>
+        <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'recents' }, { silent: true })}>Recents</button>
+        <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'notifications' }, { silent: true })}>Notifications</button>
+        <label className="small dim checkbox-label">
+          <input
+            type="checkbox"
+            onChange={(e) => void runCommand(id, 'audio_mute', { mute: e.target.checked }, { silent: true })}
+          /> Mute
+        </label>
+        <button className="ghost" title="Volume down" onClick={() => void runCommand(id, 'audio_volume_step', { step: -1 }, { silent: true })}>🔉</button>
+        <input
+          type="range" min={0} max={1} step={0.05} value={volume} aria-label="Audio volume"
+          onChange={(e) => setVolume(Number(e.target.value))}
+          onMouseUp={(e) => void runCommand(id, 'audio_volume', { volume: Number((e.target as HTMLInputElement).value) }, { silent: true })}
+        />
+        <button className="ghost" title="Volume up" onClick={() => void runCommand(id, 'audio_volume_step', { step: 1 }, { silent: true })}>🔊</button>
+      </div>
+
+      <div className="screen-controls">
+        <input
+          type="text"
+          placeholder="text to type on the phone"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') void sendText(); }}
+          style={{ width: 320, maxWidth: '100%' }}
+        />
+        <button className="primary" onClick={sendText}>Type</button>
+        <button className="ghost" onClick={() => void runCommand(id, 'key_code', { code: 66 }, { silent: true })}>Enter</button>
+        <button className="ghost" onClick={() => void runCommand(id, 'key_code', { code: 67 }, { silent: true })}>Backspace</button>
+      </div>
+      <p className="small dim">Click = tap · drag = swipe · mouse wheel = scroll. Requires PhoneLink accessibility service enabled on phone. Screen frames and audio are encrypted end-to-end (phone ↔ this browser) with AES-256-GCM; the relay only forwards ciphertext.</p>
+    </div>
+  );
+}
