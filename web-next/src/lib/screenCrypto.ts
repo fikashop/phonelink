@@ -82,23 +82,30 @@ export async function deriveSessionKey(
   );
 }
 
+export async function decryptChunkBytes(
+  session: E2eSession,
+  kind: 'frame' | 'audio',
+  seq: number,
+  iv: Uint8Array,
+  data: Uint8Array,
+): Promise<Uint8Array> {
+  if (!session.aesKey) throw new Error('E2E key not negotiated yet');
+  const plain = await crypto.subtle.decrypt(
+    {
+      name: 'AES-GCM',
+      iv: iv.buffer.slice(iv.byteOffset, iv.byteOffset + iv.byteLength) as ArrayBuffer,
+      additionalData: new TextEncoder().encode(`${kind}:${session.sessionId}:${seq}`),
+    },
+    session.aesKey,
+    data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer,
+  );
+  return new Uint8Array(plain);
+}
+
 export async function decryptChunk(
   session: E2eSession,
   kind: 'frame' | 'audio',
   msg: { seq: number; iv: string; data: string },
 ): Promise<Uint8Array> {
-  if (!session.aesKey) throw new Error('E2E key not negotiated yet');
-  const seq = Number(msg.seq) || 0;
-  const iv = b64ToBytes(msg.iv);
-  const data = b64ToBytes(msg.data);
-  const plain = await crypto.subtle.decrypt(
-    {
-      name: 'AES-GCM',
-      iv: iv.buffer as ArrayBuffer,
-      additionalData: new TextEncoder().encode(`${kind}:${session.sessionId}:${seq}`),
-    },
-    session.aesKey,
-    data.buffer as ArrayBuffer,
-  );
-  return new Uint8Array(plain);
+  return decryptChunkBytes(session, kind, Number(msg.seq) || 0, b64ToBytes(msg.iv), b64ToBytes(msg.data));
 }

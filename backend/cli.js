@@ -108,7 +108,9 @@ for (let i = 0; i < argv.length; i += 1) {
   const savedPort = Number(saved.port) || null;
   opts.port = explicitPort || envPort || hostPort || savedPort
     || (usingDefaultHost ? DEFAULT_SECURE_PORT : DEFAULT_PORT);
-  if (saved.tls === true) opts.tls = true;
+  // Saved session TLS applies unless PHONELINK_TLS explicitly sets it;
+  // PHONELINK_TLS=0 is the documented opt-out even for saved sessions.
+  if (process.env.PHONELINK_TLS == null && saved.tls === true) opts.tls = true;
   // The default production host is HTTPS-only; custom --host targets keep
   // their previous plain-HTTP behavior unless --tls/PHONELINK_TLS is given.
   // PHONELINK_TLS=0 explicitly opts out of TLS even for the default host.

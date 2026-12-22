@@ -280,8 +280,12 @@ async function main() {
     const admin1Ws = await connectWs(`/ws/admin?token=${encodeURIComponent(admin1Token)}`);
     const topWs = await connectWs(`/ws/admin?token=${encodeURIComponent(topToken)}`);
     const admin1Msgs = [];
+    const admin1BinMsgs = [];
     const topMsgs = [];
-    admin1Ws.on('message', (d) => admin1Msgs.push(JSON.parse(d.toString())));
+    admin1Ws.on('message', (d, isBinary) => {
+      if (isBinary) { admin1BinMsgs.push(Buffer.from(d)); return; }
+      try { admin1Msgs.push(JSON.parse(d.toString())); } catch { /* ignore */ }
+    });
     topWs.on('message', (d) => topMsgs.push(JSON.parse(d.toString())));
 
     await wait(300);
@@ -488,6 +492,28 @@ async function main() {
     const shotRes = admin1Msgs.find((m) => m.t === 'screen_frame_get' && m.id === 98765);
     check('screenshot returns encrypted latest frame',
       Boolean(shotRes?.ok && shotRes.frame?.enc === 'aes-gcm-p256' && shotRes.frame?.data === cipherB64));
+
+    // Binary v2 framing: relay forwards the packet untouched; screenshot
+    // conversion back to the JSON shape carries the same ciphertext.
+    const binHeader = Buffer.from(JSON.stringify({
+      sessionId: 'e2e-test-session', seq: 1, enc: 'aes-gcm-p256',
+      width: 360, height: 640, at: Date.now(), iv: Buffer.alloc(12, 9).toString('base64'),
+    }));
+    const binPayload = Buffer.from('binary-cipher-payload-0123456789');
+    const binPacket = Buffer.concat([
+      Buffer.from([1, (binHeader.length >> 8) & 255, binHeader.length & 255]),
+      binHeader, binPayload,
+    ]);
+    screenWs.send(binPacket);
+    await wait(250);
+    check('admin receives binary v2 frame byte-identical',
+      admin1BinMsgs.some((b) => b.equals(binPacket)));
+
+    admin1Ws.send(JSON.stringify({ t: 'screen_frame_get', id: 98766, deviceId: claim1.body.device.id }));
+    await wait(250);
+    const binShotRes = admin1Msgs.find((m) => m.t === 'screen_frame_get' && m.id === 98766);
+    check('screenshot after binary frame returns same ciphertext',
+      Boolean(binShotRes?.ok && binShotRes.frame?.data === binPayload.toString('base64') && binShotRes.frame?.seq === 1));
 
     // 10. Top Admin global audit log
     const auditRes = await api('GET', '/api/top-admin/audit', null, topToken);

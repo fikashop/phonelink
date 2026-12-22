@@ -36,6 +36,21 @@ function broadcastToWatchers(adminId, payload) {
   }
 }
 
+function sendWsBinary(ws, buf) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(buf, { binary: true });
+  }
+}
+
+function broadcastToScreenWatchersBinary(deviceId, adminId, buf) {
+  for (const [ws, meta] of adminSockets.entries()) {
+    if (meta.user.role !== 'top_admin' && meta.user.id !== adminId) continue;
+    if (meta.subscribedScreenDeviceId === deviceId) {
+      sendWsBinary(ws, buf);
+    }
+  }
+}
+
 function broadcastToScreenWatchers(deviceId, adminId, payload) {
   for (const [ws, meta] of adminSockets.entries()) {
     if (meta.user.role !== 'top_admin' && meta.user.id !== adminId) continue;
@@ -104,6 +119,7 @@ module.exports = {
   getLiveDeviceSocket,
   broadcastToWatchers,
   broadcastToScreenWatchers,
+  broadcastToScreenWatchersBinary,
   pushLog,
   getLogsForUser,
   getScreenState,

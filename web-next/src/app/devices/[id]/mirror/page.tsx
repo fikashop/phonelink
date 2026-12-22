@@ -2,9 +2,9 @@
 
 import React, { use, useCallback, useEffect, useRef, useState } from 'react';
 import { useConsole } from '@/lib/console';
-import { createE2eSession, decryptChunk, deriveSessionKey, type E2eSession } from '@/lib/screenCrypto';
+import { b64ToBytes, createE2eSession, decryptChunk, decryptChunkBytes, deriveSessionKey, type E2eSession } from '@/lib/screenCrypto';
 
-function normalizedPoint(img: HTMLImageElement, clientX: number, clientY: number) {
+function normalizedPoint(img: HTMLElement, clientX: number, clientY: number) {
   const rect = img.getBoundingClientRect();
   return {
     x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
@@ -40,35 +40,99 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const helloRetryRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const plainSeenRef = useRef(false);
   const e2eStartedAtRef = useRef(0);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const statRef = useRef({ frames: 0, bytes: 0, windowStart: Date.now() });
+  const [streamStats, setStreamStats] = useState<{ fps: number; kbps: number } | null>(null);
+
+  const noteFrame = useCallback((byteCount: number) => {
+    const s = statRef.current;
+    s.frames += 1;
+    s.bytes += byteCount;
+    const now = Date.now();
+    const elapsed = now - s.windowStart;
+    if (elapsed >= 1000) {
+      setStreamStats({
+        fps: Math.round((s.frames * 1000) / elapsed),
+        kbps: Math.round(((s.bytes * 8) / elapsed) * 10) / 10,
+      });
+      s.frames = 0;
+      s.bytes = 0;
+      s.windowStart = now;
+    }
+  }, []);
+
+  const drawBytes = useCallback(async (bytes: Uint8Array, width?: number, height?: number, encrypted = false) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/jpeg' }));
+      canvas.width = bmp.width;
+      canvas.height = bmp.height;
+      const ctx = canvas.getContext('2d');
+      if (ctx) ctx.drawImage(bmp, 0, 0);
+      bmp.close();
+      canvas.classList.remove('hidden');
+      setHasFrame(true);
+      const size = width && height ? ` · ${width}×${height}` : '';
+      setStatus(encrypted ? `streaming (E2E encrypted)${size}` : `streaming${size}`);
+    } catch {
+      // Fall back to <img> rendering for frame formats createImageBitmap rejects.
+      const img = imgRef.current;
+      if (!img) return;
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/jpeg' }));
+      const old = objectUrlRef.current;
+      objectUrlRef.current = url;
+      img.src = url;
+      img.classList.remove('hidden');
+      canvas.classList.add('hidden');
+      if (old) URL.revokeObjectURL(old);
+      setHasFrame(true);
+    }
+  }, []);
 
   const renderFrame = useCallback((msg: any) => {
-    const img = imgRef.current;
-    if (!img || !msg?.b64) return;
-    img.src = `data:image/jpeg;base64,${msg.b64}`;
-    img.classList.remove('hidden');
-    setHasFrame(true);
-    const size = msg.width && msg.height ? ` · ${msg.width}×${msg.height}` : '';
-    setStatus(`streaming${size}`);
-  }, []);
+    if (!msg?.b64) return;
+    noteFrame(msg.b64.length);
+    void drawBytes(b64ToBytes(msg.b64), msg.width, msg.height, false);
+  }, [drawBytes, noteFrame]);
 
   const renderDecrypted = useCallback((bytes: Uint8Array, width?: number, height?: number) => {
-    const img = imgRef.current;
-    if (!img) return;
-    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/jpeg' }));
-    const old = objectUrlRef.current;
-    objectUrlRef.current = url;
-    img.src = url;
-    img.classList.remove('hidden');
-    if (old) URL.revokeObjectURL(old);
-    setHasFrame(true);
-    const size = width && height ? ` · ${width}×${height}` : '';
-    setStatus(`streaming (E2E encrypted)${size}`);
-  }, []);
+    noteFrame(bytes.byteLength);
+    void drawBytes(bytes, width, height, true);
+  }, [drawBytes, noteFrame]);
+
+  const handleBinaryPacket = useCallback((buf: Uint8Array) => {
+    if (buf.length < 3) return;
+    const kind = buf[0];
+    const headerLen = (buf[1] << 8) | buf[2];
+    if (3 + headerLen > buf.length) return;
+    let header: any;
+    try {
+      header = JSON.parse(new TextDecoder().decode(buf.subarray(3, 3 + headerLen)));
+    } catch { return; }
+    const cipher = buf.subarray(3 + headerLen);
+    if (kind === 1) {
+      decryptChainRef.current = decryptChainRef.current.then(async () => {
+        const sess = e2eRef.current;
+        if (!sess || !sess.aesKey || header.sessionId !== sess.sessionId) return;
+        const seq = Number(header.seq) || 0;
+        if (seq <= sess.lastSeq) return;
+        try {
+          const plain = await decryptChunkBytes(sess, 'frame', seq, b64ToBytes(String(header.iv || '')), cipher);
+          sess.lastSeq = seq;
+          renderDecrypted(plain, header.width, header.height);
+        } catch {
+          setStatus('E2E decryption failed — stream key mismatch, restart mirror');
+        }
+      });
+    }
+    // kind 2 (audio) is relayed but not played in the browser, as before.
+  }, [renderDecrypted]);
 
   const sendHello = useCallback(() => {
     const sess = e2eRef.current;
     if (!sess) return;
-    sendRaw({ t: 'screen_e2e_hello', deviceId: id, sessionId: sess.sessionId, pub: sess.pubB64 });
+    sendRaw({ t: 'screen_e2e_hello', deviceId: id, sessionId: sess.sessionId, pub: sess.pubB64, bin: true });
   }, [id, sendRaw]);
 
   const ensureE2E = useCallback(async () => {
@@ -112,6 +176,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   // the E2E handshake; plaintext frames are refused once a session exists.
   useEffect(() => {
     const off = subscribe((msg) => {
+      if (msg.t === '__binary') { handleBinaryPacket(msg.buf); return; }
       if (msg.deviceId && msg.deviceId !== id) return;
       if (msg.t === 'screen_e2e_ack') {
         const sess = e2eRef.current;
@@ -160,11 +225,12 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       e2eRef.current = null;
       if (objectUrlRef.current) { URL.revokeObjectURL(objectUrlRef.current); objectUrlRef.current = null; }
     };
-  }, [id, subscribe, sendRaw, renderFrame, ensureE2E, handleEncryptedFrame, sendHello]);
+  }, [id, subscribe, sendRaw, renderFrame, ensureE2E, handleEncryptedFrame, sendHello, handleBinaryPacket]);
 
-  // Pointer gestures (tap/swipe/scroll) directly on the <img> element.
+  // Pointer gestures (tap/swipe/scroll) directly on the mirror canvas/img.
   useEffect(() => {
-    const img = imgRef.current;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const img = (canvasRef.current || imgRef.current) as any;
     if (!img) return;
     let dragStart: { x: number; y: number } | null = null;
     let dragging = false;
@@ -244,6 +310,8 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     setStreaming(false);
     const img = imgRef.current;
     if (img) { img.classList.add('hidden'); img.removeAttribute('src'); }
+    const canvas = canvasRef.current;
+    if (canvas) { canvas.classList.add('hidden'); canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height); }
     if (objectUrlRef.current) { URL.revokeObjectURL(objectUrlRef.current); objectUrlRef.current = null; }
     setHasFrame(false);
     setStatus('screen sharing off');
@@ -326,10 +394,14 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         {e2eState === 'unsupported' ? <span className="badge off">client app too old for E2E — update PhoneLink client</span> : null}
       </div>
 
-      <div className="small dim" style={{ marginBottom: 8 }}>{status}</div>
+      <div className="small dim" style={{ marginBottom: 8 }}>
+        {status}
+        {streamStats ? ` · ${streamStats.fps} fps · ${streamStats.kbps} kbps` : ''}
+      </div>
 
       <div className="mirror-wrap" ref={wrapRef}>
         <div className="phone-frame">
+          <canvas ref={canvasRef} className="mirror-img hidden" aria-label="live phone screen" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img ref={imgRef} className="mirror-img hidden" alt="live phone screen" draggable={false} />
           {!hasFrame ? <div className="empty">no live screen yet</div> : null}

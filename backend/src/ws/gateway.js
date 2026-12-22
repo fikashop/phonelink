@@ -336,7 +336,52 @@ function attachScreenSocket(ws, url) {
     streaming: false,
   });
 
-  ws.on('message', (raw) => {
+  ws.on('message', (raw, isBinary) => {
+    // Binary media path (v2): [kind u8][headerLen u16be][header JSON][ciphertext].
+    // The relay forwards the buffer untouched to subscribed watchers; it only
+    // parses the tiny header to maintain screenshot/epoch state.
+    if (isBinary) {
+      try {
+        const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+        if (buf.length < 3) return;
+        const kind = buf[0];
+        const headerLen = buf.readUInt16BE(1);
+        if (kind !== 1 && kind !== 2) return;
+        if (3 + headerLen > buf.length) return;
+        const header = JSON.parse(buf.subarray(3, 3 + headerLen).toString('utf8'));
+        if (typeof header.sessionId !== 'string' || !header.sessionId) return;
+        screen.e2eSessionId = header.sessionId;
+        const cipher = buf.subarray(3 + headerLen);
+        if (kind === 1) {
+          screen.latestFrameEnc = {
+            width: Number(header.width) || 0,
+            height: Number(header.height) || 0,
+            at: Number(header.at) || Date.now(),
+            seq: Number(header.seq) || 0,
+            sessionId: header.sessionId,
+            enc: 'aes-gcm-p256',
+            iv: String(header.iv || ''),
+            data: cipher.toString('base64'),
+          };
+          if (!screen.streaming) {
+            screen.streaming = true;
+            registry.broadcastToScreenWatchers(deviceId, adminId, {
+              t: 'screen_state', deviceId, streaming: true, encrypted: true, binary: true,
+            });
+          }
+        } else if (!screen.audioEnabled) {
+          screen.audioEnabled = true;
+          registry.broadcastToScreenWatchers(deviceId, adminId, {
+            t: 'screen_audio_state', deviceId, enabled: true, encrypted: true, binary: true,
+          });
+        }
+        registry.broadcastToScreenWatchersBinary(deviceId, adminId, buf);
+      } catch {
+        // Malformed binary packet: drop it, keep the stream alive.
+      }
+      return;
+    }
+
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -570,10 +615,17 @@ function attachAdminSocket(ws, user) {
       const screen = registry.getScreenState(targetId);
       // A new handshake starts a fresh encrypted epoch: the previous
       // ciphertext (and any legacy plaintext) must not be served again.
+      // A repeat hello for the SAME session+peer keeps the epoch (the phone
+      // re-acks idempotently with its existing keypair).
+      const sameEpoch = screen.e2eSessionId === sessionId;
       screen.e2eSessionId = sessionId;
-      screen.latestFrameEnc = null;
-      screen.latestFrame = null;
-      registry.sendWs(screen.ws, { t: 'e2e_hello', deviceId: targetId, sessionId, pub });
+      if (!sameEpoch) {
+        screen.latestFrameEnc = null;
+        screen.latestFrame = null;
+      }
+      registry.sendWs(screen.ws, {
+        t: 'e2e_hello', deviceId: targetId, sessionId, pub, bin: msg.bin === true,
+      });
       return;
     }
 

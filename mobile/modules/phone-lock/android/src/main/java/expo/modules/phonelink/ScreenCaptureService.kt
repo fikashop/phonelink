@@ -33,6 +33,7 @@ import android.util.Log
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import javax.crypto.spec.SecretKeySpec
+import okio.ByteString.Companion.toByteString
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -133,7 +134,21 @@ class ScreenCaptureService : Service() {
   @Volatile private var e2eSessionId: String? = null
   @Volatile private var e2ePeerPub: String? = null
   @Volatile private var e2eKeyPair: java.security.KeyPair? = null
+  @Volatile private var e2eBinary = false
   private var frameSequence = 0L
+
+  // Adaptive streaming + stats (see updateAdaptive / streamStats).
+  @Volatile private var adaptiveFps = 0 // 0 = use targetFps
+  @Volatile private var adaptiveQuality = 0 // 0 = use jpegQuality
+  private var statFramesSent = 0L
+  private var statFramesDropped = 0L
+  private var statDupSkipped = 0L
+  private var statBytesSent = 0L
+  private var statEncodeMsTotal = 0L
+  private var lastSentHash = 0L
+  private var lastSentAtMs = 0L
+  private var reusableBitmap: Bitmap? = null
+  private val reusableOutput = ByteArrayOutputStream()
 
   private val audioRunnable = object : Runnable {
     override fun run() {
@@ -349,16 +364,70 @@ class ScreenCaptureService : Service() {
     e2eSessionId = null
     e2ePeerPub = null
     e2eKeyPair = null
+    e2eBinary = false
+  }
+
+  fun streamStats(): Map<String, Any?> = mapOf(
+    "framesSent" to statFramesSent,
+    "framesDropped" to statFramesDropped,
+    "dupSkipped" to statDupSkipped,
+    "bytesSent" to statBytesSent,
+    "encodeMsAvg" to if (statFramesSent > 0) statEncodeMsTotal / statFramesSent else 0L,
+    "fps" to (adaptiveFps.takeIf { it > 0 } ?: targetFps),
+    "quality" to (adaptiveQuality.takeIf { it > 0 } ?: jpegQuality),
+    "queueBytes" to (socket?.queueSize() ?: 0L),
+  )
+
+  /** Local adaptive loop: step quality/fps down under socket pressure, back up when clear. */
+  private fun updateAdaptive(queueBytes: Long) {
+    when {
+      queueBytes > 1_000_000L -> { adaptiveFps = minOf(targetFps, 3); adaptiveQuality = minOf(jpegQuality, 45) }
+      queueBytes > 512_000L -> { adaptiveFps = minOf(targetFps, 5); adaptiveQuality = minOf(jpegQuality, 55) }
+      queueBytes > 128_000L -> { adaptiveFps = targetFps; adaptiveQuality = minOf(jpegQuality, 62) }
+      else -> { adaptiveFps = 0; adaptiveQuality = 0 }
+    }
+  }
+
+  /** Binary v2 framing: [kind u8][headerLen u16be][header JSON][ciphertext]. */
+  private fun binaryPacket(kind: Int, header: JSONObject, cipher: ByteArray): ByteArray {
+    val headerBytes = header.toString().toByteArray(Charsets.UTF_8)
+    require(headerBytes.size <= 0xFFFF)
+    val out = ByteArray(3 + headerBytes.size + cipher.size)
+    out[0] = kind.toByte()
+    out[1] = (headerBytes.size ushr 8).toByte()
+    out[2] = headerBytes.size.toByte()
+    System.arraycopy(headerBytes, 0, out, 3, headerBytes.size)
+    System.arraycopy(cipher, 0, out, 3 + headerBytes.size, cipher.size)
+    return out
+  }
+
+  private fun frameHash(plane: android.media.Image.Plane, width: Int, height: Int): Long {
+    val buf = plane.buffer.duplicate()
+    buf.rewind()
+    var hash = -3750763034362895579L // FNV offset basis
+    hash = hash xor (width.toLong() shl 32 or height.toLong())
+    val total = buf.remaining()
+    if (total <= 0) return hash
+    val step = maxOf(1, total / 1024)
+    var i = 0
+    while (i < total) {
+      hash = hash xor (buf.get(i).toLong() and 0xFF)
+      hash *= 1099511628211L // FNV prime
+      i += step
+    }
+    return hash
   }
 
   private fun handleE2EHello(webSocket: WebSocket, msg: JSONObject) {
     val sessionId = msg.optString("sessionId").takeIf { it.isNotBlank() && it.length <= 128 } ?: return
     val peerPub = msg.optString("pub").takeIf { it.isNotBlank() && it.length <= 256 } ?: return
+    val wantBinary = msg.optBoolean("bin", false)
     try {
       // Idempotent hello: a repeat of the current session+peer re-acks with
       // the EXISTING keypair instead of rotating the epoch under the viewer.
       val existingPair = e2eKeyPair
       if (e2eKey != null && e2eSessionId == sessionId && e2ePeerPub == peerPub && existingPair != null) {
+        e2eBinary = wantBinary
         webSocket.send(
           JSONObject()
             .put("t", "e2e_ack")
@@ -375,9 +444,12 @@ class ScreenCaptureService : Service() {
       val derived = ScreenCrypto.deriveKey(shared, sessionId)
       e2eKeyPair = keyPair
       e2ePeerPub = peerPub
+      e2eBinary = wantBinary
       e2eKey = derived
       e2eSessionId = sessionId
       frameSequence = 0L
+      lastSentHash = 0L
+      lastSentAtMs = 0L
       webSocket.send(
         JSONObject()
           .put("t", "e2e_ack")
@@ -394,34 +466,59 @@ class ScreenCaptureService : Service() {
 
   private fun sendAudio(bytes: ByteArray) {
     val current = socket ?: return
-    if (current.queueSize() > MAX_QUEUED_BYTES) return
+    if (current.queueSize() > MAX_QUEUED_BYTES) { statFramesDropped++; return }
     val seq = audioSequence++
     val key = e2eKey
     val sid = e2eSessionId
+    if (key != null && sid != null) {
+      try {
+        val enc = ScreenCrypto.encrypt(key, ScreenCrypto.aad("audio", sid, seq), bytes)
+        if (e2eBinary) {
+          val header = JSONObject()
+            .put("sessionId", sid)
+            .put("seq", seq)
+            .put("enc", "aes-gcm-p256")
+            .put("sampleRate", AUDIO_SAMPLE_RATE)
+            .put("channels", AUDIO_CHANNELS)
+            .put("at", System.currentTimeMillis())
+            .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
+          val packet = binaryPacket(2, header, enc.data)
+          current.send(packet.toByteString())
+          statBytesSent += packet.size
+        } else {
+          val payload = JSONObject()
+            .put("t", "audio_enc")
+            .put("sessionId", sid)
+            .put("enc", "aes-gcm-p256")
+            .put("sampleRate", AUDIO_SAMPLE_RATE)
+            .put("channels", AUDIO_CHANNELS)
+            .put("encoding", "pcm16")
+            .put("seq", seq)
+            .put("at", System.currentTimeMillis())
+            .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
+            .put("data", Base64.encodeToString(enc.data, Base64.NO_WRAP))
+            .toString()
+          statBytesSent += payload.length
+          current.send(payload)
+        }
+      } catch (_: Exception) {
+        return // In E2E mode a failed encryption drops the chunk; never plaintext.
+      }
+      updateAdaptive(current.queueSize())
+      return
+    }
     val payload = JSONObject()
+      .put("t", "audio")
       .put("sampleRate", AUDIO_SAMPLE_RATE)
       .put("channels", AUDIO_CHANNELS)
       .put("encoding", "pcm16")
       .put("seq", seq)
       .put("at", System.currentTimeMillis())
-    if (key != null && sid != null) {
-      try {
-        val enc = ScreenCrypto.encrypt(key, ScreenCrypto.aad("audio", sid, seq), bytes)
-        payload
-          .put("t", "audio_enc")
-          .put("sessionId", sid)
-          .put("enc", "aes-gcm-p256")
-          .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
-          .put("data", Base64.encodeToString(enc.data, Base64.NO_WRAP))
-      } catch (_: Exception) {
-        return // In E2E mode a failed encryption drops the chunk; never plaintext.
-      }
-    } else {
-      payload
-        .put("t", "audio")
-        .put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
-    }
-    current.send(payload.toString())
+      .put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+      .toString()
+    statBytesSent += payload.length
+    current.send(payload)
+    updateAdaptive(current.queueSize())
   }
 
   private fun cleanupAudio() {
@@ -454,7 +551,8 @@ class ScreenCaptureService : Service() {
 
     try {
       val now = SystemClock.elapsedRealtime()
-      val minInterval = 1000L / targetFps.coerceAtLeast(1)
+      val fpsNow = adaptiveFps.takeIf { it > 0 } ?: targetFps
+      val minInterval = 1000L / fpsNow.coerceAtLeast(1)
       if (now - lastFrameAt < minInterval) return
       lastFrameAt = now
 
@@ -463,12 +561,21 @@ class ScreenCaptureService : Service() {
       val height = captureHeight
       if (width <= 0 || height <= 0) return
 
+      // Duplicate-frame skip: unchanged screens (clock/idle) cost ~nothing.
+      val hash = frameHash(plane, width, height)
+      if (hash == lastSentHash && now - lastSentAtMs < 1000L) {
+        statDupSkipped++
+        return
+      }
+
       val rowPadding = plane.rowStride - plane.pixelStride * width
-      val bitmap = Bitmap.createBitmap(
-        width + rowPadding / plane.pixelStride,
-        height,
-        Bitmap.Config.ARGB_8888
-      )
+      val fullW = width + rowPadding / plane.pixelStride
+      var bitmap = reusableBitmap
+      if (bitmap == null || bitmap.width != fullW || bitmap.height != height || bitmap.isRecycled) {
+        bitmap?.recycle()
+        bitmap = Bitmap.createBitmap(fullW, height, Bitmap.Config.ARGB_8888)
+        reusableBitmap = bitmap
+      }
       bitmap.copyPixelsFromBuffer(plane.buffer)
       val cropped = if (rowPadding == 0) {
         bitmap
@@ -476,12 +583,17 @@ class ScreenCaptureService : Service() {
         Bitmap.createBitmap(bitmap, 0, 0, width, height)
       }
 
-      val output = ByteArrayOutputStream()
-      cropped.compress(Bitmap.CompressFormat.JPEG, jpegQuality, output)
+      val encodeStart = SystemClock.elapsedRealtime()
+      reusableOutput.reset()
+      val qualityNow = adaptiveQuality.takeIf { it > 0 } ?: jpegQuality
+      cropped.compress(Bitmap.CompressFormat.JPEG, qualityNow, reusableOutput)
+      statEncodeMsTotal += SystemClock.elapsedRealtime() - encodeStart
       if (cropped !== bitmap) cropped.recycle()
-      bitmap.recycle()
+      // Note: reusableBitmap is kept for the next frame (recycled in cleanup).
 
-      sendFrame(output.toByteArray(), width, height)
+      lastSentHash = hash
+      lastSentAtMs = now
+      sendFrame(reusableOutput.toByteArray(), width, height)
     } catch (_: Exception) {
       // Skip a bad frame rather than killing the capture session.
     } finally {
@@ -491,28 +603,45 @@ class ScreenCaptureService : Service() {
 
   private fun sendFrame(bytes: ByteArray, width: Int, height: Int) {
     val current = socket ?: return
-    if (current.queueSize() > MAX_QUEUED_BYTES) return
+    if (current.queueSize() > MAX_QUEUED_BYTES) { statFramesDropped++; return }
     val key = e2eKey
     val sid = e2eSessionId
     if (key != null && sid != null) {
       val seq = frameSequence++
       try {
         val enc = ScreenCrypto.encrypt(key, ScreenCrypto.aad("frame", sid, seq), bytes)
-        val payload = JSONObject()
-          .put("t", "frame_enc")
-          .put("sessionId", sid)
-          .put("seq", seq)
-          .put("enc", "aes-gcm-p256")
-          .put("width", width)
-          .put("height", height)
-          .put("at", System.currentTimeMillis())
-          .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
-          .put("data", Base64.encodeToString(enc.data, Base64.NO_WRAP))
-          .toString()
-        current.send(payload)
+        if (e2eBinary) {
+          val header = JSONObject()
+            .put("sessionId", sid)
+            .put("seq", seq)
+            .put("enc", "aes-gcm-p256")
+            .put("width", width)
+            .put("height", height)
+            .put("at", System.currentTimeMillis())
+            .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
+          val packet = binaryPacket(1, header, enc.data)
+          current.send(packet.toByteString())
+          statBytesSent += packet.size
+        } else {
+          val payload = JSONObject()
+            .put("t", "frame_enc")
+            .put("sessionId", sid)
+            .put("seq", seq)
+            .put("enc", "aes-gcm-p256")
+            .put("width", width)
+            .put("height", height)
+            .put("at", System.currentTimeMillis())
+            .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
+            .put("data", Base64.encodeToString(enc.data, Base64.NO_WRAP))
+            .toString()
+          statBytesSent += payload.length
+          current.send(payload)
+        }
+        statFramesSent++
       } catch (_: Exception) {
         // In E2E mode a failed encryption drops the frame; never plaintext.
       }
+      updateAdaptive(current.queueSize())
       return
     }
     val payload = JSONObject()
@@ -522,7 +651,10 @@ class ScreenCaptureService : Service() {
       .put("at", System.currentTimeMillis())
       .put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
       .toString()
+    statBytesSent += payload.length
+    statFramesSent++
     current.send(payload)
+    updateAdaptive(current.queueSize())
   }
 
   private fun openSocket() {
@@ -626,6 +758,8 @@ class ScreenCaptureService : Service() {
     running = false
     instance = null
     clearE2E()
+    reusableBitmap?.recycle()
+    reusableBitmap = null
     cleanupAudio()
     socket?.close(1000, "capture stopped")
     socket = null

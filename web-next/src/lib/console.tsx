@@ -170,6 +170,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     wsRef.current = ws;
+    ws.binaryType = 'arraybuffer';
     ws.onopen = () => setConnected(true);
     ws.onclose = () => {
       setConnected(false);
@@ -178,7 +179,11 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     ws.onerror = () => setConnected(false);
     ws.onmessage = (e) => {
       let msg: any;
-      try { msg = JSON.parse(e.data); } catch { return; }
+      if (e.data instanceof ArrayBuffer) {
+        msg = { t: '__binary', buf: new Uint8Array(e.data) };
+      } else {
+        try { msg = JSON.parse(e.data); } catch { return; }
+      }
       for (const fn of listenersRef.current) {
         try { fn(msg); } catch { /* ignore listener errors */ }
       }

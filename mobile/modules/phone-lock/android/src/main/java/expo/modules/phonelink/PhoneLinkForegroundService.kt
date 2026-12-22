@@ -573,7 +573,8 @@ class PhoneLinkForegroundService : Service() {
       "fps" to ScreenCaptureService.targetFps,
       "quality" to ScreenCaptureService.jpegQuality,
       "audio" to ScreenCaptureService.audioStatus(),
-      "accessibility" to PhoneLinkAccessibilityService.isActive()
+      "accessibility" to PhoneLinkAccessibilityService.isActive(),
+      "streamStats" to ScreenCaptureService.instance?.streamStats()
     )
     "screen_stop" -> {
       startService(Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
