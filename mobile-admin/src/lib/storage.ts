@@ -2,6 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
+/** Fixed production server — customers never type a URL. */
+export const DEFAULT_SERVER_URL = 'https://phonelink.fikashop.app';
+
 export type StoredSession = {
   serverUrl: string;
   adminToken: string | null;
