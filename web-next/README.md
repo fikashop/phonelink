@@ -61,7 +61,7 @@ cd web-next && PORT=4173 HOSTNAME=127.0.0.1 npm start
 
 # terminal 2 — backend with console proxy
 cd backend && PHONELINK_WEB_PROXY=http://127.0.0.1:4173 node server.js
-# systemd: phonelink-backend.service + phonelink-web.service (see ../deploy/systemd/)
+# PM2: ecosystem.config.cjs at the repo root (see ../deploy/VPS_DEPLOY.md)
 ```
 
 If the console process is stopped, the backend falls back to serving the

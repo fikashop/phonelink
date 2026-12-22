@@ -269,18 +269,17 @@ phonelink mkdir <name> | rm <path> | mv <path> <new-name>
 
 Global flags are `--host`, `--port`/`-p`, `--timeout`/`-t`, `--json`, `--device`/`-d`, `--token`, `--email`, `--password`, `--tls` and `--help`. Run `phonelink help` for the current authoritative list. See `backend/CLI.md` for details.
 
-## Deploy on an Ubuntu home server
+## Deploy on a VPS (Caddy + PM2)
 
-Use `deploy/README.md` for the full guide. In short:
+Use `deploy/VPS_DEPLOY.md` for the full runbook. In short:
 
-1. Install Node.js 22.5+ and Caddy (nginx works too; see `deploy/nginx/`).
-2. Copy `backend/` and `web/` to `/opt/phonelink/`.
-3. Copy `deploy/systemd/phonelink-backend.service` to `/etc/systemd/system/`.
-4. Copy `deploy/backend.env.example` to `/etc/phonelink/backend.env`, set the server hostname, database path, JWT secret and Top Admin password.
-5. Copy `deploy/caddy/Caddyfile.example` to `/etc/caddy/Caddyfile` and set your hostname; Caddy handles TLS automatically.
-6. Enable the service and Caddy, then open ports `80` and `443` (keep `7842` closed).
+1. Clone the repo on the VPS, install Node.js 22.5+, `npm ci` in `backend/` and build `web-next/`.
+2. Copy `.env.example` to `.env` at the project root and fill in the secrets (JWT secret, Top Admin password); the database is auto-created on first start.
+3. Start both processes with PM2: `pm2 start ecosystem.config.cjs && pm2 save` (backend on loopback `7842`, console on loopback `4173`).
+4. Append the `phonelink.fikashop.app` site from `deploy/caddy/Caddyfile.example` to the existing `/etc/caddy/Caddyfile`, validate, and reload Caddy (it terminates TLS and proxies `/` to the console and `/api/`, `/ws/*` to the backend).
+5. Open ports `80` and `443` only (keep `7842`/`4173` closed).
 
-With this setup the backend listens on `127.0.0.1:7842`, Caddy serves `web/` and proxies `/api/`, `/ws/admin`, `/ws/device`, `/ws/screen` and `/ws/pairing` (plus the legacy `/dashboard`, `/phone`, `/screen` routes) on one hostname, and the phone/browser use only ports `80`/`443`.
+Production entry point: `https://phonelink.fikashop.app`.
 
 ## Device Owner / Admin setup
 
@@ -456,7 +455,7 @@ Playback audio capture is Android 10+ only. It captures media/game/unknown-usage
 ## Security limitations (important)
 
 - Traffic is plain WebSocket (`ws://`) by default. For remote access use TLS (`wss://`) through a reverse proxy or a trusted VPN (Tailscale/WireGuard). The Android client upgrades to `wss://` automatically when given an `https://` server URL.
-- Do not expose the relay directly to the internet without TLS termination (see `deploy/caddy/Caddyfile.example`, or `deploy/nginx/phonelink.conf`).
+- Do not expose the relay directly to the internet without TLS termination (see `deploy/caddy/Caddyfile.example`).
 - Open registration is enabled by default. Set `PHONELINK_ALLOW_REGISTER=0` on public deployments and create admin accounts deliberately.
 - Use a strong `PHONELINK_TOP_ADMIN_PASSWORD` and `PHONELINK_JWT_SECRET`; the JWT secret is generated automatically under `backend/data/` when unset.
 - Per-IP rate limits apply to login, registration and pairing. A command rate-limit setting exists but is not yet enforced.

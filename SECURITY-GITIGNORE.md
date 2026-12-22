@@ -51,13 +51,13 @@ This document lists what is **NOT** being pushed to GitHub to protect sensitive 
 
 ### Documentation
 - `README.md`, `AGENTS.md`, `CLI.md`
-- `deploy/README.md` - Deployment guide
+- `deploy/VPS_DEPLOY.md` - Deployment guide
 - `LICENSE`
 
 ### Infrastructure
 - `deploy/caddy/` - Caddy configuration and deployment guide
-- `deploy/nginx/` - Nginx configuration template
-- `deploy/systemd/` - Systemd service template
+- `deploy/VPS_DEPLOY.md` - PM2 + Caddy VPS deployment runbook
+- `.env.example` / `ecosystem.config.cjs` - root config template + PM2 processes (real `.env` stays git-ignored)
 
 ### Assets
 - `mobile/assets/` - App images and icons
