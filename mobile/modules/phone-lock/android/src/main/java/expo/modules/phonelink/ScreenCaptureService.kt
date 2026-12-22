@@ -468,11 +468,13 @@ class ScreenCaptureService : Service() {
   private var pendingH264Config: ByteArray? = null
 
   private fun sendH264Config(configBytes: ByteArray) {
+    // Always retain the latest config: a later E2E session needs it resent
+    // on handshake (the original emission went to the previous viewer).
+    pendingH264Config = configBytes
     val current = socket ?: return
     val key = e2eKey
     val sid = e2eSessionId
     if (key == null || sid == null) {
-      pendingH264Config = configBytes
       return
     }
     try {
@@ -657,6 +659,7 @@ class ScreenCaptureService : Service() {
             .put("enc", "aes-gcm-p256")
             .toString()
         )
+        pendingH264Config?.let { sendH264Config(it) }
         return
       }
       val keyPair = ScreenCrypto.generateKeyPair()
@@ -672,7 +675,6 @@ class ScreenCaptureService : Service() {
       lastSentHash = 0L
       lastSentAtMs = 0L
       pendingH264Config?.let { cfg ->
-        pendingH264Config = null
         sendH264Config(cfg)
       }
       webSocket.send(
