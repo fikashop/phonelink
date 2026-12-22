@@ -56,6 +56,23 @@ function buildAvcC(sps: Uint8Array, pps: Uint8Array): Uint8Array {
   return out;
 }
 
+/** Annex-B (start-code) NAL units -> AVCC (length-prefixed) sample payload. */
+function annexbToAvcc(bytes: Uint8Array): Uint8Array {
+  const units = parseNals(bytes).filter((n) => n.type !== 7 && n.type !== 8 && n.type !== 9);
+  const total = units.reduce((sum, n) => sum + 4 + n.data.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const unit of units) {
+    out[offset] = (unit.data.length >> 24) & 0xff;
+    out[offset + 1] = (unit.data.length >> 16) & 0xff;
+    out[offset + 2] = (unit.data.length >> 8) & 0xff;
+    out[offset + 3] = unit.data.length & 0xff;
+    out.set(unit.data, offset + 4);
+    offset += 4 + unit.data.length;
+  }
+  return out;
+}
+
 function codecStringFromSps(sps: Uint8Array): string {
   const hex = (b: number) => b.toString(16).padStart(2, '0');
   return `avc1.${hex(sps[1] ?? 0x42)}${hex(sps[2] ?? 0)}${hex(sps[3] ?? 0x1f)}`;
@@ -204,11 +221,13 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           if (header.h264 === true) {
             noteFrame(plain.byteLength);
             if (!ensureDecoder(header, plain)) return; // waiting for SPS/PPS or keyframe setup
+            const avcc = annexbToAvcc(plain);
+            if (!avcc.length) return;
             try {
               decoderRef.current?.decode(new EncodedVideoChunk({
                 type: header.key === true ? 'key' : 'delta',
                 timestamp: Math.round(performance.now() * 1000),
-                data: plain as BufferSource,
+                data: avcc as BufferSource,
               }));
             } catch {
               setStatus('H.264 decode failed — waiting for next keyframe');
@@ -274,8 +293,8 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         }
         frame.close();
       },
-      error: () => {
-        setStatus('H.264 decoder error — waiting for next keyframe');
+      error: (err) => {
+        setStatus(`H.264 decoder error (${err.message || 'decode failed'}) — waiting for next keyframe`);
         try { decoderRef.current?.close(); } catch { /* ignore */ }
         decoderRef.current = null;
         decoderKeyRef.current = null;
