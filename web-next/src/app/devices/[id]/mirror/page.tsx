@@ -8,19 +8,23 @@ interface NalUnit { type: number; data: Uint8Array; }
 
 function parseNals(bytes: Uint8Array): NalUnit[] {
   const units: NalUnit[] = [];
-  const starts: number[] = [];
-  for (let i = 0; i + 3 < bytes.length; i += 1) {
-    if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1) starts.push(i);
-    else if (i + 4 < bytes.length && bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 0 && bytes[i + 3] === 1) {
-      starts.push(i);
+  const starts: { index: number; length: number }[] = [];
+  let i = 0;
+  while (i + 3 < bytes.length) {
+    if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 0 && bytes[i + 3] === 1) {
+      starts.push({ index: i, length: 4 });
+      i += 4;
+    } else if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1) {
+      starts.push({ index: i, length: 3 });
+      i += 3;
+    } else {
       i += 1;
     }
   }
   for (let s = 0; s < starts.length; s += 1) {
-    const start = starts[s];
-    const scLen = bytes[start + 2] === 1 ? 3 : 4;
-    const end = s + 1 < starts.length ? starts[s + 1] : bytes.length;
-    const data = bytes.subarray(start + scLen, end);
+    const { index, length } = starts[s];
+    const end = s + 1 < starts.length ? starts[s + 1].index : bytes.length;
+    const data = bytes.subarray(index + length, end);
     if (data.length) units.push({ type: data[0] & 0x1f, data });
   }
   return units;
