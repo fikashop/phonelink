@@ -37,7 +37,8 @@ function extractSpsPps(bytes: Uint8Array): { sps?: Uint8Array; pps?: Uint8Array 
 }
 
 function buildAvcC(sps: Uint8Array, pps: Uint8Array): Uint8Array {
-  const out = new Uint8Array(7 + sps.length + 3 + pps.length);
+  // avcC layout: 8-byte header (incl. SPS length) + SPS + 3-byte PPS header + PPS.
+  const out = new Uint8Array(8 + sps.length + 3 + pps.length);
   out[0] = 1;
   out[1] = sps[1] ?? 0x42;
   out[2] = sps[2] ?? 0;
@@ -280,13 +281,19 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         decoderKeyRef.current = null;
       },
     });
-    decoder.configure({
-      codec: codecStringFromSps(sps),
-      description: buildAvcC(sps, pps) as BufferSource,
-      codedWidth: width,
-      codedHeight: height,
-      optimizeForLatency: true,
-    });
+    try {
+      decoder.configure({
+        codec: codecStringFromSps(sps),
+        description: buildAvcC(sps, pps) as BufferSource,
+        codedWidth: width,
+        codedHeight: height,
+        optimizeForLatency: true,
+      });
+    } catch (err) {
+      setStatus(`H.264 decoder setup failed: ${err instanceof Error ? err.message : String(err)}`);
+      try { decoder.close(); } catch { /* ignore */ }
+      return false;
+    }
     decoderRef.current = decoder;
     decoderKeyRef.current = key;
     h264ActiveRef.current = true;
