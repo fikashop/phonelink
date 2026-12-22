@@ -4,6 +4,9 @@ import { Platform } from 'react-native';
 
 export type AppRole = 'client' | 'admin';
 
+/** Fixed production server — customers never type a URL. */
+export const DEFAULT_SERVER_URL = 'https://phonelink.fikashop.app';
+
 export type StoredSession = {
   role: AppRole | null;
   serverUrl: string;

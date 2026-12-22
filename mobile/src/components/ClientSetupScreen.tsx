@@ -11,7 +11,7 @@ import { api } from '@/lib/api';
 import { buildDeviceMeta } from '@/lib/deviceMeta';
 import { readNativeGrants, requestLocationPermissions, getClientConfig } from '@/lib/link';
 import { useSession } from '@/lib/session';
-import { httpToWsUrl, savePendingPairing, clearPendingPairing, normalizeServerUrl } from '@/lib/storage';
+import { DEFAULT_SERVER_URL, httpToWsUrl, savePendingPairing, clearPendingPairing } from '@/lib/storage';
 import PhoneLink, { type GrantsStatus } from '@/native/phonelink';
 
 function PermRow({
@@ -164,7 +164,7 @@ export function ClientSetupScreen() {
     setLinkingInvite(true);
     setError(null);
 
-    let targetServer = session.serverUrl;
+    const targetServer = DEFAULT_SERVER_URL;
     let inviteToken = result.data.trim();
     try {
       const parsed = JSON.parse(result.data) as {
@@ -174,9 +174,6 @@ export function ClientSetupScreen() {
       };
       if (parsed.type === 'phonelink-admin-invite' && parsed.inviteToken) {
         inviteToken = parsed.inviteToken.trim();
-        if (parsed.serverUrl) {
-          targetServer = normalizeServerUrl(parsed.serverUrl);
-        }
       }
     } catch {
       // Fallback: treat raw QR payload as inviteToken for current serverUrl
