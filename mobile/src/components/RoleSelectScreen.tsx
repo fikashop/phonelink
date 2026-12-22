@@ -95,14 +95,6 @@ export function RoleSelectScreen() {
             Register this phone as a managed client.
           </ThemedText>
 
-          <ThemedView type="backgroundElement" style={styles.card}>
-            <ThemedText type="smallBold">Server</ThemedText>
-            <ThemedText style={styles.serverValue}>{DEFAULT_SERVER_URL}</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              Automatic secure connection — no setup needed.
-            </ThemedText>
-          </ThemedView>
-
           {error ? (
             <ThemedView style={styles.errBox}>
               <ThemedText style={styles.errText}>{error}</ThemedText>
@@ -164,16 +156,6 @@ const styles = StyleSheet.create({
   scroll: {
     padding: Spacing.four,
     gap: Spacing.three,
-  },
-  card: {
-    borderRadius: Spacing.three,
-    padding: Spacing.three,
-    gap: Spacing.two,
-  },
-  serverValue: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#3c87f7',
   },
   roleCard: {
     borderRadius: Spacing.three,
