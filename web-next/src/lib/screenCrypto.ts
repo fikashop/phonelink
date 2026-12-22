@@ -9,6 +9,7 @@ export interface E2eSession {
   sessionId: string;
   keyPair: CryptoKeyPair;
   pubB64: string;
+  phonePubB64: string | null;
   aesKey: CryptoKey | null;
   lastSeq: number;
 }
@@ -42,6 +43,7 @@ export async function createE2eSession(): Promise<E2eSession> {
     sessionId,
     keyPair,
     pubB64: bytesToB64Url(rawPub),
+    phonePubB64: null,
     aesKey: null,
     lastSeq: -1,
   };

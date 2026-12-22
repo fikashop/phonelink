@@ -71,7 +71,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     sendRaw({ t: 'screen_e2e_hello', deviceId: id, sessionId: sess.sessionId, pub: sess.pubB64 });
   }, [id, sendRaw]);
 
-  const ensureE2E = useCallback(async (force = false) => {
+  const ensureE2E = useCallback(async () => {
     if (!e2eRef.current) {
       e2eRef.current = await createE2eSession();
       e2eStartedAtRef.current = Date.now();
@@ -87,7 +87,9 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       }, 1200);
     }
     const sess = e2eRef.current;
-    if (!sess.aesKey || force) sendHello();
+    // Never re-hello a negotiated session: the phone rotates its keypair on
+    // every fresh hello, which would strand this browser on the old key.
+    if (!sess.aesKey) sendHello();
   }, [sendHello]);
 
   const handleEncryptedFrame = useCallback((msg: any) => {
@@ -113,10 +115,15 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       if (msg.deviceId && msg.deviceId !== id) return;
       if (msg.t === 'screen_e2e_ack') {
         const sess = e2eRef.current;
-        if (!sess || msg.sessionId !== sess.sessionId || sess.aesKey) return;
+        if (!sess || msg.sessionId !== sess.sessionId) return;
+        const phonePub = String(msg.pub || '');
+        if (sess.aesKey && sess.phonePubB64 === phonePub) return; // duplicate ack, same key epoch
         decryptChainRef.current = decryptChainRef.current.then(async () => {
           try {
-            sess.aesKey = await deriveSessionKey(sess, String(msg.pub || ''));
+            sess.aesKey = await deriveSessionKey(sess, phonePub);
+            sess.phonePubB64 = phonePub;
+            sess.lastSeq = -1;
+            if (helloRetryRef.current) { clearInterval(helloRetryRef.current); helloRetryRef.current = null; }
             setE2eState('encrypted');
             setStatus('encrypted stream negotiated — waiting for first frame');
           } catch {
@@ -222,7 +229,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   }, [id, runCommand]);
 
   const startMirror = async () => {
-    await ensureE2E(true);
+    await ensureE2E();
     const data = await runCommand(id, 'screen_start', { width: resolution, fps, quality, audio }, { silent: true });
     if (!data) return;
     sendRaw({ t: 'subscribe_screen', deviceId: id });

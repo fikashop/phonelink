@@ -388,10 +388,19 @@ async function main() {
     check('admin receives subscribed device screen frame', admin1Msgs.some((m) => m.t === 'screen_frame' && m.deviceId === claim1.body.device.id));
 
     // Fake phone speaks the real E2E protocol: ECDH ack + AES-GCM frame.
+    // Like the fixed client, a repeat hello for the same session+peer
+    // re-acks with the SAME keypair instead of rotating the epoch.
+    let fakeE2e = null;
     screenWs.on('message', async (raw) => {
       let m;
       try { m = JSON.parse(raw.toString()); } catch { return; }
       if (m.t !== 'e2e_hello') return;
+      if (fakeE2e && fakeE2e.sessionId === m.sessionId && fakeE2e.peerPub === m.pub) {
+        screenWs.send(JSON.stringify({
+          t: 'e2e_ack', sessionId: m.sessionId, pub: fakeE2e.pubB64, enc: 'aes-gcm-p256',
+        }));
+        return;
+      }
       try {
         const subtle = nodeCrypto.webcrypto.subtle;
         const kp = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
@@ -406,8 +415,9 @@ async function main() {
           hkdfKey, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt'],
         );
         const keyBytes = Buffer.from(await subtle.exportKey('raw', aesKey));
+        fakeE2e = { sessionId: m.sessionId, peerPub: m.pub, pubB64: pubRaw.toString('base64url') };
         screenWs.send(JSON.stringify({
-          t: 'e2e_ack', sessionId: m.sessionId, pub: pubRaw.toString('base64url'), enc: 'aes-gcm-p256',
+          t: 'e2e_ack', sessionId: m.sessionId, pub: fakeE2e.pubB64, enc: 'aes-gcm-p256',
         }));
         const iv = nodeCrypto.randomBytes(12);
         const cipher = nodeCrypto.createCipheriv('aes-256-gcm', keyBytes, iv);
@@ -439,14 +449,22 @@ async function main() {
     check('e2e hello forwarded to phone screen socket',
       screenMsgs.some((m) => m.t === 'e2e_hello' && m.sessionId === 'e2e-test-session' && m.deviceId === claim1.body.device.id));
 
-    screenWs.send(JSON.stringify({
-      t: 'e2e_ack',
-      sessionId: 'e2e-test-session',
-      pub: 'BphonefakejawknpubkeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-      enc: 'aes-gcm-p256',
-    }));
+    // The mock phone (registered above) answers hellos itself; this manual
+    // ack is superseded by the mock's ack in the assertions below.
     await wait(250);
     check('admin receives e2e ack', admin1Msgs.some((m) => m.t === 'screen_e2e_ack' && m.sessionId === 'e2e-test-session'));
+
+    const firstAckPub = admin1Msgs.find((m) => m.t === 'screen_e2e_ack')?.pub;
+    admin1Ws.send(JSON.stringify({
+      t: 'screen_e2e_hello',
+      deviceId: claim1.body.device.id,
+      sessionId: 'e2e-test-session',
+      pub: generatorPub,
+    }));
+    await wait(250);
+    const acks = admin1Msgs.filter((m) => m.t === 'screen_e2e_ack' && m.sessionId === 'e2e-test-session');
+    check('duplicate hello re-acks with the same phone key (idempotent)',
+      acks.length >= 2 && acks.every((a) => a.pub === firstAckPub));
 
     const cipherB64 = Buffer.from('ciphertext-not-a-jpeg-0123456789').toString('base64');
     screenWs.send(JSON.stringify({

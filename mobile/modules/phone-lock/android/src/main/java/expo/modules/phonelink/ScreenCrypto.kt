@@ -68,7 +68,13 @@ object ScreenCrypto {
     val agreement = KeyAgreement.getInstance("ECDH")
     agreement.init(privateKey)
     agreement.doPhase(peerPublic, true)
-    return agreement.generateSecret()
+    val secret = agreement.generateSecret()
+    // SunEC may return the X coordinate without leading zeros; WebCrypto's
+    // deriveBits(256) always returns 32 bytes. Left-pad to match exactly.
+    if (secret.size >= 32) return secret.copyOf(32)
+    val padded = ByteArray(32)
+    System.arraycopy(secret, 0, padded, 32 - secret.size, secret.size)
+    return padded
   }
 
   /** HKDF-SHA256 (RFC 5869): salt = SHA-256(sessionId), info = protocol label. */

@@ -131,6 +131,8 @@ class ScreenCaptureService : Service() {
   // in plaintext. Cleared when the screen socket drops.
   @Volatile private var e2eKey: SecretKeySpec? = null
   @Volatile private var e2eSessionId: String? = null
+  @Volatile private var e2ePeerPub: String? = null
+  @Volatile private var e2eKeyPair: java.security.KeyPair? = null
   private var frameSequence = 0L
 
   private val audioRunnable = object : Runnable {
@@ -345,16 +347,34 @@ class ScreenCaptureService : Service() {
   private fun clearE2E() {
     e2eKey = null
     e2eSessionId = null
+    e2ePeerPub = null
+    e2eKeyPair = null
   }
 
   private fun handleE2EHello(webSocket: WebSocket, msg: JSONObject) {
     val sessionId = msg.optString("sessionId").takeIf { it.isNotBlank() && it.length <= 128 } ?: return
     val peerPub = msg.optString("pub").takeIf { it.isNotBlank() && it.length <= 256 } ?: return
     try {
+      // Idempotent hello: a repeat of the current session+peer re-acks with
+      // the EXISTING keypair instead of rotating the epoch under the viewer.
+      val existingPair = e2eKeyPair
+      if (e2eKey != null && e2eSessionId == sessionId && e2ePeerPub == peerPub && existingPair != null) {
+        webSocket.send(
+          JSONObject()
+            .put("t", "e2e_ack")
+            .put("sessionId", sessionId)
+            .put("pub", ScreenCrypto.encodePublicKey(existingPair.public))
+            .put("enc", "aes-gcm-p256")
+            .toString()
+        )
+        return
+      }
       val keyPair = ScreenCrypto.generateKeyPair()
       val peer = ScreenCrypto.decodePublicKey(peerPub)
       val shared = ScreenCrypto.agree(keyPair.private, peer)
       val derived = ScreenCrypto.deriveKey(shared, sessionId)
+      e2eKeyPair = keyPair
+      e2ePeerPub = peerPub
       e2eKey = derived
       e2eSessionId = sessionId
       frameSequence = 0L
