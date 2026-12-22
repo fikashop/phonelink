@@ -132,12 +132,16 @@ export function AdminAuthScreen() {
             <Pressable
               onPress={() => switchMode('login')}
               style={[styles.tabBtn, mode === 'login' && styles.tabActive]}>
-              <ThemedText style={styles.tabText}>Sign In</ThemedText>
+              <ThemedText style={[styles.tabText, mode === 'login' ? styles.tabTextActive : styles.tabTextInactive]}>
+                Sign In
+              </ThemedText>
             </Pressable>
             <Pressable
               onPress={() => switchMode('register')}
               style={[styles.tabBtn, mode === 'register' && styles.tabActive]}>
-              <ThemedText style={styles.tabText}>Create Account</ThemedText>
+              <ThemedText style={[styles.tabText, mode === 'register' ? styles.tabTextActive : styles.tabTextInactive]}>
+                Create Account
+              </ThemedText>
             </Pressable>
           </View>
 
@@ -252,9 +256,9 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: {
     flexGrow: 1,
-    justifyContent: 'center',
     padding: Spacing.four,
-    paddingVertical: Spacing.five,
+    paddingTop: Spacing.five + Spacing.four,
+    paddingBottom: Spacing.five,
     gap: Spacing.three,
   },
   header: { alignItems: 'center', gap: Spacing.one + 2, marginBottom: Spacing.two },
@@ -270,7 +274,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(128,128,128,0.16)',
   },
   tabActive: { backgroundColor: '#3c87f7' },
-  tabText: { color: '#ffffff', fontWeight: '700', fontSize: 15 },
+  tabText: { fontWeight: '700', fontSize: 15 },
+  tabTextActive: { color: '#ffffff' },
+  tabTextInactive: { color: '#8e8e93' },
   card: {
     borderRadius: Spacing.three + 4,
     padding: Spacing.four,
