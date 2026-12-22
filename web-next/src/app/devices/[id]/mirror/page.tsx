@@ -73,7 +73,7 @@ function normalizedPoint(img: HTMLElement, clientX: number, clientY: number) {
 
 export default function DeviceMirrorPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { sendCommand, runCommand, sendRaw, subscribe, requestScreenFrame, toast } = useConsole();
+  const { sendCommand, runCommand, sendRaw, subscribe, requestScreenFrame, toast, connected } = useConsole();
 
   const [resolution, setResolution] = useState(720);
   const [fps, setFps] = useState(8);
@@ -382,7 +382,6 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         setStatus(`screen streaming active · audio ${msg.sampleRate || 48000} Hz`);
       }
     });
-    sendRaw({ t: 'subscribe_screen', deviceId: id });
     void ensureE2E();
     return () => {
       off();
@@ -393,6 +392,16 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       if (objectUrlRef.current) { URL.revokeObjectURL(objectUrlRef.current); objectUrlRef.current = null; }
     };
   }, [id, subscribe, sendRaw, renderFrame, ensureE2E, handleEncryptedFrame, sendHello, handleBinaryPacket, closeDecoder]);
+
+  // (Re)subscribe whenever the admin socket (re)connects: a subscribe sent
+  // while the socket was still CONNECTING is dropped by sendRaw, which would
+  // otherwise leave this page unsubscribed (no acks, no frames) forever.
+  useEffect(() => {
+    if (!connected) return;
+    sendRaw({ t: 'subscribe_screen', deviceId: id });
+    const sess = e2eRef.current;
+    if (sess && !sess.aesKey) sendHello();
+  }, [connected, id, sendRaw, sendHello]);
 
   // Pointer gestures (tap/swipe/scroll) directly on the mirror canvas/img.
   useEffect(() => {

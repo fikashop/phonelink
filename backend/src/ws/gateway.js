@@ -417,10 +417,14 @@ function attachScreenSocket(ws, url) {
     // (ECDH hello/ack forwarded below); the relay only forwards ciphertext.
     if (msg.t === 'e2e_ack' && typeof msg.pub === 'string' && msg.pub.length <= 256
       && typeof msg.sessionId === 'string' && msg.sessionId.length <= 128) {
-      registry.pushLog('screen_e2e', `encrypted stream negotiated for ${devRow.alias || devRow.model || deviceId}`, {
-        deviceId,
-        adminId,
-      });
+      // Log once per epoch, not on every idempotent re-ack.
+      if (screen.e2eSessionId !== msg.sessionId) {
+        screen.e2eSessionId = msg.sessionId;
+        registry.pushLog('screen_e2e', `encrypted stream negotiated for ${devRow.alias || devRow.model || deviceId}`, {
+          deviceId,
+          adminId,
+        });
+      }
       registry.broadcastToScreenWatchers(deviceId, adminId, {
         t: 'screen_e2e_ack',
         deviceId,
@@ -638,6 +642,10 @@ function attachAdminSocket(ws, user) {
       const pub = typeof msg.pub === 'string' ? msg.pub : '';
       if (!sessionId || sessionId.length > 128 || !pub || pub.length > 256) return;
       const screen = registry.getScreenState(targetId);
+      // A hello implies screen-subscription intent: set it here too so acks
+      // reach this socket even if subscribe_screen was sent before the
+      // admin socket finished connecting and got dropped.
+      meta.subscribedScreenDeviceId = targetId;
       // A new handshake starts a fresh encrypted epoch: the previous
       // ciphertext (and any legacy plaintext) must not be served again.
       // A repeat hello for the SAME session+peer keeps the epoch (the phone

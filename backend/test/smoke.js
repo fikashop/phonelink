@@ -470,6 +470,18 @@ async function main() {
     check('duplicate hello re-acks with the same phone key (idempotent)',
       acks.length >= 2 && acks.every((a) => a.pub === firstAckPub));
 
+    // A hello from a never-subscribed admin socket (Top Admin here) must
+    // still receive the ack: hello implies subscription intent server-side.
+    topWs.send(JSON.stringify({
+      t: 'screen_e2e_hello',
+      deviceId: claim1.body.device.id,
+      sessionId: 'e2e-test-session',
+      pub: generatorPub,
+    }));
+    await wait(300);
+    check('hello implies subscription for ack delivery',
+      topMsgs.some((m) => m.t === 'screen_e2e_ack' && m.sessionId === 'e2e-test-session'));
+
     const cipherB64 = Buffer.from('ciphertext-not-a-jpeg-0123456789').toString('base64');
     screenWs.send(JSON.stringify({
       t: 'frame_enc', sessionId: 'e2e-test-session', seq: 0, enc: 'aes-gcm-p256',
