@@ -7,6 +7,16 @@ const path = require('path');
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
 const DEFAULT_DATA_DIR = path.join(ROOT_DIR, 'data');
 
+// Deployment config lives in the project-root .env (see /.env.example).
+// Real environment variables always win; loadEnvFile never overrides them.
+for (const candidate of [path.join(ROOT_DIR, '..', '.env'), path.join(ROOT_DIR, '.env')]) {
+  try {
+    process.loadEnvFile(candidate);
+  } catch {
+    // missing optional env file — fall through to process env / defaults
+  }
+}
+
 const DB_PATH = process.env.PHONELINK_DB_PATH
   ? path.resolve(process.env.PHONELINK_DB_PATH)
   : path.join(DEFAULT_DATA_DIR, 'phonelink.db');
