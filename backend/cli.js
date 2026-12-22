@@ -26,11 +26,13 @@ const C = process.stdout.isTTY
 
 const SESSION_PATH = process.env.PHONELINK_SESSION_FILE || path.join(os.homedir(), '.phonelink', 'session.json');
 
-// No hardcoded LAN host: the relay address is resolved per run, in this
-// order: --host/--port flags > PHONELINK_HOST/PHONELINK_PORT env > the
-// host/port saved in the login session > loopback default (same-PC server).
-const DEFAULT_HOST = '127.0.0.1';
-const DEFAULT_PORT = 7842;
+// The relay address is resolved per run, in this order: --host/--port
+// flags > PHONELINK_HOST/PHONELINK_PORT env > the host/port saved in the
+// login session > the production default below. Passing --host (and
+// usually --port) always overrides the default, as before.
+const DEFAULT_HOST = 'phonelink.fikashop.app';
+const DEFAULT_PORT = 7842; // fallback port for custom --host targets
+const DEFAULT_SECURE_PORT = 443; // port used with the default host
 
 function normalizeHostValue(raw) {
   let value = String(raw || '').trim();
@@ -94,16 +96,23 @@ for (let i = 0; i < argv.length; i += 1) {
   } else commandArgs.push(a);
 }
 
-// Resolve relay address: flag > env > saved session > loopback default.
+// Resolve relay address: flag > env > saved session > production default.
 {
   const saved = loadSession();
-  const rawHost = firstNonEmpty(explicitHost, process.env.PHONELINK_HOST, saved.host) || DEFAULT_HOST;
+  const configuredHost = firstNonEmpty(explicitHost, process.env.PHONELINK_HOST, saved.host);
+  const usingDefaultHost = !configuredHost;
+  const rawHost = configuredHost || DEFAULT_HOST;
   const { host, port: hostPort } = normalizeHostValue(rawHost);
   opts.host = host || DEFAULT_HOST;
   const envPort = Number(process.env.PHONELINK_PORT) || null;
   const savedPort = Number(saved.port) || null;
-  opts.port = explicitPort || envPort || hostPort || savedPort || DEFAULT_PORT;
+  opts.port = explicitPort || envPort || hostPort || savedPort
+    || (usingDefaultHost ? DEFAULT_SECURE_PORT : DEFAULT_PORT);
   if (saved.tls === true) opts.tls = true;
+  // The default production host is HTTPS-only; custom --host targets keep
+  // their previous plain-HTTP behavior unless --tls/PHONELINK_TLS is given.
+  // PHONELINK_TLS=0 explicitly opts out of TLS even for the default host.
+  if (usingDefaultHost && process.env.PHONELINK_TLS == null) opts.tls = true;
 }
 
 const oneShot = commandArgs.length > 0;
@@ -1362,11 +1371,11 @@ function printHelp() {
   console.log(`PhoneLink v2 CLI
 
   Server: resolved per run — --host/--port flag, then PHONELINK_HOST/PHONELINK_PORT,
-  then the address saved at login, then http://${DEFAULT_HOST}:${DEFAULT_PORT}
+  then the address saved at login, then https://${DEFAULT_HOST}:${DEFAULT_SECURE_PORT}
 
   Flags:
     --host <host>   relay host (or --host=<host>); overrides env/session
-    --port <port> / -p   relay port (or --port=<port>); default ${DEFAULT_PORT}
+    --port <port> / -p   relay port (or --port=<port>); default ${DEFAULT_SECURE_PORT} (production host) / ${DEFAULT_PORT} (custom --host)
     --tls           use HTTPS/WSS (saved with the login session)
     --token <jwt>   auth token (overrides saved session)
     --email <e> / --password <p>   login credentials

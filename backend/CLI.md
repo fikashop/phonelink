@@ -17,11 +17,13 @@ After install, the `phonelink` command is available everywhere.
 
 ## Server
 
-There is no hardcoded relay IP. The address is resolved per run, in this order:
-`--host`/`--port` flags → `PHONELINK_HOST`/`PHONELINK_PORT` env vars → the
-host/port saved with the login session in `~/.phonelink/session.json` →
-`127.0.0.1:7842` (relay on the same machine). So when your PC's LAN IP changes,
-log in once with the new address and later commands reuse it:
+The default relay is the production server **`https://phonelink.fikashop.app`**
+(HTTPS on port 443, no flags needed). The address is resolved per run, in this
+order: `--host`/`--port` flags → `PHONELINK_HOST`/`PHONELINK_PORT` env vars →
+the host/port saved with the login session in `~/.phonelink/session.json` →
+the production default above. Pass `--host` (and usually `--port`) to target
+any other relay exactly as before — that choice is saved at login, so when a
+server IP changes, log in once with the new address and later commands reuse it:
 
 ```bash
 phonelink --host 192.168.1.NEW login you@example.com yourpassword
@@ -157,7 +159,7 @@ Logout clears the saved session. After logging out, every command requires authe
 | Flag | Description |
 |------|-------------|
 | `--host <host>` | Relay host (`--host=<host>` also works; overrides env/session; a pasted `http://host:port` URL is normalized) |
-| `--port <port>` / `-p` | Relay port (`--port=<port>` also works; default `7842`) |
+| `--port <port>` / `-p` | Relay port (`--port=<port>` also works; default `443` for the production host, `7842` for a custom `--host`) |
 | `--tls` | Use HTTPS/WSS (saved with the login session; env `PHONELINK_TLS=1`) |
 | `--token <jwt>` | Auth token (overrides saved session) |
 | `--email <e>` / `--password <p>` | Login credentials |

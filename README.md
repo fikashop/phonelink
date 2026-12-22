@@ -225,7 +225,7 @@ npm run web
 
 ## CLI
 
-The CLI has no hardcoded relay IP: the address is resolved from `--host`/`--port` flags, then `PHONELINK_HOST`/`PHONELINK_PORT`, then the address saved at login, then `127.0.0.1:7842`. Login is required; the session (including host/port) is saved to `~/.phonelink/session.json` (mode `0600`) and reused by later commands, so a changed server IP only needs one fresh `login --host …`.
+The CLI defaults to the production server `https://phonelink.fikashop.app` (HTTPS): the address is resolved from `--host`/`--port` flags, then `PHONELINK_HOST`/`PHONELINK_PORT`, then the address saved at login, then that default — passing `--host` targets any other relay as before. Login is required; the session (including host/port) is saved to `~/.phonelink/session.json` (mode `0600`) and reused by later commands, so a changed server IP only needs one fresh `login --host …`.
 
 ```bash
 phonelink --host localhost login admin@example.com change-me
