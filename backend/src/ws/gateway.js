@@ -320,6 +320,7 @@ function attachScreenSocket(ws, url) {
   screen.audioEnabled = false;
   screen.latestFrameEnc = null;
   screen.e2eSessionId = null;
+  screen.h264 = false;
 
   ws.isAlive = true;
   ws.on('pong', () => {
@@ -346,13 +347,35 @@ function attachScreenSocket(ws, url) {
         if (buf.length < 3) return;
         const kind = buf[0];
         const headerLen = buf.readUInt16BE(1);
-        if (kind !== 1 && kind !== 2) return;
+        if (kind !== 1 && kind !== 2 && kind !== 3) return;
         if (3 + headerLen > buf.length) return;
         const header = JSON.parse(buf.subarray(3, 3 + headerLen).toString('utf8'));
         if (typeof header.sessionId !== 'string' || !header.sessionId) return;
         screen.e2eSessionId = header.sessionId;
         const cipher = buf.subarray(3 + headerLen);
+        if (kind === 3) {
+          // H.264 codec config (SPS/PPS): relay only, never a screenshot frame.
+          screen.h264 = true;
+          screen.latestFrameEnc = null;
+          registry.broadcastToScreenWatchersBinary(deviceId, adminId, buf);
+          return;
+        }
+        if (kind === 1 && header.h264 === true) {
+          // H.264 access unit: relay ciphertext untouched. Not stored as a
+          // screenshot frame (single inter frames are not renderable alone).
+          screen.h264 = true;
+          screen.latestFrameEnc = null;
+          if (!screen.streaming) {
+            screen.streaming = true;
+            registry.broadcastToScreenWatchers(deviceId, adminId, {
+              t: 'screen_state', deviceId, streaming: true, encrypted: true, binary: true, h264: true,
+            });
+          }
+          registry.broadcastToScreenWatchersBinary(deviceId, adminId, buf);
+          return;
+        }
         if (kind === 1) {
+          screen.h264 = false;
           screen.latestFrameEnc = {
             width: Number(header.width) || 0,
             height: Number(header.height) || 0,
@@ -535,6 +558,7 @@ function attachScreenSocket(ws, url) {
       screen.audioEnabled = false;
       screen.latestFrameEnc = null;
       screen.e2eSessionId = null;
+      screen.h264 = false;
       registry.broadcastToScreenWatchers(deviceId, adminId, {
         t: 'screen_state',
         deviceId,
@@ -590,7 +614,8 @@ function attachAdminSocket(ws, user) {
           t: 'screen_state',
           deviceId: targetId,
           streaming: screen.streaming,
-          encrypted: Boolean(screen.latestFrameEnc),
+          encrypted: Boolean(screen.latestFrameEnc || screen.h264),
+          h264: Boolean(screen.h264),
         });
         registry.sendWs(ws, {
           t: 'screen_audio_state',
@@ -624,7 +649,7 @@ function attachAdminSocket(ws, user) {
         screen.latestFrame = null;
       }
       registry.sendWs(screen.ws, {
-        t: 'e2e_hello', deviceId: targetId, sessionId, pub, bin: msg.bin === true,
+        t: 'e2e_hello', deviceId: targetId, sessionId, pub, bin: msg.bin === true, h264: msg.h264 === true,
       });
       return;
     }
@@ -640,6 +665,11 @@ function attachAdminSocket(ws, user) {
       const screen = registry.getScreenState(targetId);
       if (screen.latestFrameEnc) {
         registry.sendWs(ws, { t: 'screen_frame_get', id, deviceId: targetId, ok: true, frame: screen.latestFrameEnc });
+      } else if (screen.h264) {
+        registry.sendWs(ws, {
+          t: 'screen_frame_get', id, deviceId: targetId, ok: false,
+          err: 'H.264 stream active — use the browser screenshot button (canvas snapshot)',
+        });
       } else if (screen.e2eSessionId) {
         registry.sendWs(ws, {
           t: 'screen_frame_get', id, deviceId: targetId, ok: false,

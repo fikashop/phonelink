@@ -24,6 +24,7 @@ class ScreenCapturePromptActivity : Activity() {
     const val EXTRA_FPS = "fps"
     const val EXTRA_QUALITY = "quality"
     const val EXTRA_AUDIO = "audio"
+    const val EXTRA_H264 = "h264"
     private const val REQ_PROJECTION = 0x5C13
     private const val PREFS_CONSENT = "phonelink_screen_consent"
     private const val KEY_REMEMBER = "remember_screen_consent"
@@ -34,6 +35,7 @@ class ScreenCapturePromptActivity : Activity() {
   private var fps: Int = 8
   private var quality: Int = 70
   private var audio: Boolean = false
+  private var h264: Boolean = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -42,6 +44,7 @@ class ScreenCapturePromptActivity : Activity() {
     fps = intent.getIntExtra(EXTRA_FPS, 8)
     quality = intent.getIntExtra(EXTRA_QUALITY, 70)
     audio = intent.getBooleanExtra(EXTRA_AUDIO, false)
+    h264 = intent.getBooleanExtra(EXTRA_H264, false)
 
     if (wsUrl.isBlank()) {
       finish()
@@ -102,6 +105,7 @@ class ScreenCapturePromptActivity : Activity() {
         putExtra(ScreenCaptureService.EXTRA_FPS, fps)
         putExtra(ScreenCaptureService.EXTRA_QUALITY, quality)
         putExtra(ScreenCaptureService.EXTRA_AUDIO, audioAllowed)
+        putExtra(ScreenCaptureService.EXTRA_H264, h264)
       }
       ContextCompat.startForegroundService(this, svcIntent)
     }

@@ -20,6 +20,9 @@ import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.ImageReader
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -30,6 +33,7 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.util.Log
+import android.view.Surface
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import javax.crypto.spec.SecretKeySpec
@@ -72,6 +76,7 @@ class ScreenCaptureService : Service() {
     const val EXTRA_FPS = "fps"
     const val EXTRA_QUALITY = "quality"
     const val EXTRA_AUDIO = "audio"
+    const val EXTRA_H264 = "h264"
 
     private const val CHANNEL_ID = "phonelink_screen"
     private const val NOTIFICATION_ID = 4201
@@ -150,6 +155,15 @@ class ScreenCaptureService : Service() {
   private var reusableBitmap: Bitmap? = null
   private val reusableOutput = ByteArrayOutputStream()
 
+  // H.264 hardware encode path (Wave 2). When h264Mode is on, the virtual
+  // display feeds a MediaCodec surface encoder instead of ImageReader/JPEG.
+  @Volatile private var h264Mode = false
+  private var encoder: MediaCodec? = null
+  private var encoderSurface: Surface? = null
+  private var encoderThread: HandlerThread? = null
+  private var encoderHandler: Handler? = null
+  private var currentBitrate = 0
+
   private val audioRunnable = object : Runnable {
     override fun run() {
       val record = audioRecord
@@ -219,6 +233,7 @@ class ScreenCaptureService : Service() {
     jpegQuality = intent.getIntExtra(EXTRA_QUALITY, 70).coerceIn(20, 95)
     val requestedWidth = intent.getIntExtra(EXTRA_WIDTH, 720)
     val wantAudio = intent.getBooleanExtra(EXTRA_AUDIO, false)
+    h264Mode = intent.getBooleanExtra(EXTRA_H264, false)
 
     createNotificationChannel()
     startInForeground()
@@ -241,6 +256,16 @@ class ScreenCaptureService : Service() {
   fun applyOptions(width: Int, fps: Int, quality: Int): Boolean {
     jpegQuality = quality.coerceIn(20, 95)
     targetFps = fps.coerceIn(1, 30)
+    if (h264Mode) {
+      updateEncoderBitrate()
+      if (width <= 0 || width == captureWidth) return true
+      return try {
+        restartVirtualDisplay(width)
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }
     if (width <= 0 || width == captureWidth) return true
     return try {
       restartVirtualDisplay(width)
@@ -267,9 +292,14 @@ class ScreenCaptureService : Service() {
     screenWidth = metrics.widthPixels
     screenHeight = metrics.heightPixels
 
-    val width = requestedWidth.coerceIn(240, maxOf(240, screenWidth))
-    captureWidth = width
+    var width = requestedWidth.coerceIn(240, maxOf(240, screenWidth))
     captureHeight = (screenHeight.toFloat() * width / screenWidth).toInt().coerceAtLeast(1)
+    if (h264Mode) {
+      // H.264 macroblocks require even dimensions.
+      if (width % 2 == 1) width -= 1
+      if (captureHeight % 2 == 1) captureHeight -= 1
+    }
+    captureWidth = width
 
     captureThread = HandlerThread("PhoneLinkScreen").also { it.start() }
     captureHandler = Handler(captureThread!!.looper)
@@ -284,16 +314,31 @@ class ScreenCaptureService : Service() {
   }
 
   private fun createVirtualDisplay(width: Int, height: Int, densityDpi: Int) {
-    val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-    imageReader = reader
-    reader.setOnImageAvailableListener({ source -> handleFrame(source) }, captureHandler)
+    var surface: Surface? = null
+    if (h264Mode) {
+      try {
+        startEncoder(width, height)
+        surface = encoderSurface
+      } catch (e: Exception) {
+        Log.w("PhoneLink", "H264 encoder unavailable, falling back to JPEG", e)
+        stopEncoder()
+        h264Mode = false
+        surface = null
+      }
+    }
+    if (surface == null) {
+      val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+      imageReader = reader
+      reader.setOnImageAvailableListener({ source -> handleFrame(source) }, captureHandler)
+      surface = reader.surface
+    }
     virtualDisplay = projection?.createVirtualDisplay(
       "PhoneLinkScreen",
       width,
       height,
       densityDpi,
       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-      reader.surface,
+      surface,
       null,
       captureHandler
     )
@@ -302,8 +347,13 @@ class ScreenCaptureService : Service() {
   private fun restartVirtualDisplay(width: Int) {
     captureWidth = width.coerceIn(240, maxOf(240, screenWidth))
     captureHeight = (screenHeight.toFloat() * captureWidth / screenWidth).toInt().coerceAtLeast(1)
+    if (h264Mode) {
+      if (captureWidth % 2 == 1) captureWidth -= 1
+      if (captureHeight % 2 == 1) captureHeight -= 1
+    }
     virtualDisplay?.release()
     virtualDisplay = null
+    stopEncoder()
     imageReader?.close()
     imageReader = null
     val metrics = resources.displayMetrics
@@ -376,6 +426,7 @@ class ScreenCaptureService : Service() {
     "fps" to (adaptiveFps.takeIf { it > 0 } ?: targetFps),
     "quality" to (adaptiveQuality.takeIf { it > 0 } ?: jpegQuality),
     "queueBytes" to (socket?.queueSize() ?: 0L),
+    "h264" to h264Mode,
   )
 
   /** Local adaptive loop: step quality/fps down under socket pressure, back up when clear. */
@@ -386,6 +437,176 @@ class ScreenCaptureService : Service() {
       queueBytes > 128_000L -> { adaptiveFps = targetFps; adaptiveQuality = minOf(jpegQuality, 62) }
       else -> { adaptiveFps = 0; adaptiveQuality = 0 }
     }
+    if (h264Mode) updateEncoderBitrate()
+  }
+
+  private fun baseBitrate(): Int {
+    val px = maxOf(1, captureWidth) * maxOf(1, captureHeight)
+    return (px.toDouble() * targetFps.coerceAtLeast(1) * 0.18).toInt().coerceIn(400_000, 3_000_000)
+  }
+
+  private fun updateEncoderBitrate() {
+    val enc = encoder ?: return
+    val factor = when (adaptiveQuality.takeIf { it > 0 } ?: jpegQuality) {
+      45 -> 0.45
+      55 -> 0.65
+      62 -> 0.85
+      else -> 1.0
+    }
+    val target = (baseBitrate() * factor).toInt().coerceAtLeast(200_000)
+    if (currentBitrate > 0 && kotlin.math.abs(target - currentBitrate) < currentBitrate * 0.15) return
+    try {
+      val params = android.os.Bundle()
+      params.putInt(MediaFormat.KEY_BIT_RATE, target)
+      enc.setParameters(params)
+      currentBitrate = target
+    } catch (_: Exception) {
+      // Some encoders reject runtime bitrate changes; initial bitrate stands.
+    }
+  }
+
+  private var pendingH264Config: ByteArray? = null
+
+  private fun sendH264Config(configBytes: ByteArray) {
+    val current = socket ?: return
+    val key = e2eKey
+    val sid = e2eSessionId
+    if (key == null || sid == null) {
+      pendingH264Config = configBytes
+      return
+    }
+    try {
+      val enc = ScreenCrypto.encrypt(key, ScreenCrypto.aad("h264cfg", sid, 0L), configBytes)
+      val header = JSONObject()
+        .put("sessionId", sid)
+        .put("seq", 0)
+        .put("enc", "aes-gcm-p256")
+        .put("h264", true)
+        .put("config", true)
+        .put("width", captureWidth)
+        .put("height", captureHeight)
+        .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
+      val packet = binaryPacket(3, header, enc.data)
+      current.send(packet.toByteString())
+      statBytesSent += packet.size
+    } catch (_: Exception) {
+      // Config will be in-band on the next keyframe; browser can recover.
+    }
+  }
+
+  private fun sendH264Frame(bytes: ByteArray, isKey: Boolean) {
+    val current = socket ?: return
+    if (current.queueSize() > MAX_QUEUED_BYTES) { statFramesDropped++; return }
+    val key = e2eKey
+    val sid = e2eSessionId
+    if (key == null || sid == null) {
+      // Never send plaintext video; wait for the negotiated session.
+      statFramesDropped++
+      return
+    }
+    val seq = frameSequence++
+    try {
+      val enc = ScreenCrypto.encrypt(key, ScreenCrypto.aad("frame", sid, seq), bytes)
+      if (e2eBinary) {
+        val header = JSONObject()
+          .put("sessionId", sid)
+          .put("seq", seq)
+          .put("enc", "aes-gcm-p256")
+          .put("h264", true)
+          .put("key", isKey)
+          .put("width", captureWidth)
+          .put("height", captureHeight)
+          .put("at", System.currentTimeMillis())
+          .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
+        val packet = binaryPacket(1, header, enc.data)
+        current.send(packet.toByteString())
+        statBytesSent += packet.size
+      } else {
+        val payload = JSONObject()
+          .put("t", "frame_enc")
+          .put("sessionId", sid)
+          .put("seq", seq)
+          .put("enc", "aes-gcm-p256")
+          .put("h264", true)
+          .put("key", isKey)
+          .put("width", captureWidth)
+          .put("height", captureHeight)
+          .put("at", System.currentTimeMillis())
+          .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
+          .put("data", Base64.encodeToString(enc.data, Base64.NO_WRAP))
+          .toString()
+        statBytesSent += payload.length
+        current.send(payload)
+      }
+      statFramesSent++
+    } catch (_: Exception) {
+      statFramesDropped++
+    }
+    updateAdaptive(current.queueSize())
+  }
+
+  private fun startEncoder(width: Int, height: Int) {
+    val bitrate = baseBitrate()
+    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+      setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+      setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+      setInteger(MediaFormat.KEY_FRAME_RATE, targetFps.coerceAtLeast(1))
+      setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+      setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+      setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+      setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+    }
+    val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+    encoderSurface = codec.createInputSurface()
+    codec.start()
+    encoder = codec
+    currentBitrate = bitrate
+    encoderThread = HandlerThread("PhoneLinkH264").also { it.start() }
+    encoderHandler = Handler(encoderThread!!.looper)
+    val loop = object : Runnable {
+      override fun run() {
+        val enc = encoder ?: return
+        if (shuttingDown) return
+        try {
+          val info = MediaCodec.BufferInfo()
+          val idx = enc.dequeueOutputBuffer(info, 10_000)
+          if (idx >= 0) {
+            val outBuf = enc.getOutputBuffer(idx)
+            if (outBuf != null && info.size > 0) {
+              val bytes = ByteArray(info.size)
+              outBuf.position(info.offset)
+              outBuf.get(bytes)
+              val flags = info.flags
+              if (flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+                sendH264Config(bytes)
+              } else {
+                val encodeStart = SystemClock.elapsedRealtime()
+                sendH264Frame(bytes, flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0)
+                statEncodeMsTotal += SystemClock.elapsedRealtime() - encodeStart
+              }
+            }
+            enc.releaseOutputBuffer(idx, false)
+          }
+        } catch (_: Exception) {
+          // Transient encoder errors: drop this tick, loop continues.
+        }
+        if (!shuttingDown && encoder != null) encoderHandler?.post(this)
+      }
+    }
+    encoderHandler?.post(loop)
+  }
+
+  private fun stopEncoder() {
+    try { encoder?.stop() } catch (_: Exception) { /* ignore */ }
+    try { encoder?.release() } catch (_: Exception) { /* ignore */ }
+    encoder = null
+    try { encoderSurface?.release() } catch (_: Exception) { /* ignore */ }
+    encoderSurface = null
+    encoderThread?.quitSafely()
+    encoderThread = null
+    encoderHandler = null
+    currentBitrate = 0
   }
 
   /** Binary v2 framing: [kind u8][headerLen u16be][header JSON][ciphertext]. */
@@ -450,6 +671,10 @@ class ScreenCaptureService : Service() {
       frameSequence = 0L
       lastSentHash = 0L
       lastSentAtMs = 0L
+      pendingH264Config?.let { cfg ->
+        pendingH264Config = null
+        sendH264Config(cfg)
+      }
       webSocket.send(
         JSONObject()
           .put("t", "e2e_ack")
@@ -758,6 +983,7 @@ class ScreenCaptureService : Service() {
     running = false
     instance = null
     clearE2E()
+    stopEncoder()
     reusableBitmap?.recycle()
     reusableBitmap = null
     cleanupAudio()

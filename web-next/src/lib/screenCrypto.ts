@@ -84,7 +84,7 @@ export async function deriveSessionKey(
 
 export async function decryptChunkBytes(
   session: E2eSession,
-  kind: 'frame' | 'audio',
+  kind: string,
   seq: number,
   iv: Uint8Array,
   data: Uint8Array,

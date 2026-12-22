@@ -4,6 +4,64 @@ import React, { use, useCallback, useEffect, useRef, useState } from 'react';
 import { useConsole } from '@/lib/console';
 import { b64ToBytes, createE2eSession, decryptChunk, decryptChunkBytes, deriveSessionKey, type E2eSession } from '@/lib/screenCrypto';
 
+interface NalUnit { type: number; data: Uint8Array; }
+
+function parseNals(bytes: Uint8Array): NalUnit[] {
+  const units: NalUnit[] = [];
+  const starts: number[] = [];
+  for (let i = 0; i + 3 < bytes.length; i += 1) {
+    if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1) starts.push(i);
+    else if (i + 4 < bytes.length && bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 0 && bytes[i + 3] === 1) {
+      starts.push(i);
+      i += 1;
+    }
+  }
+  for (let s = 0; s < starts.length; s += 1) {
+    const start = starts[s];
+    const scLen = bytes[start + 2] === 1 ? 3 : 4;
+    const end = s + 1 < starts.length ? starts[s + 1] : bytes.length;
+    const data = bytes.subarray(start + scLen, end);
+    if (data.length) units.push({ type: data[0] & 0x1f, data });
+  }
+  return units;
+}
+
+function extractSpsPps(bytes: Uint8Array): { sps?: Uint8Array; pps?: Uint8Array } {
+  let sps: Uint8Array | undefined;
+  let pps: Uint8Array | undefined;
+  for (const nal of parseNals(bytes)) {
+    if (nal.type === 7 && !sps) sps = nal.data;
+    if (nal.type === 8 && !pps) pps = nal.data;
+  }
+  return { sps, pps };
+}
+
+function buildAvcC(sps: Uint8Array, pps: Uint8Array): Uint8Array {
+  const out = new Uint8Array(7 + sps.length + 3 + pps.length);
+  out[0] = 1;
+  out[1] = sps[1] ?? 0x42;
+  out[2] = sps[2] ?? 0;
+  out[3] = sps[3] ?? 0x1f;
+  out[4] = 0xff;
+  out[5] = 0xe1;
+  out[6] = (sps.length >> 8) & 0xff;
+  out[7] = sps.length & 0xff;
+  out.set(sps, 8);
+  const ppsAt = 8 + sps.length;
+  out[ppsAt] = 1;
+  out[ppsAt + 1] = (pps.length >> 8) & 0xff;
+  out[ppsAt + 2] = pps.length & 0xff;
+  out.set(pps, ppsAt + 3);
+  return out;
+}
+
+function codecStringFromSps(sps: Uint8Array): string {
+  const hex = (b: number) => b.toString(16).padStart(2, '0');
+  return `avc1.${hex(sps[1] ?? 0x42)}${hex(sps[2] ?? 0)}${hex(sps[3] ?? 0x1f)}`;
+}
+
+const webCodecsSupported = () => typeof VideoDecoder !== 'undefined';
+
 function normalizedPoint(img: HTMLElement, clientX: number, clientY: number) {
   const rect = img.getBoundingClientRect();
   return {
@@ -40,6 +98,11 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const helloRetryRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const plainSeenRef = useRef(false);
   const e2eStartedAtRef = useRef(0);
+  const decoderRef = useRef<VideoDecoder | null>(null);
+  const decoderKeyRef = useRef<string | null>(null);
+  const pendingSpsRef = useRef<{ sps?: Uint8Array; pps?: Uint8Array }>({});
+  const h264ActiveRef = useRef(false);
+  const [h264Active, setH264Active] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const statRef = useRef({ frames: 0, bytes: 0, windowStart: Date.now() });
   const [streamStats, setStreamStats] = useState<{ fps: number; kbps: number } | null>(null);
@@ -111,6 +174,23 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       header = JSON.parse(new TextDecoder().decode(buf.subarray(3, 3 + headerLen)));
     } catch { return; }
     const cipher = buf.subarray(3 + headerLen);
+    if (kind === 3) {
+      // H.264 codec config (SPS/PPS), encrypted like frames.
+      decryptChainRef.current = decryptChainRef.current.then(async () => {
+        const sess = e2eRef.current;
+        if (!sess || !sess.aesKey || header.sessionId !== sess.sessionId) return;
+        try {
+          const plain = await decryptChunkBytes(sess, 'h264cfg', 0, b64ToBytes(String(header.iv || '')), cipher);
+          const { sps, pps } = extractSpsPps(plain);
+          if (sps) pendingSpsRef.current.sps = sps;
+          if (pps) pendingSpsRef.current.pps = pps;
+          ensureDecoder(header, plain);
+        } catch {
+          setStatus('E2E decryption failed — stream key mismatch, restart mirror');
+        }
+      });
+      return;
+    }
     if (kind === 1) {
       decryptChainRef.current = decryptChainRef.current.then(async () => {
         const sess = e2eRef.current;
@@ -120,6 +200,23 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         try {
           const plain = await decryptChunkBytes(sess, 'frame', seq, b64ToBytes(String(header.iv || '')), cipher);
           sess.lastSeq = seq;
+          if (header.h264 === true) {
+            noteFrame(plain.byteLength);
+            if (!ensureDecoder(header, plain)) return; // waiting for SPS/PPS or keyframe setup
+            try {
+              decoderRef.current?.decode(new EncodedVideoChunk({
+                type: header.key === true ? 'key' : 'delta',
+                timestamp: Math.round(performance.now() * 1000),
+                data: plain as BufferSource,
+              }));
+            } catch {
+              setStatus('H.264 decode failed — waiting for next keyframe');
+              try { decoderRef.current?.close(); } catch { /* ignore */ }
+              decoderRef.current = null;
+              decoderKeyRef.current = null;
+            }
+            return;
+          }
           renderDecrypted(plain, header.width, header.height);
         } catch {
           setStatus('E2E decryption failed — stream key mismatch, restart mirror');
@@ -132,8 +229,70 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const sendHello = useCallback(() => {
     const sess = e2eRef.current;
     if (!sess) return;
-    sendRaw({ t: 'screen_e2e_hello', deviceId: id, sessionId: sess.sessionId, pub: sess.pubB64, bin: true });
+    sendRaw({
+      t: 'screen_e2e_hello', deviceId: id, sessionId: sess.sessionId, pub: sess.pubB64,
+      bin: true, h264: webCodecsSupported(),
+    });
   }, [id, sendRaw]);
+
+  const closeDecoder = useCallback(() => {
+    try { decoderRef.current?.close(); } catch { /* ignore */ }
+    decoderRef.current = null;
+    decoderKeyRef.current = null;
+    pendingSpsRef.current = {};
+    h264ActiveRef.current = false;
+    setH264Active(false);
+  }, []);
+
+  const ensureDecoder = useCallback((header: any, auBytes?: Uint8Array): boolean => {
+    if (!webCodecsSupported()) return false;
+    const width = Number(header.width) || 0;
+    const height = Number(header.height) || 0;
+    if (!width || !height) return false;
+    const found = auBytes ? extractSpsPps(auBytes) : {};
+    if (found.sps) pendingSpsRef.current.sps = found.sps;
+    if (found.pps) pendingSpsRef.current.pps = found.pps;
+    const { sps, pps } = pendingSpsRef.current;
+    const key = `${width}x${height}`;
+    if (decoderRef.current && decoderKeyRef.current === key) return true;
+    if (!sps || !pps) return false;
+    try { decoderRef.current?.close(); } catch { /* ignore */ }
+    const decoder = new VideoDecoder({
+      output: (frame) => {
+        const canvas = canvasRef.current;
+        if (canvas) {
+          canvas.width = frame.displayWidth || frame.codedWidth;
+          canvas.height = frame.displayHeight || frame.codedHeight;
+          const ctx = canvas.getContext('2d');
+          if (ctx) ctx.drawImage(frame, 0, 0);
+          canvas.classList.remove('hidden');
+          const img = imgRef.current;
+          if (img) img.classList.add('hidden');
+          setHasFrame(true);
+          setStatus('streaming (E2E encrypted · H.264)');
+        }
+        frame.close();
+      },
+      error: () => {
+        setStatus('H.264 decoder error — waiting for next keyframe');
+        try { decoderRef.current?.close(); } catch { /* ignore */ }
+        decoderRef.current = null;
+        decoderKeyRef.current = null;
+      },
+    });
+    decoder.configure({
+      codec: codecStringFromSps(sps),
+      description: buildAvcC(sps, pps) as BufferSource,
+      codedWidth: width,
+      codedHeight: height,
+      optimizeForLatency: true,
+    });
+    decoderRef.current = decoder;
+    decoderKeyRef.current = key;
+    h264ActiveRef.current = true;
+    setH264Active(true);
+    return true;
+  }, []);
 
   const ensureE2E = useCallback(async () => {
     if (!e2eRef.current) {
@@ -222,10 +381,11 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       off();
       sendRaw({ t: 'subscribe_screen', deviceId: null });
       if (helloRetryRef.current) { clearInterval(helloRetryRef.current); helloRetryRef.current = null; }
+      closeDecoder();
       e2eRef.current = null;
       if (objectUrlRef.current) { URL.revokeObjectURL(objectUrlRef.current); objectUrlRef.current = null; }
     };
-  }, [id, subscribe, sendRaw, renderFrame, ensureE2E, handleEncryptedFrame, sendHello, handleBinaryPacket]);
+  }, [id, subscribe, sendRaw, renderFrame, ensureE2E, handleEncryptedFrame, sendHello, handleBinaryPacket, closeDecoder]);
 
   // Pointer gestures (tap/swipe/scroll) directly on the mirror canvas/img.
   useEffect(() => {
@@ -296,7 +456,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
 
   const startMirror = async () => {
     await ensureE2E();
-    const data = await runCommand(id, 'screen_start', { width: resolution, fps, quality, audio }, { silent: true });
+    const data = await runCommand(id, 'screen_start', { width: resolution, fps, quality, audio, h264: webCodecsSupported() }, { silent: true });
     if (!data) return;
     sendRaw({ t: 'subscribe_screen', deviceId: id });
     setStatus('screen_start sent — approve the capture prompt on the phone');
@@ -313,6 +473,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     const canvas = canvasRef.current;
     if (canvas) { canvas.classList.add('hidden'); canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height); }
     if (objectUrlRef.current) { URL.revokeObjectURL(objectUrlRef.current); objectUrlRef.current = null; }
+    closeDecoder();
     setHasFrame(false);
     setStatus('screen sharing off');
     toast('Screen stopped', 'ok');
@@ -328,6 +489,21 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   };
 
   const takeScreenshot = async () => {
+    if (h264ActiveRef.current) {
+      const canvas = canvasRef.current;
+      if (!canvas || !hasFrame) { toast('Screenshot failed: no H.264 frame yet', 'error'); return; }
+      canvas.toBlob((blob) => {
+        if (!blob) { toast('Screenshot failed: canvas empty', 'error'); return; }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `phonelink-${Date.now()}.jpg`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        toast('Screenshot saved (canvas snapshot)', 'ok');
+      }, 'image/jpeg', 0.85);
+      return;
+    }
     const res = await requestScreenFrame(id);
     if (res.ok && res.frame?.enc === 'aes-gcm-p256') {
       const sess = e2eRef.current;
@@ -392,6 +568,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         {e2eState === 'encrypted' ? <span className="badge ok">🔒 E2E encrypted</span> : null}
         {e2eState === 'negotiating' ? <span className="badge warn">negotiating E2E…</span> : null}
         {e2eState === 'unsupported' ? <span className="badge off">client app too old for E2E — update PhoneLink client</span> : null}
+        {h264Active ? <span className="badge ok">H.264</span> : null}
       </div>
 
       <div className="small dim" style={{ marginBottom: 8 }}>

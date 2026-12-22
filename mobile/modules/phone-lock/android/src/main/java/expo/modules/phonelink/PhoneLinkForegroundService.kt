@@ -604,6 +604,7 @@ class PhoneLinkForegroundService : Service() {
           putExtra(ScreenCapturePromptActivity.EXTRA_FPS, args.optInt("fps", 8).coerceIn(1, 30))
           putExtra(ScreenCapturePromptActivity.EXTRA_QUALITY, args.optInt("quality", 70).coerceIn(20, 95))
           putExtra(ScreenCapturePromptActivity.EXTRA_AUDIO, args.optBoolean("audio", false))
+          putExtra(ScreenCapturePromptActivity.EXTRA_H264, args.optBoolean("h264", false))
         }
         startActivity(promptIntent)
         mapOf("result" to "prompt-launched", "running" to false)

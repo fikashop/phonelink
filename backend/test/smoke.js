@@ -515,6 +515,32 @@ async function main() {
     check('screenshot after binary frame returns same ciphertext',
       Boolean(binShotRes?.ok && binShotRes.frame?.data === binPayload.toString('base64') && binShotRes.frame?.seq === 1));
 
+    // H.264 binary packets: config + access units relayed untouched and
+    // never exposed as a JPEG screenshot frame.
+    const mkBinPacket = (kind, header, payload) => {
+      const h = Buffer.from(JSON.stringify(header));
+      return Buffer.concat([Buffer.from([kind, (h.length >> 8) & 255, h.length & 255]), h, payload]);
+    };
+    const cfgPacket = mkBinPacket(3, {
+      sessionId: 'e2e-test-session', seq: 0, enc: 'aes-gcm-p256', h264: true, config: true,
+      width: 360, height: 640, iv: Buffer.alloc(12, 3).toString('base64'),
+    }, Buffer.from('fake-sps-pps-config-bytes'));
+    screenWs.send(cfgPacket);
+    const auPacket = mkBinPacket(1, {
+      sessionId: 'e2e-test-session', seq: 2, enc: 'aes-gcm-p256', h264: true, key: true,
+      width: 360, height: 640, at: Date.now(), iv: Buffer.alloc(12, 4).toString('base64'),
+    }, Buffer.from('fake-h264-access-unit'));
+    screenWs.send(auPacket);
+    await wait(250);
+    check('admin receives H.264 config + access unit binary unchanged',
+      admin1BinMsgs.some((b) => b.equals(cfgPacket)) && admin1BinMsgs.some((b) => b.equals(auPacket)));
+
+    admin1Ws.send(JSON.stringify({ t: 'screen_frame_get', id: 98767, deviceId: claim1.body.device.id }));
+    await wait(250);
+    const h264ShotRes = admin1Msgs.find((m) => m.t === 'screen_frame_get' && m.id === 98767);
+    check('screenshot refused while H.264 stream active (canvas snapshot only)',
+      Boolean(h264ShotRes && !h264ShotRes.ok && /H\.264/.test(h264ShotRes.err || '')));
+
     // 10. Top Admin global audit log
     const auditRes = await api('GET', '/api/top-admin/audit', null, topToken);
     check('top admin audit log records commands', auditRes.status === 200 && auditRes.body?.audit?.length >= 3);
