@@ -17,9 +17,16 @@ After install, the `phonelink` command is available everywhere.
 
 ## Server
 
-The CLI defaults to `http://192.168.1.6:7842`, but the address is only a default:
-use `--host` and `--port` to point any installed copy at another relay. The
-chosen host/port are saved with the login session in `~/.phonelink/session.json`.
+There is no hardcoded relay IP. The address is resolved per run, in this order:
+`--host`/`--port` flags → `PHONELINK_HOST`/`PHONELINK_PORT` env vars → the
+host/port saved with the login session in `~/.phonelink/session.json` →
+`127.0.0.1:7842` (relay on the same machine). So when your PC's LAN IP changes,
+log in once with the new address and later commands reuse it:
+
+```bash
+phonelink --host 192.168.1.NEW login you@example.com yourpassword
+phonelink devices   # no flag needed — saved host is reused
+```
 
 ## Quick start (like git push)
 
@@ -149,16 +156,16 @@ Logout clears the saved session. After logging out, every command requires authe
 
 | Flag | Description |
 |------|-------------|
-| `--host <host>` | Relay host (default `192.168.1.6`) |
-| `--port <port>` / `-p` | Relay port (default `7842`) |
-| `--tls` | Use HTTPS/WSS |
+| `--host <host>` | Relay host (`--host=<host>` also works; overrides env/session; a pasted `http://host:port` URL is normalized) |
+| `--port <port>` / `-p` | Relay port (`--port=<port>` also works; default `7842`) |
+| `--tls` | Use HTTPS/WSS (saved with the login session; env `PHONELINK_TLS=1`) |
 | `--token <jwt>` | Auth token (overrides saved session) |
 | `--email <e>` / `--password <p>` | Login credentials |
 | `--device <id>` / `-d` | Active device id |
 | `--json` | Machine-readable output |
 | `--help` / `-h` | Show help |
 
-Credentials can also be set via env vars: `PHONELINK_TOKEN`, `PHONELINK_EMAIL`, `PHONELINK_PASSWORD`, `PHONELINK_DEVICE_ID`, `PHONELINK_SESSION_FILE`.
+Credentials and relay address can also be set via env vars: `PHONELINK_TOKEN`, `PHONELINK_EMAIL`, `PHONELINK_PASSWORD`, `PHONELINK_DEVICE_ID`, `PHONELINK_SESSION_FILE`, `PHONELINK_HOST`, `PHONELINK_PORT`.
 
 ## How it works
 

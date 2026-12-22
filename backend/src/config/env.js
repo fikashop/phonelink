@@ -39,6 +39,9 @@ module.exports = {
   HOST: (process.env.PHONELINK_BIND || '').trim() || '0.0.0.0',
   WEB_DIR: path.resolve(process.env.PHONELINK_WEB_DIR || path.join(ROOT_DIR, '..', 'web')),
   SERVE_WEB: process.env.PHONELINK_SERVE_WEB !== '0',
+  // When set (e.g. http://127.0.0.1:4173), non-API page requests are proxied
+  // to the Next.js web console instead of serving the legacy static web/.
+  WEB_PROXY: (process.env.PHONELINK_WEB_PROXY || '').trim().replace(/\/+$/, ''),
   DASHBOARD_URL: (process.env.PHONELINK_DASHBOARD_URL || '').trim().replace(/\/+$/, ''),
   QR_HOST: (process.env.PHONELINK_QR_HOST || '').trim(),
   QR_PORT: Number(process.env.PHONELINK_QR_PORT) || Number(process.argv[2]) || Number(process.env.PHONELINK_PORT) || 7842,
@@ -60,6 +63,7 @@ module.exports = {
   TOP_ADMIN_NAME: process.env.PHONELINK_TOP_ADMIN_NAME || 'Top Admin',
   TOP_ADMIN_PASSWORD: process.env.PHONELINK_TOP_ADMIN_PASSWORD || '',
   ALLOW_OPEN_REGISTER: process.env.PHONELINK_ALLOW_REGISTER !== '0',
+  MIN_PASSWORD_LENGTH: Math.min(64, Math.max(4, Number(process.env.PHONELINK_MIN_PASSWORD_LENGTH) || 6)),
   MAX_LOCATIONS_RETAINED: Number(process.env.PHONELINK_MAX_LOCATIONS) || 100,
   CORS_ORIGIN: (process.env.PHONELINK_CORS_ORIGIN || '*').trim(),
   RATE_LIMIT_LOGIN: Number(process.env.PHONELINK_RATE_LIMIT_LOGIN) || 20,

@@ -31,7 +31,7 @@ server.listen(env.PORT, env.HOST, () => {
   console.log(`  database:   ${env.DB_PATH}`);
   console.log(`  top admin:  ${env.TOP_ADMIN_EMAIL}`);
   console.log(`  dashboard:  http://localhost:${env.PORT}`);
-  console.log(`  web root:   ${env.SERVE_WEB ? env.WEB_DIR : 'disabled (PHONELINK_SERVE_WEB=0)'}`);
+  console.log(`  web root:   ${env.WEB_PROXY ? `proxied console at ${env.WEB_PROXY} (legacy fallback: ${env.WEB_DIR})` : env.SERVE_WEB ? env.WEB_DIR : 'disabled (PHONELINK_SERVE_WEB=0)'}`);
   for (const ip of ips) {
     console.log(`  on network: http://${ip}:${env.PORT}`);
   }

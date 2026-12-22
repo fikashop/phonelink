@@ -25,8 +25,8 @@ async function handleAuthRoutes(req, res, urlPath) {
       sendJson(res, 403, { error: 'this email is reserved for the top administrator' });
       return true;
     }
-    if (password.length < 6) {
-      sendJson(res, 400, { error: 'password must be at least 6 characters' });
+    if (password.length < env.MIN_PASSWORD_LENGTH) {
+      sendJson(res, 400, { error: `password must be at least ${env.MIN_PASSWORD_LENGTH} characters` });
       return true;
     }
     if (usersRepo.findByEmail(email)) {
@@ -90,8 +90,8 @@ async function handleAuthRoutes(req, res, urlPath) {
       sendJson(res, 401, { error: 'current password is incorrect' });
       return true;
     }
-    if (newPassword.length < 6) {
-      sendJson(res, 400, { error: 'new password must be at least 6 characters' });
+    if (newPassword.length < env.MIN_PASSWORD_LENGTH) {
+      sendJson(res, 400, { error: `new password must be at least ${env.MIN_PASSWORD_LENGTH} characters` });
       return true;
     }
     usersRepo.updatePassword(user.id, hashPassword(newPassword));

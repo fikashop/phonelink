@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const { URL } = require('url');
@@ -36,11 +37,14 @@ function lanIps() {
 }
 
 function clientIp(req) {
-  // Trust X-Forwarded-For when behind a reverse proxy (nginx). Falls back to
-  // the direct socket address otherwise.
+  // Behind a single trusted edge proxy (nginx/Caddy), the proxy APPENDS the
+  // real client IP as the LAST X-Forwarded-For entry; any earlier entries
+  // are client-controlled and must not be trusted (rate-limit spoofing).
+  // Falls back to the direct socket address otherwise.
   const xff = req.headers['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim()) {
-    return xff.split(',')[0].trim();
+    const entries = xff.split(',').map((s) => s.trim()).filter(Boolean);
+    if (entries.length) return entries[entries.length - 1];
   }
   return (req.socket && req.socket.remoteAddress) || '';
 }
@@ -52,6 +56,39 @@ function dashboardUrl(req) {
   if (host) return `${proto}://${host}`;
   const primary = lanIps()[0] || '127.0.0.1';
   return `${proto}://${primary}:${env.PORT}`;
+}
+
+// Reverse-proxy page requests to the Next.js console (PHONELINK_WEB_PROXY).
+// Falls back to the legacy static web/ only when the console cannot be
+// reached at all, so a stopped console never takes the dashboard offline.
+function proxyToWebConsole(req, res) {
+  let target;
+  try {
+    target = new URL(env.WEB_PROXY);
+  } catch {
+    serveStatic(req, res);
+    return;
+  }
+  const headers = { ...req.headers, host: target.host };
+  headers['x-forwarded-host'] = req.headers.host || '';
+  headers['x-forwarded-proto'] = req.headers['x-forwarded-proto'] || 'http';
+  delete headers.connection;
+  const proxyReq = http.request({
+    hostname: target.hostname,
+    port: target.port || 80,
+    path: req.url,
+    method: req.method,
+    headers,
+  }, (proxyRes) => {
+    res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+    proxyRes.pipe(res);
+  });
+  proxyReq.setTimeout(30000, () => proxyReq.destroy(new Error('web console proxy timed out')));
+  proxyReq.on('error', () => {
+    if (!res.headersSent) serveStatic(req, res);
+    else res.destroy();
+  });
+  req.pipe(proxyReq);
 }
 
 function serveStatic(req, res) {
@@ -164,6 +201,11 @@ async function handleHttpRequest(req, res) {
 
   if (urlPath.startsWith('/api/')) {
     sendJson(res, 404, { error: 'unknown api endpoint' });
+    return;
+  }
+
+  if (env.WEB_PROXY) {
+    proxyToWebConsole(req, res);
     return;
   }
 

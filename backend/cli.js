@@ -26,28 +26,61 @@ const C = process.stdout.isTTY
 
 const SESSION_PATH = process.env.PHONELINK_SESSION_FILE || path.join(os.homedir(), '.phonelink', 'session.json');
 
-// Hardcoded PhoneLink server — every installed CLI talks to this server.
-const HARDCODED_HOST = '192.168.1.6';
-const HARDCODED_PORT = 7842;
+// No hardcoded LAN host: the relay address is resolved per run, in this
+// order: --host/--port flags > PHONELINK_HOST/PHONELINK_PORT env > the
+// host/port saved in the login session > loopback default (same-PC server).
+const DEFAULT_HOST = '127.0.0.1';
+const DEFAULT_PORT = 7842;
+
+function normalizeHostValue(raw) {
+  let value = String(raw || '').trim();
+  if (!value) return { host: '', port: null };
+  value = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0];
+  let port = null;
+  if (value.startsWith('[')) {
+    const end = value.indexOf(']');
+    if (end >= 0 && value[end + 1] === ':') {
+      port = Number(value.slice(end + 2)) || null;
+      value = value.slice(0, end + 1);
+    }
+  } else if (/^[^:]+:\d+$/.test(value)) {
+    const idx = value.lastIndexOf(':');
+    port = Number(value.slice(idx + 1)) || null;
+    value = value.slice(0, idx);
+  }
+  return { host: value, port };
+}
+
+function firstNonEmpty(...values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return null;
+}
 
 const argv = process.argv.slice(2);
 const opts = {
-  host: HARDCODED_HOST,
-  port: HARDCODED_PORT,
+  host: DEFAULT_HOST,
+  port: DEFAULT_PORT,
   timeout: 30000,
   json: false,
-  tls: false,
+  tls: /^(1|true|yes)$/i.test(process.env.PHONELINK_TLS || ''),
   token: process.env.PHONELINK_TOKEN || '',
   email: process.env.PHONELINK_EMAIL || '',
   password: process.env.PHONELINK_PASSWORD || '',
   deviceId: process.env.PHONELINK_DEVICE_ID || '',
 };
 const commandArgs = [];
+let explicitHost = null;
+let explicitPort = null;
 
 for (let i = 0; i < argv.length; i += 1) {
   const a = argv[i];
-  if (a === '--host') opts.host = argv[++i] ?? opts.host;
-  else if (a === '--port' || a === '-p') opts.port = Number(argv[++i]) || opts.port;
+  if (a === '--host') explicitHost = argv[++i] ?? explicitHost;
+  else if (a.startsWith('--host=')) explicitHost = a.slice('--host='.length);
+  else if (a === '--port' || a === '-p') explicitPort = Number(argv[++i]) || explicitPort;
+  else if (a.startsWith('--port=')) explicitPort = Number(a.slice('--port='.length)) || explicitPort;
   else if (a === '--timeout' || a === '-t') opts.timeout = Number(argv[++i]) || opts.timeout;
   else if (a === '--token') opts.token = argv[++i] ?? opts.token;
   else if (a === '--email') opts.email = argv[++i] ?? opts.email;
@@ -59,6 +92,18 @@ for (let i = 0; i < argv.length; i += 1) {
     printHelp();
     process.exit(0);
   } else commandArgs.push(a);
+}
+
+// Resolve relay address: flag > env > saved session > loopback default.
+{
+  const saved = loadSession();
+  const rawHost = firstNonEmpty(explicitHost, process.env.PHONELINK_HOST, saved.host) || DEFAULT_HOST;
+  const { host, port: hostPort } = normalizeHostValue(rawHost);
+  opts.host = host || DEFAULT_HOST;
+  const envPort = Number(process.env.PHONELINK_PORT) || null;
+  const savedPort = Number(saved.port) || null;
+  opts.port = explicitPort || envPort || hostPort || savedPort || DEFAULT_PORT;
+  if (saved.tls === true) opts.tls = true;
 }
 
 const oneShot = commandArgs.length > 0;
@@ -169,7 +214,7 @@ function connect() {
       if (!settled) {
         settled = true;
         try { ws.close(); } catch {}
-        reject(new Error(`cannot reach server ${opts.host}:${opts.port}`));
+        reject(new Error(`cannot reach server ${opts.host}:${opts.port} — is the relay running there? Pass --host <ip> if the server IP changed (login once to save it).`));
       }
     }, 6000);
 
@@ -290,6 +335,86 @@ function serverRequest(type, timeoutMs = 15000) {
   });
 }
 
+/* ---------- screen-stream E2E (matches phone ScreenCrypto + web console) ---------- */
+
+let screenE2eSession = null;
+
+function b64urlToBuffer(value) {
+  return Buffer.from(String(value).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+}
+
+function exactArrayBuffer(buf) {
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+}
+
+async function negotiateScreenE2E(timeoutMs = 8000) {
+  if (!state.open) throw new Error('not connected to server');
+  if (!screenE2eSession) {
+    const keyPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const rawPub = Buffer.from(await crypto.subtle.exportKey('raw', keyPair.publicKey));
+    screenE2eSession = {
+      sessionId: crypto.randomUUID(),
+      keyPair,
+      pubB64: rawPub.toString('base64url'),
+      aesKey: null,
+    };
+  }
+  const session = screenE2eSession;
+  const ack = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      state.rawListeners.delete(listener);
+      reject(new Error('screen E2E negotiation timed out — is screen sharing running on an updated PhoneLink client?'));
+    }, timeoutMs);
+    const listener = (msg) => {
+      if (msg.t !== 'screen_e2e_ack' || msg.sessionId !== session.sessionId) return;
+      clearTimeout(timer);
+      state.rawListeners.delete(listener);
+      resolve(msg);
+    };
+    state.rawListeners.add(listener);
+    // The relay only sends the ack to admins subscribed to this screen.
+    state.ws.send(JSON.stringify({ t: 'subscribe_screen', deviceId: state.activeDeviceId }));
+    state.ws.send(JSON.stringify({
+      t: 'screen_e2e_hello',
+      deviceId: state.activeDeviceId,
+      sessionId: session.sessionId,
+      pub: session.pubB64,
+    }));
+  });
+  const peer = await crypto.subtle.importKey(
+    'raw', exactArrayBuffer(b64urlToBuffer(ack.pub)), { name: 'ECDH', namedCurve: 'P-256' }, false, [],
+  );
+  const shared = await crypto.subtle.deriveBits(
+    { name: 'ECDH', public: peer }, session.keyPair.privateKey, 256,
+  );
+  const salt = await crypto.subtle.digest('SHA-256', Buffer.from(session.sessionId, 'utf8'));
+  const hkdfKey = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+  session.aesKey = await crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt, info: Buffer.from('phonelink-screen-e2e-v1', 'utf8') },
+    hkdfKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt'],
+  );
+  return session;
+}
+
+async function decryptScreenFrame(session, frame) {
+  if (!session?.aesKey) throw new Error('screen E2E key not negotiated');
+  if (frame.enc !== 'aes-gcm-p256') throw new Error('unexpected non-encrypted screen frame (refusing plaintext screenshot)');
+  const seq = Number(frame.seq) || 0;
+  const plain = await crypto.subtle.decrypt(
+    {
+      name: 'AES-GCM',
+      iv: exactArrayBuffer(b64urlToBuffer(frame.iv)),
+      additionalData: Buffer.from(`frame:${session.sessionId}:${seq}`, 'utf8'),
+    },
+    session.aesKey,
+    exactArrayBuffer(b64urlToBuffer(frame.data)),
+  );
+  return Buffer.from(plain);
+}
+
 function cmd(name, args, timeoutMs, extra = {}) {
   return new Promise((resolve, reject) => {
     if (!state.open) {
@@ -379,7 +504,7 @@ const handlers = {
     if (!email || !password) throw new Error('usage: login <email> <password>');
     const res = await httpRequest('POST', '/api/auth/login', { email, password }, '');
     opts.token = res.token;
-    saveSession({ token: res.token, email: res.user.email, host: opts.host, port: opts.port });
+    saveSession({ token: res.token, email: res.user.email, host: opts.host, port: opts.port, tls: opts.tls });
     ok(`logged in as ${res.user.email} (${res.user.role})`);
   },
 
@@ -561,11 +686,19 @@ const handlers = {
       return;
     }
     if (sub === 'screenshot') {
-      const response = await serverRequest('screen_frame_get');
-      if (!response.ok) throw new Error(response.err || 'no screen frame available');
+      const session = await negotiateScreenE2E();
+      let response = null;
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        response = await serverRequest('screen_frame_get');
+        if (response.ok) break;
+        if (!/waiting for the first encrypted frame/.test(response.err || '')) break;
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      if (!response?.ok) throw new Error(response?.err || 'no screen frame available');
       const dest = path.resolve(args[1] || path.join(os.homedir(), 'Pictures', `phonelink-${Date.now()}.jpg`));
       fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, Buffer.from(response.frame.b64, 'base64'));
+      fs.writeFileSync(dest, await decryptScreenFrame(session, response.frame));
+      state.ws?.send(JSON.stringify({ t: 'subscribe_screen', deviceId: null }));
       ok(`saved ${dest} (${response.frame.width} x ${response.frame.height})`);
       return;
     }
@@ -1228,12 +1361,13 @@ function resolvePath(arg) {
 function printHelp() {
   console.log(`PhoneLink v2 CLI
 
-  Server: http://${HARDCODED_HOST}:${HARDCODED_PORT} (hardcoded)
+  Server: resolved per run — --host/--port flag, then PHONELINK_HOST/PHONELINK_PORT,
+  then the address saved at login, then http://${DEFAULT_HOST}:${DEFAULT_PORT}
 
   Flags:
-    --host <host>   relay host (default ${HARDCODED_HOST})
-    --port <port> / -p   relay port (default ${HARDCODED_PORT})
-    --tls           use HTTPS/WSS
+    --host <host>   relay host (or --host=<host>); overrides env/session
+    --port <port> / -p   relay port (or --port=<port>); default ${DEFAULT_PORT}
+    --tls           use HTTPS/WSS (saved with the login session)
     --token <jwt>   auth token (overrides saved session)
     --email <e> / --password <p>   login credentials
     --device <id> / -d   active device id

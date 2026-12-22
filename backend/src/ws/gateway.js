@@ -318,6 +318,8 @@ function attachScreenSocket(ws, url) {
   screen.ws = ws;
   screen.streaming = false;
   screen.audioEnabled = false;
+  screen.latestFrameEnc = null;
+  screen.e2eSessionId = null;
 
   ws.isAlive = true;
   ws.on('pong', () => {
@@ -339,6 +341,86 @@ function attachScreenSocket(ws, url) {
     try {
       msg = JSON.parse(raw.toString());
     } catch {
+      return;
+    }
+
+    // End-to-end encrypted stream relay. The phone encrypts frames/audio
+    // with a per-session AES key negotiated directly with the admin browser
+    // (ECDH hello/ack forwarded below); the relay only forwards ciphertext.
+    if (msg.t === 'e2e_ack' && typeof msg.pub === 'string' && msg.pub.length <= 256
+      && typeof msg.sessionId === 'string' && msg.sessionId.length <= 128) {
+      registry.pushLog('screen_e2e', `encrypted stream negotiated for ${devRow.alias || devRow.model || deviceId}`, {
+        deviceId,
+        adminId,
+      });
+      registry.broadcastToScreenWatchers(deviceId, adminId, {
+        t: 'screen_e2e_ack',
+        deviceId,
+        sessionId: msg.sessionId,
+        pub: msg.pub,
+        enc: msg.enc || 'aes-gcm-p256',
+      });
+      return;
+    }
+
+    if (msg.t === 'frame_enc' && typeof msg.data === 'string' && typeof msg.iv === 'string'
+      && typeof msg.sessionId === 'string') {
+      const frame = {
+        width: Number(msg.width) || 0,
+        height: Number(msg.height) || 0,
+        at: Number(msg.at) || Date.now(),
+        seq: Number(msg.seq) || 0,
+        sessionId: msg.sessionId,
+        enc: 'aes-gcm-p256',
+        iv: msg.iv,
+        data: msg.data,
+      };
+      screen.latestFrameEnc = frame;
+      if (!screen.streaming) {
+        screen.streaming = true;
+        registry.broadcastToScreenWatchers(deviceId, adminId, {
+          t: 'screen_state',
+          deviceId,
+          streaming: true,
+          encrypted: true,
+        });
+      }
+      registry.broadcastToScreenWatchers(deviceId, adminId, {
+        t: 'screen_frame_enc',
+        deviceId,
+        ...frame,
+      });
+      return;
+    }
+
+    if (msg.t === 'audio_enc' && typeof msg.data === 'string' && typeof msg.iv === 'string') {
+      if (!screen.audioEnabled) {
+        screen.audioEnabled = true;
+        registry.broadcastToScreenWatchers(deviceId, adminId, {
+          t: 'screen_audio_state',
+          deviceId,
+          enabled: true,
+          encrypted: true,
+        });
+      }
+      registry.broadcastToScreenWatchers(deviceId, adminId, {
+        t: 'screen_audio_enc',
+        deviceId,
+        data: msg.data,
+        iv: msg.iv,
+        sessionId: typeof msg.sessionId === 'string' ? msg.sessionId : '',
+        sampleRate: Number(msg.sampleRate) || 48000,
+        channels: Number(msg.channels) || 2,
+        seq: Number(msg.seq) || 0,
+        at: Number(msg.at) || Date.now(),
+      });
+      return;
+    }
+
+    // Once an E2E session is negotiated on this stream, plaintext frames or
+    // audio must never be relayed or cached again (defense in depth: the
+    // phone already refuses to send them in E2E mode).
+    if (screen.e2eSessionId && (msg.t === 'frame' || msg.t === 'audio')) {
       return;
     }
 
@@ -406,6 +488,8 @@ function attachScreenSocket(ws, url) {
       screen.ws = null;
       screen.streaming = false;
       screen.audioEnabled = false;
+      screen.latestFrameEnc = null;
+      screen.e2eSessionId = null;
       registry.broadcastToScreenWatchers(deviceId, adminId, {
         t: 'screen_state',
         deviceId,
@@ -461,6 +545,7 @@ function attachAdminSocket(ws, user) {
           t: 'screen_state',
           deviceId: targetId,
           streaming: screen.streaming,
+          encrypted: Boolean(screen.latestFrameEnc),
         });
         registry.sendWs(ws, {
           t: 'screen_audio_state',
@@ -475,6 +560,23 @@ function attachAdminSocket(ws, user) {
       return;
     }
 
+    if (msg.t === 'screen_e2e_hello') {
+      const targetId = String(msg.deviceId || meta.subscribedScreenDeviceId || '');
+      const dev = targetId ? devicesRepo.findById(targetId) : null;
+      if (!dev || (user.role !== 'top_admin' && dev.admin_id !== user.id)) return;
+      const sessionId = typeof msg.sessionId === 'string' ? msg.sessionId : '';
+      const pub = typeof msg.pub === 'string' ? msg.pub : '';
+      if (!sessionId || sessionId.length > 128 || !pub || pub.length > 256) return;
+      const screen = registry.getScreenState(targetId);
+      // A new handshake starts a fresh encrypted epoch: the previous
+      // ciphertext (and any legacy plaintext) must not be served again.
+      screen.e2eSessionId = sessionId;
+      screen.latestFrameEnc = null;
+      screen.latestFrame = null;
+      registry.sendWs(screen.ws, { t: 'e2e_hello', deviceId: targetId, sessionId, pub });
+      return;
+    }
+
     if (msg.t === 'screen_frame_get') {
       const id = Number.isInteger(msg.id) ? msg.id : 0;
       const targetId = String(msg.deviceId || meta.subscribedScreenDeviceId || '');
@@ -484,7 +586,14 @@ function attachAdminSocket(ws, user) {
         return;
       }
       const screen = registry.getScreenState(targetId);
-      if (screen.latestFrame) {
+      if (screen.latestFrameEnc) {
+        registry.sendWs(ws, { t: 'screen_frame_get', id, deviceId: targetId, ok: true, frame: screen.latestFrameEnc });
+      } else if (screen.e2eSessionId) {
+        registry.sendWs(ws, {
+          t: 'screen_frame_get', id, deviceId: targetId, ok: false,
+          err: 'encrypted stream negotiated — waiting for the first encrypted frame',
+        });
+      } else if (screen.latestFrame) {
         registry.sendWs(ws, { t: 'screen_frame_get', id, deviceId: targetId, ok: true, frame: screen.latestFrame });
       } else {
         registry.sendWs(ws, {

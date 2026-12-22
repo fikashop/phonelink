@@ -82,6 +82,8 @@ function getScreenState(deviceId) {
     state = {
       ws: null,
       latestFrame: null,
+      latestFrameEnc: null,
+      e2eSessionId: null,
       streaming: false,
       audioEnabled: false,
       sampleRate: 48000,

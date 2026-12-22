@@ -12,6 +12,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const nodeCrypto = require('crypto');
 const { WebSocket } = require('ws');
 
 const PORT = 7899;
@@ -166,6 +167,14 @@ function attachFakePhone(ws, name) {
 }
 
 async function main() {
+  // Stub web console upstream to verify PHONELINK_WEB_PROXY wiring.
+  const webStub = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end(`proxied-console:${req.url}`);
+  });
+  await new Promise((resolve) => webStub.listen(0, '127.0.0.1', resolve));
+  const webStubPort = webStub.address().port;
+
   console.log('starting v2 server...');
   const server = spawn('node', [path.join(__dirname, '..', 'server.js'), String(PORT)], {
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -173,6 +182,7 @@ async function main() {
       ...process.env,
       PHONELINK_DB_PATH: TEST_DB,
       PHONELINK_TOP_ADMIN_PASSWORD: TOP_ADMIN_PASS,
+      PHONELINK_WEB_PROXY: `http://127.0.0.1:${webStubPort}`,
     },
   });
   server.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`));
@@ -193,6 +203,16 @@ async function main() {
       }
     }
     check('/api/info responds v2', info?.version === 2 && info?.topAdminEmail === TOP_ADMIN_EMAIL);
+
+    // Web console proxy: page requests go to the Next.js upstream, API stays local.
+    const proxied = await new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: PORT, path: '/dashboard' }, (res) => {
+        let body = '';
+        res.on('data', (c) => { body += c; });
+        res.on('end', () => resolve({ status: res.statusCode, body }));
+      }).on('error', reject);
+    });
+    check('web console proxy serves page requests', proxied.status === 200 && proxied.body.includes('proxied-console:/dashboard'), proxied.body?.slice(0, 80));
 
     // 1. Top Admin login
     const topLogin = await api('POST', '/api/auth/login', { email: TOP_ADMIN_EMAIL, password: TOP_ADMIN_PASS });
@@ -358,16 +378,127 @@ async function main() {
     admin1Ws.send(JSON.stringify({ t: 'subscribe_screen', deviceId: claim1.body.device.id }));
     await wait(100);
     const screenWs = await connectWs(`/ws/screen?token=${encodeURIComponent(paired1.deviceToken)}`);
+    const screenMsgs = [];
+    screenWs.on('message', (raw) => {
+      try { screenMsgs.push(JSON.parse(raw.toString())); } catch { /* ignore */ }
+    });
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
     screenWs.send(JSON.stringify({ t: 'frame', width: 360, height: 640, at: Date.now(), b64: jpeg.toString('base64') }));
     await wait(250);
     check('admin receives subscribed device screen frame', admin1Msgs.some((m) => m.t === 'screen_frame' && m.deviceId === claim1.body.device.id));
+
+    // Fake phone speaks the real E2E protocol: ECDH ack + AES-GCM frame.
+    screenWs.on('message', async (raw) => {
+      let m;
+      try { m = JSON.parse(raw.toString()); } catch { return; }
+      if (m.t !== 'e2e_hello') return;
+      try {
+        const subtle = nodeCrypto.webcrypto.subtle;
+        const kp = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+        const pubRaw = Buffer.from(await subtle.exportKey('raw', kp.publicKey));
+        const peerBytes = Buffer.from(m.pub, 'base64url');
+        const peer = await subtle.importKey('raw', peerBytes.buffer.slice(peerBytes.byteOffset, peerBytes.byteOffset + peerBytes.byteLength), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+        const shared = await subtle.deriveBits({ name: 'ECDH', public: peer }, kp.privateKey, 256);
+        const salt = await subtle.digest('SHA-256', Buffer.from(m.sessionId, 'utf8'));
+        const hkdfKey = await subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+        const aesKey = await subtle.deriveKey(
+          { name: 'HKDF', hash: 'SHA-256', salt, info: Buffer.from('phonelink-screen-e2e-v1', 'utf8') },
+          hkdfKey, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt'],
+        );
+        const keyBytes = Buffer.from(await subtle.exportKey('raw', aesKey));
+        screenWs.send(JSON.stringify({
+          t: 'e2e_ack', sessionId: m.sessionId, pub: pubRaw.toString('base64url'), enc: 'aes-gcm-p256',
+        }));
+        const iv = nodeCrypto.randomBytes(12);
+        const cipher = nodeCrypto.createCipheriv('aes-256-gcm', keyBytes, iv);
+        cipher.setAAD(Buffer.from(`frame:${m.sessionId}:0`, 'utf8'));
+        const data = Buffer.concat([cipher.update(jpeg), cipher.final(), cipher.getAuthTag()]);
+        screenWs.send(JSON.stringify({
+          t: 'frame_enc', sessionId: m.sessionId, seq: 0, enc: 'aes-gcm-p256',
+          width: 360, height: 640, at: Date.now(),
+          iv: iv.toString('base64'), data: data.toString('base64'),
+        }));
+      } catch (e) {
+        console.log(`  [fake-phone e2e error] ${e.message}`);
+      }
+    });
+
+    // 9b. End-to-end encrypted stream relay (relay sees ciphertext only)
+    const generatorPub = Buffer.concat([
+      Buffer.from([0x04]),
+      Buffer.from('6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296', 'hex'),
+      Buffer.from('4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5', 'hex'),
+    ]).toString('base64url');
+    admin1Ws.send(JSON.stringify({
+      t: 'screen_e2e_hello',
+      deviceId: claim1.body.device.id,
+      sessionId: 'e2e-test-session',
+      pub: generatorPub,
+    }));
+    await wait(250);
+    check('e2e hello forwarded to phone screen socket',
+      screenMsgs.some((m) => m.t === 'e2e_hello' && m.sessionId === 'e2e-test-session' && m.deviceId === claim1.body.device.id));
+
+    screenWs.send(JSON.stringify({
+      t: 'e2e_ack',
+      sessionId: 'e2e-test-session',
+      pub: 'BphonefakejawknpubkeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      enc: 'aes-gcm-p256',
+    }));
+    await wait(250);
+    check('admin receives e2e ack', admin1Msgs.some((m) => m.t === 'screen_e2e_ack' && m.sessionId === 'e2e-test-session'));
+
+    const cipherB64 = Buffer.from('ciphertext-not-a-jpeg-0123456789').toString('base64');
+    screenWs.send(JSON.stringify({
+      t: 'frame_enc', sessionId: 'e2e-test-session', seq: 0, enc: 'aes-gcm-p256',
+      width: 360, height: 640, at: Date.now(),
+      iv: Buffer.alloc(12, 7).toString('base64'), data: cipherB64,
+    }));
+    await wait(250);
+    const encMsgs = admin1Msgs.filter((m) => m.t === 'screen_frame_enc' && m.deviceId === claim1.body.device.id);
+    check('admin receives encrypted frame ciphertext unchanged',
+      encMsgs.length > 0 && encMsgs[encMsgs.length - 1].data === cipherB64 && encMsgs[encMsgs.length - 1].enc === 'aes-gcm-p256');
+
+    const plainBefore = admin1Msgs.filter((m) => m.t === 'screen_frame' && m.deviceId === claim1.body.device.id).length;
+    screenWs.send(JSON.stringify({ t: 'frame', width: 360, height: 640, at: Date.now(), b64: jpeg.toString('base64') }));
+    await wait(250);
+    check('plaintext frame dropped after E2E negotiation',
+      admin1Msgs.filter((m) => m.t === 'screen_frame' && m.deviceId === claim1.body.device.id).length === plainBefore);
+
+    admin1Ws.send(JSON.stringify({ t: 'screen_frame_get', id: 98765, deviceId: claim1.body.device.id }));
+    await wait(250);
+    const shotRes = admin1Msgs.find((m) => m.t === 'screen_frame_get' && m.id === 98765);
+    check('screenshot returns encrypted latest frame',
+      Boolean(shotRes?.ok && shotRes.frame?.enc === 'aes-gcm-p256' && shotRes.frame?.data === cipherB64));
 
     // 10. Top Admin global audit log
     const auditRes = await api('GET', '/api/top-admin/audit', null, topToken);
     check('top admin audit log records commands', auditRes.status === 200 && auditRes.body?.audit?.length >= 3);
     const unlockAudit = auditRes.body?.audit?.find((entry) => entry.cmd === 'unlock');
     check('unlock PIN is redacted from the audit log', unlockAudit?.args?.pin === '[REDACTED]');
+
+    // 10b. Login rate limiting must key on the LAST X-Forwarded-For entry
+    // (appended by the trusted edge proxy); rotating spoofed leading
+    // entries must not bypass it.
+    let saw429 = false;
+    for (let i = 0; i < 25 && !saw429; i += 1) {
+      const status = await new Promise((resolve) => {
+        const body = JSON.stringify({ email: 'nobody@test.dev', password: 'wrong-password' });
+        const req = http.request({
+          host: '127.0.0.1', port: PORT, path: '/api/auth/login', method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(body),
+            'X-Forwarded-For': `10.9.9.${i}, 203.0.113.7`,
+          },
+        }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+        req.on('error', () => resolve(0));
+        req.write(body);
+        req.end();
+      });
+      if (status === 429) saw429 = true;
+    }
+    check('login rate limit keys on last XFF entry (spoof-proof)', saw429);
 
     // 11. CLI tests
     const cli = (args) => new Promise((resolve) => {
@@ -402,6 +533,38 @@ async function main() {
     check('cli screen screenshot saves cached frame', r.status === 0 && fs.readFileSync(shotPath).equals(jpeg), r.stderr);
     fs.rmSync(shotPath, { force: true });
 
+    // 12. No hardcoded host: session reuse, --host= form, env vars, flag precedence
+    const cliRaw = (args, extraEnv = {}) => new Promise((resolve) => {
+      const p = spawn('node', [path.join(__dirname, '..', 'cli.js'), ...args], {
+        timeout: 30000,
+        env: { ...process.env, PHONELINK_SESSION_FILE: TEST_SESSION, PHONELINK_HOST: '', PHONELINK_PORT: '', ...extraEnv },
+      });
+      let stdout = '';
+      let stderr = '';
+      p.stdout.on('data', (c) => (stdout += c));
+      p.stderr.on('data', (c) => (stderr += c));
+      p.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
+
+    r = await cliRaw(['devices']);
+    check('cli reuses host/port saved at login (no --host flag)', r.status === 0 && /Phone Alpha/.test(r.stdout), r.stderr);
+
+    r = await cliRaw([`--host=127.0.0.1`, `--port=${PORT}`, 'devices']);
+    check('cli accepts --host=/--port= form', r.status === 0 && /Phone Alpha/.test(r.stdout), r.stderr);
+
+    r = await cliRaw(['--host', `http://127.0.0.1:${PORT}/`, 'devices']);
+    check('cli normalizes pasted http://host:port/ URL', r.status === 0 && /Phone Alpha/.test(r.stdout), r.stderr);
+
+    r = await cliRaw(['devices'], { PHONELINK_HOST: '127.0.0.1', PHONELINK_PORT: String(PORT) });
+    check('cli honors PHONELINK_HOST/PHONELINK_PORT env', r.status === 0 && /Phone Alpha/.test(r.stdout), r.stderr);
+
+    const stale = JSON.parse(fs.readFileSync(TEST_SESSION, 'utf8'));
+    fs.writeFileSync(TEST_SESSION, JSON.stringify({ ...stale, host: '127.0.0.1', port: 1 }));
+    r = await cliRaw(['devices']);
+    check('cli fails against stale session host (simulated IP change)', r.status !== 0, r.stdout);
+    r = await cliRaw(['--host', '127.0.0.1', '--port', String(PORT), 'devices']);
+    check('cli --host flag overrides stale session host', r.status === 0 && /Phone Alpha/.test(r.stdout), r.stderr);
+
     screenWs.close();
     phone1Ws.close();
     phone2Ws.close();
@@ -409,6 +572,7 @@ async function main() {
     topWs.close();
   } finally {
     server.kill('SIGINT');
+    webStub.close();
     await wait(300);
     for (const f of [TEST_DB, `${TEST_DB}-wal`, `${TEST_DB}-shm`, TEST_SESSION]) {
       fs.rmSync(f, { force: true });
