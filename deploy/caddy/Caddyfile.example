@@ -1,19 +1,29 @@
-# /etc/caddy/Caddyfile
-# Production PhoneLink reverse proxy (Caddy alternative to nginx).
+# PhoneLink production site for the VPS (append to the existing /etc/caddy/Caddyfile;
+# do NOT overwrite sites belonging to other services).
 #
-# 1. Replace `phonelink.example.com` with your public hostname.
-# 2. Point that DNS name at the server's public IP and open ports 80/443.
-#    Caddy obtains and renews TLS certificates automatically.
-# 3. Install: sudo cp deploy/caddy/Caddyfile.example /etc/caddy/Caddyfile
-#    sudo caddy validate --config /etc/caddy/Caddyfile
-#    sudo systemctl reload caddy
+#   sudo caddy fmt --overwrite /etc/caddy/Caddyfile
+#   sudo caddy validate --config /etc/caddy/Caddyfile
+#   sudo systemctl reload caddy
 #
-# Keep the Node relay bound to 127.0.0.1:7842 (PHONELINK_BIND=127.0.0.1)
-# and leave 7842 firewalled. Caddy proxies everything and terminates TLS.
+# Caddy obtains and renews TLS for phonelink.fikashop.app automatically once
+# DNS points at this server and ports 80/443 are reachable.
+# Backend (127.0.0.1:7842) and Next console (127.0.0.1:4173) stay loopback-only.
 
-phonelink.example.com {
-    root * /opt/phonelink/web
-    encode gzip zstd
+phonelink.fikashop.app {
+    # Redacted access log: WS/pairing tokens travel in query strings, so the
+    # token parameter must never be written to disk.
+    log {
+        output file /var/log/caddy/phonelink.access.log {
+            roll_size 10mb
+            roll_keep 5
+            roll_keep_for 720h
+        }
+        format filter {
+            request>uri query {
+                replace token <redacted>
+            }
+        }
+    }
 
     header {
         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
@@ -23,6 +33,8 @@ phonelink.example.com {
         Permissions-Policy "geolocation=(), microphone=(), camera=()"
         -Server
     }
+
+    encode gzip zstd
 
     # ---- HTTP API (proxied to the Node relay on 127.0.0.1:7842) ----
     handle /api/* {
@@ -64,9 +76,15 @@ phonelink.example.com {
         }
     }
 
-    # ---- Static web dashboard (SPA fallback) ----
+    # ---- Next.js web console (phonelink-web.service on loopback) ----
     handle {
-        try_files {path} /index.html
-        file_server
+        reverse_proxy 127.0.0.1:4173 {
+            flush_interval -1
+            transport http {
+                dial_timeout 10s
+                read_timeout 120s
+                write_timeout 120s
+            }
+        }
     }
 }

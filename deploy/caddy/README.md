@@ -1,20 +1,17 @@
 # Deploy PhoneLink with Caddy
 
-This is the Caddy-based alternative to the nginx setup in
-[`../README.md`](../README.md). Caddy terminates TLS (automatic Let's Encrypt
-certificates), serves the static web dashboard from `/opt/phonelink/web`, and
+This is the production VPS deployment: Caddy terminates TLS (automatic
+Let's Encrypt certificates for `phonelink.fikashop.app`), proxies pages to
+the Next.js console (`phonelink-web.service` on `127.0.0.1:4173`), and
 proxies `/api/*`, `/download/*` (the Device Owner provisioning APK) and every
-WebSocket endpoint to the Node relay on `127.0.0.1:7842`.
+WebSocket endpoint to the Node relay on `127.0.0.1:7842`. Both upstreams stay
+loopback-only. See [`../VPS_DEPLOY.md`](../VPS_DEPLOY.md) for the full runbook;
+this file covers just the Caddy-specific parts.
 
-You do **not** need nginx for this deployment. If nginx is installed, stop and
-disable it so Caddy can own ports `80`/`443`:
-
-```bash
-sudo systemctl disable --now nginx
-```
-
-The systemd service (`deploy/systemd/phonelink-backend.service`) has no nginx
-dependency — it only binds the loopback port — so nothing else changes.
+Caddy is already installed on the VPS, so nothing here stops or reconfigures
+other Caddy sites — **append** the `phonelink.fikashop.app` site from
+[`Caddyfile.example`](Caddyfile.example) to the existing `/etc/caddy/Caddyfile`
+and reload after `caddy validate`.
 
 ## 1. Install Node.js and Caddy
 
@@ -46,21 +43,26 @@ caddy version
 
 Follow steps 2–4 of the [main deploy guide](../README.md#2-create-the-service-user-and-copy-the-project):
 
+Clone the repo into `/opt/phonelink` (or copy `backend/`, `web-next/` and
+`deploy/` there), then:
+
 ```bash
 sudo useradd --system --home /opt/phonelink --shell /usr/sbin/nologin phonelink
 sudo mkdir -p /opt/phonelink /etc/phonelink
-
-sudo cp -r backend /opt/phonelink/backend
-sudo cp -r web /opt/phonelink/web
 sudo chown -R phonelink:phonelink /opt/phonelink
 
 cd /opt/phonelink/backend
 sudo -u phonelink npm ci --omit=dev
 
+cd /opt/phonelink/web-next
+sudo -u phonelink npm ci
+sudo -u phonelink npm run build
+
 sudo cp /path/to/phonelink/deploy/systemd/phonelink-backend.service /etc/systemd/system/
+sudo cp /path/to/phonelink/deploy/systemd/phonelink-web.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now phonelink-backend
-sudo systemctl status phonelink-backend
+sudo systemctl enable --now phonelink-backend phonelink-web
+sudo systemctl status phonelink-backend phonelink-web
 ```
 
 ## 3. Configure the backend for TLS behind Caddy
@@ -78,17 +80,19 @@ PHONELINK_BIND=127.0.0.1
 PHONELINK_SERVE_WEB=0
 PHONELINK_WEB_DIR=/opt/phonelink/web
 PHONELINK_DB_PATH=/opt/phonelink/data/phonelink.db
-PHONELINK_DASHBOARD_URL=https://phonelink.example.com/
-PHONELINK_QR_HOST=phonelink.example.com
+PHONELINK_DASHBOARD_URL=https://phonelink.fikashop.app/
+PHONELINK_QR_HOST=phonelink.fikashop.app
 PHONELINK_QR_PORT=443
-PHONELINK_CORS_ORIGIN=https://phonelink.example.com
-PHONELINK_ALLOW_REGISTER=0
+PHONELINK_CORS_ORIGIN=https://phonelink.fikashop.app
+PHONELINK_ALLOW_REGISTER=1
+PHONELINK_MIN_PASSWORD_LENGTH=12
 PHONELINK_JWT_SECRET=replace-with-openssl-rand-hex-48
 PHONELINK_TOP_ADMIN_PASSWORD=replace-with-a-strong-password
 ```
 
-Replace `phonelink.example.com` with your public hostname. Generate the secret
-with `openssl rand -hex 48`. Lock the file down and restart:
+Generate the secret with `openssl rand -hex 48` and set a strong unique Top
+Admin password (registration of regular administrators stays open; accounts
+must be at least 12 characters). Lock the file down and restart:
 
 ```bash
 sudo chown root:phonelink /etc/phonelink/backend.env
@@ -96,7 +100,8 @@ sudo chmod 640 /etc/phonelink/backend.env
 sudo systemctl restart phonelink-backend
 ```
 
-`PHONELINK_SERVE_WEB=0` keeps the relay API-only; Caddy serves the static files.
+`PHONELINK_SERVE_WEB=0` keeps the relay API-only; Caddy proxies pages to the
+Next console on loopback `4173` and API/WebSocket traffic to the relay.
 
 ## 4. Install the Caddy site
 
@@ -118,25 +123,25 @@ where possible. Use `sudo systemctl restart caddy` if a reload is not picked up.
 
 ### Files the `caddy` user must read
 
-Caddy runs as the `caddy` user. It needs read access to the web root and
-traverse access to the parent directory. Do **not** widen permissions on the
-database or backend directories.
+Caddy only reverse-proxies (no static web root in this deployment), so it
+needs no read access to `/opt/phonelink`. It does need to write its access
+log and certificate storage:
 
 ```bash
-sudo chmod 755 /opt/phonelink
-sudo chmod -R a+rX /opt/phonelink/web
+sudo install -d -o caddy -g caddy -m 750 /var/log/caddy
+# certificate storage is managed by the caddy package (/var/lib/caddy)
 ```
 
 ## 5. DNS and firewall
 
 1. Point an `A`/`AAAA` record for your hostname at the server's public IP.
 2. Open `80` (HTTP-01 challenge + redirect) and `443` (HTTPS/WSS).
-3. Keep `7842` closed — Caddy proxies to it over loopback.
+3. Keep `7842` and `4173` closed — Caddy proxies to both over loopback.
 
 ```bash
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
-# do NOT open 7842
+# do NOT open 7842 or 4173
 ```
 
 Caddy obtains and renews certificates automatically once DNS resolves and port
@@ -145,16 +150,16 @@ Caddy obtains and renews certificates automatically once DNS resolves and port
 ## 6. Verify
 
 ```bash
-curl https://phonelink.example.com/api/info   # expect version: 2
+curl https://phonelink.fikashop.app/api/info   # expect version: 2
 sudo systemctl status phonelink-backend
 sudo systemctl status caddy
 journalctl -u caddy -f                         # TLS + request logs
 ```
 
-Open `https://phonelink.example.com/` in a browser; the dashboard should reach
+Open `https://phonelink.fikashop.app/` in a browser; the console should reach
 the admin WebSocket at `/ws/admin`. Then test from a phone:
 
-1. On the Client phone enter `https://phonelink.example.com` — the Android
+1. On the Client phone enter `https://phonelink.fikashop.app` — the Android
    client derives `wss://` automatically.
 2. Claim the pairing QR/token from an Admin phone or the dashboard.
 3. Confirm the phone shows online, then test screen mirroring, files, and
@@ -167,8 +172,7 @@ complete. Run the site on plain HTTP instead by changing the site address in
 the Caddyfile to an explicit HTTP address:
 
 ```caddy
-http://192.168.1.50 {
-    root * /opt/phonelink/web
+http://192.168.1.5 {
     encode gzip zstd
 
     handle /api/* {
@@ -194,8 +198,7 @@ http://192.168.1.50 {
     }
 
     handle {
-        try_files {path} /index.html
-        file_server
+        reverse_proxy 127.0.0.1:4173
     }
 }
 ```
@@ -203,10 +206,10 @@ http://192.168.1.50 {
 Then match the backend env to HTTP:
 
 ```bash
-PHONELINK_DASHBOARD_URL=http://192.168.1.50/
-PHONELINK_QR_HOST=192.168.1.50
+PHONELINK_DASHBOARD_URL=http://192.168.1.5/
+PHONELINK_QR_HOST=192.168.1.5
 PHONELINK_QR_PORT=80
-PHONELINK_CORS_ORIGIN=http://192.168.1.50
+PHONELINK_CORS_ORIGIN=http://192.168.1.5
 ```
 
 Keep this on a trusted LAN or VPN. Do not use Caddy's internal CA for phone

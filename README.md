@@ -225,7 +225,7 @@ npm run web
 
 ## CLI
 
-The CLI defaults to `192.168.1.6:7842` but every installed copy can point elsewhere with `--host`/`--port`. Login is required; the session is saved to `~/.phonelink/session.json` (mode `0600`).
+The CLI has no hardcoded relay IP: the address is resolved from `--host`/`--port` flags, then `PHONELINK_HOST`/`PHONELINK_PORT`, then the address saved at login, then `127.0.0.1:7842`. Login is required; the session (including host/port) is saved to `~/.phonelink/session.json` (mode `0600`) and reused by later commands, so a changed server IP only needs one fresh `login --host …`.
 
 ```bash
 phonelink --host localhost login admin@example.com change-me
