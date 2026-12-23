@@ -1,0 +1,2007 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "PhoneLink Developer API",
+    "version": "2",
+    "description": "HTTP API for reading and commanding devices managed by a PhoneLink administrator. The server reports API major version 2 from GET /api/info; paths are not prefixed with /v2."
+  },
+  "servers": [
+    {
+      "url": "https://phonelink.fikashop.app",
+      "description": "PhoneLink production relay"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Getting Started"
+    },
+    {
+      "name": "Devices"
+    },
+    {
+      "name": "Monitoring"
+    },
+    {
+      "name": "Device Commands"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "PhoneLink API key",
+        "description": "Create a key in the authenticated PhoneLink console under Settings → Developer API Keys. Use the key in the Authorization header; never put it in a URL."
+      }
+    },
+    "parameters": {
+      "DeviceId": {
+        "name": "deviceId",
+        "in": "path",
+        "required": true,
+        "description": "ID of a device visible to the authenticated administrator.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "a9b107a1-913f-4bb7-80dc-2345b142e691"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "cmd": {
+            "type": "string"
+          }
+        }
+      },
+      "CommandRequest": {
+        "type": "object",
+        "required": [
+          "cmd"
+        ],
+        "properties": {
+          "cmd": {
+            "type": "string",
+            "description": "A command supported by the installed PhoneLink Android client. See the command catalog below. API keys can run only commands marked key-allowed."
+          },
+          "args": {
+            "type": "object",
+            "description": "Command-specific arguments. See the command catalog for supported fields."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 2000,
+            "maximum": 120000,
+            "default": 30000,
+            "description": "How long the relay waits for the device response. The server clamps values to 2,000–120,000 ms."
+          },
+          "confirmPassword": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Administrator password required for wipe_data when using an account JWT. API keys cannot run wipe commands. Do not send this field with an API key."
+          }
+        },
+        "examples": [
+          {
+            "cmd": "ring",
+            "timeoutMs": 15000
+          }
+        ]
+      },
+      "CommandResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "cmd"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "cmd": {
+            "type": "string"
+          },
+          "data": {
+            "description": "Command-specific data returned by the Android client.",
+            "oneOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "array",
+                "items": {}
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "Device": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "adminId": {
+            "type": "string"
+          },
+          "adminEmail": {
+            "type": "string"
+          },
+          "alias": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "brand": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "os": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "osVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sdk": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "grants": {
+            "type": "object"
+          },
+          "battery": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "network": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "system": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isOnline": {
+            "type": "boolean"
+          },
+          "lastSeenAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Unix timestamp in milliseconds."
+          },
+          "pairedAt": {
+            "type": "integer",
+            "description": "Unix timestamp in milliseconds."
+          },
+          "lastLocations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Location"
+            }
+          },
+          "policy": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      },
+      "Location": {
+        "type": "object",
+        "properties": {
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "accuracy": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "altitude": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "speed": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "heading": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recordedAt": {
+            "type": "integer",
+            "description": "Unix timestamp in milliseconds."
+          }
+        }
+      },
+      "CommandLog": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "deviceId": {
+            "type": "string"
+          },
+          "actorUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorEmail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorRole": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorType": {
+            "type": "string",
+            "enum": [
+              "jwt",
+              "api_key"
+            ]
+          },
+          "apiKeyId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cmd": {
+            "type": "string"
+          },
+          "args": {
+            "type": "object"
+          },
+          "ok": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "resultSummary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "integer",
+            "description": "Unix timestamp in milliseconds."
+          },
+          "completedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Unix timestamp in milliseconds."
+          }
+        }
+      },
+      "LegacyScreenFrame": {
+        "type": "object",
+        "properties": {
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "at": {
+            "type": "integer"
+          },
+          "b64": {
+            "type": "string",
+            "description": "Base64-encoded cached legacy frame."
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/info": {
+      "get": {
+        "operationId": "getApiInfo",
+        "tags": [
+          "Getting Started"
+        ],
+        "summary": "Get API and relay information",
+        "description": "Returns public relay metadata, including the API major version. This response does not represent a health check or device status.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Relay metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer",
+                      "example": 2
+                    },
+                    "ips": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "port": {
+                      "type": "integer"
+                    },
+                    "qrHost": {
+                      "type": "string"
+                    },
+                    "qrPort": {
+                      "type": "integer"
+                    },
+                    "scheme": {
+                      "type": "string"
+                    },
+                    "allowRegistration": {
+                      "type": "boolean"
+                    },
+                    "topAdminEmail": {
+                      "type": "string"
+                    },
+                    "dashboard": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "version": 2,
+                  "ips": [
+                    "203.0.113.10"
+                  ],
+                  "port": 7842,
+                  "qrHost": "phonelink.fikashop.app",
+                  "qrPort": 443,
+                  "scheme": "https",
+                  "allowRegistration": true,
+                  "topAdminEmail": "admin@example.com",
+                  "dashboard": "https://phonelink.fikashop.app"
+                }
+              }
+            }
+          }
+        },
+        "x-phonelink-category": "Getting Started"
+      }
+    },
+    "/api/devices": {
+      "get": {
+        "operationId": "listDevices",
+        "tags": [
+          "Devices"
+        ],
+        "summary": "List managed devices",
+        "description": "Returns devices visible to the API key owner, with current reported status, battery/network snapshots, recent locations, and policy information.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-required-scopes": [
+          "devices:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Visible devices.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "devices"
+                  ],
+                  "properties": {
+                    "devices": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Device"
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "devices": [
+                    {
+                      "id": "a9b107a1-913f-4bb7-80dc-2345b142e691",
+                      "alias": "Warehouse phone",
+                      "model": "Pixel 8",
+                      "isOnline": true,
+                      "lastSeenAt": 1730000000000,
+                      "battery": {
+                        "level": 83,
+                        "charging": false
+                      },
+                      "network": {
+                        "type": "wifi",
+                        "online": true
+                      },
+                      "lastLocations": [],
+                      "policy": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired, or revoked credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-phonelink-category": "Devices"
+      }
+    },
+    "/api/devices/{deviceId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DeviceId"
+        }
+      ],
+      "get": {
+        "operationId": "getDevice",
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Get a device",
+        "description": "Returns the device record, recent saved locations, current policy, and recent command logs. Online state and lastSeenAt are the available device-status fields; there is no separate REST status route.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-required-scopes": [
+          "devices:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Device details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "device",
+                    "locations",
+                    "logs"
+                  ],
+                  "properties": {
+                    "device": {
+                      "$ref": "#/components/schemas/Device"
+                    },
+                    "locations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "policy": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "logs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CommandLog"
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "device": {
+                    "id": "a9b107a1-913f-4bb7-80dc-2345b142e691",
+                    "alias": "Warehouse phone",
+                    "model": "Pixel 8",
+                    "isOnline": true,
+                    "lastSeenAt": 1730000000000,
+                    "battery": {
+                      "level": 83,
+                      "charging": false
+                    }
+                  },
+                  "locations": [],
+                  "policy": null,
+                  "logs": []
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key owner cannot access this device.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Device not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-phonelink-category": "Devices"
+      }
+    },
+    "/api/devices/{deviceId}/locations": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DeviceId"
+        }
+      ],
+      "get": {
+        "operationId": "listDeviceLocations",
+        "tags": [
+          "Monitoring"
+        ],
+        "summary": "List device locations",
+        "description": "Returns the most recent saved location records for a device. This is a polling endpoint; the developer API does not currently provide location webhooks or an event stream.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-required-scopes": [
+          "devices:read"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum locations returned. Defaults to 5; the repository clamps the requested value to 1–200.",
+            "schema": {
+              "type": "integer",
+              "default": 5,
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Locations, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deviceId",
+                    "locations"
+                  ],
+                  "properties": {
+                    "deviceId": {
+                      "type": "string"
+                    },
+                    "locations": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Location"
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "deviceId": "a9b107a1-913f-4bb7-80dc-2345b142e691",
+                  "locations": [
+                    {
+                      "latitude": -1.2921,
+                      "longitude": 36.8219,
+                      "accuracy": 8,
+                      "source": "background",
+                      "recordedAt": 1730000000000
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key owner cannot access this device.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Device not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-phonelink-category": "Monitoring"
+      }
+    },
+    "/api/devices/{deviceId}/logs": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DeviceId"
+        }
+      ],
+      "get": {
+        "operationId": "listDeviceCommandLogs",
+        "tags": [
+          "Monitoring"
+        ],
+        "summary": "List device command logs",
+        "description": "Returns recent command audit entries. Sensitive arguments such as PINs and passwords are redacted by the server.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-required-scopes": [
+          "devices:read"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum entries returned. Defaults to 50; the repository clamps the requested value to 1–200.",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Command logs, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deviceId",
+                    "logs"
+                  ],
+                  "properties": {
+                    "deviceId": {
+                      "type": "string"
+                    },
+                    "logs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CommandLog"
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "deviceId": "a9b107a1-913f-4bb7-80dc-2345b142e691",
+                  "logs": [
+                    {
+                      "id": 42,
+                      "deviceId": "a9b107a1-913f-4bb7-80dc-2345b142e691",
+                      "actorEmail": "developer@example.com",
+                      "actorType": "api_key",
+                      "cmd": "vibrate",
+                      "args": {},
+                      "ok": true,
+                      "resultSummary": "ringing",
+                      "createdAt": 1730000000000
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key owner cannot access this device.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Device not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-phonelink-category": "Monitoring"
+      }
+    },
+    "/api/devices/{deviceId}/screen/latest": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DeviceId"
+        }
+      ],
+      "get": {
+        "operationId": "getCachedScreenFrame",
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Get a cached screen frame",
+        "description": "Returns the cached legacy plaintext frame, if present. This route does not create a screen session, provide a stream, or return the E2E-encrypted frame cache. Screen session and streaming APIs are not currently available to developer API keys.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-required-scopes": [
+          "devices:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Cached frame and stream state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "frame",
+                    "streaming"
+                  ],
+                  "properties": {
+                    "frame": {
+                      "$ref": "#/components/schemas/LegacyScreenFrame"
+                    },
+                    "streaming": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "frame": {
+                    "width": 360,
+                    "height": 640,
+                    "at": 1730000000000,
+                    "b64": "..."
+                  },
+                  "streaming": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key owner cannot access this device.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No legacy screen frame is cached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "no screen frame cached yet"
+                }
+              }
+            }
+          }
+        },
+        "x-phonelink-category": "Devices"
+      }
+    },
+    "/api/devices/{deviceId}/command": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DeviceId"
+        }
+      ],
+      "post": {
+        "operationId": "sendDeviceCommand",
+        "tags": [
+          "Device Commands"
+        ],
+        "summary": "Send a device command",
+        "description": "Sends a supported command to an online device and waits for its result. API keys need the devices:command scope and may run only commands marked key-allowed in the catalog. Account JWTs can use supported commands subject to server checks; wipe_data also requires the administrator password.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-required-scopes": [
+          "devices:command"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest"
+              },
+              "example": {
+                "cmd": "ring",
+                "timeoutMs": 15000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Command completed. The data shape depends on the command.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                },
+                "example": {
+                  "ok": true,
+                  "cmd": "ring",
+                  "data": {
+                    "result": "ringing"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing command or the device rejected/does not support the command.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "cmd": "unknown",
+                  "error": "unknown command: unknown"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device access denied, command scope missing, command blocked for API keys, or password confirmation required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "cmd": "wipe_data",
+                  "error": "wipe_data is blocked for API keys"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Device not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Command rate limit exceeded for this API key. The server includes Retry-After.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds until the rate-limit window resets."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "cmd": "ring",
+                  "error": "too many commands for this API key, try again later"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Device is offline.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "cmd": "ring",
+                  "error": "device is offline"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Command timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "cmd": "ring",
+                  "error": "ring timed out"
+                }
+              }
+            }
+          }
+        },
+        "x-phonelink-category": "Device Commands"
+      }
+    }
+  },
+  "x-phonelink-auth": {
+    "header": "Authorization: Bearer <API_KEY>",
+    "scopes": [
+      {
+        "name": "devices:read",
+        "description": "List and read devices, saved locations, command logs, and the cached legacy screen frame."
+      },
+      {
+        "name": "devices:command",
+        "description": "Run commands allowed to API keys. This scope also includes devices:read."
+      }
+    ],
+    "keyManagement": "Create and revoke keys in the authenticated web console at Settings → Developer API Keys. Key management is not available using an API key."
+  },
+  "x-phonelink-rateLimits": {
+    "commandsPerMinuteDefault": 120,
+    "description": "Per API key. Configurable on the server with PHONELINK_RATE_LIMIT_COMMAND. The server returns HTTP 429 and Retry-After when exceeded."
+  },
+  "x-phonelink-commandPolicy": {
+    "apiKeyBlocked": [
+      "wipe_data",
+      "set_lock_password",
+      "lock_password_changes",
+      "unlock_password_changes",
+      "set_password_rules",
+      "unlock",
+      "reboot",
+      "shutdown",
+      "location_on",
+      "location_off",
+      "storage_grant",
+      "clipboard_get",
+      "clipboard_set",
+      "fs_write",
+      "fs_delete",
+      "fs_rename",
+      "fs_mkdir",
+      "fs_read",
+      "fs_chunk",
+      "dpc_permit_accessibility",
+      "dpc_apply_restrictions",
+      "dpc_clear_restrictions",
+      "dpc_set_install_blocked",
+      "dpc_set_uninstall_blocked",
+      "dpc_unenroll",
+      "dpc_set_password_complexity",
+      "dpc_set_min_password_length"
+    ],
+    "dpcReadOnlyCommandsAllowed": [
+      "dpc_status",
+      "dpc_accessibility_status",
+      "dpc_audit_logs",
+      "dpc_provision_command"
+    ],
+    "wipeConfirmation": "The wipe_data command requires the administrator password when using an account JWT. API keys are blocked from wipe_data."
+  },
+  "x-phonelink-command-groups": [
+    {
+      "name": "Status and telemetry",
+      "commands": [
+        {
+          "name": "ping",
+          "summary": "Check that the device responds.",
+          "args": []
+        },
+        {
+          "name": "info",
+          "summary": "Read device and system information.",
+          "args": []
+        },
+        {
+          "name": "battery",
+          "summary": "Read current battery and power data.",
+          "args": []
+        },
+        {
+          "name": "power",
+          "summary": "Read current power state.",
+          "args": []
+        },
+        {
+          "name": "power_status",
+          "summary": "Alias handled by the device for power status.",
+          "args": []
+        },
+        {
+          "name": "storage",
+          "summary": "Read storage capacity information.",
+          "args": []
+        },
+        {
+          "name": "memory",
+          "summary": "Read memory totals and availability.",
+          "args": []
+        },
+        {
+          "name": "display",
+          "summary": "Read display dimensions and density.",
+          "args": []
+        },
+        {
+          "name": "network",
+          "summary": "Read current network information.",
+          "args": []
+        },
+        {
+          "name": "uptime",
+          "summary": "Read device uptime.",
+          "args": []
+        },
+        {
+          "name": "system",
+          "summary": "Read combined system, battery, and network information.",
+          "args": []
+        },
+        {
+          "name": "systemInfo",
+          "summary": "Alias handled by the device for system information.",
+          "args": []
+        },
+        {
+          "name": "admin_status",
+          "summary": "Read PhoneLink grants and administration status.",
+          "args": []
+        },
+        {
+          "name": "grants",
+          "summary": "Server alias for admin_status.",
+          "args": []
+        },
+        {
+          "name": "accessibility_status",
+          "summary": "Read whether the accessibility service is active.",
+          "args": []
+        }
+      ]
+    },
+    {
+      "name": "Location",
+      "commands": [
+        {
+          "name": "locate",
+          "summary": "Request a current or last-known location fix.",
+          "args": [
+            {
+              "name": "mode",
+              "type": "string",
+              "required": false,
+              "default": "current",
+              "description": "Use current or last."
+            }
+          ]
+        },
+        {
+          "name": "location_status",
+          "summary": "Read location enabled state, permission, and Device Owner state.",
+          "args": []
+        },
+        {
+          "name": "location_enabled",
+          "summary": "Alias handled by the device for location status.",
+          "args": []
+        },
+        {
+          "name": "locate_status",
+          "summary": "Alias handled by the device for location status.",
+          "args": []
+        },
+        {
+          "name": "location_on",
+          "summary": "Enable device location (blocked for API keys).",
+          "args": [
+            {
+              "name": "lock",
+              "type": "boolean",
+              "required": false,
+              "default": true
+            },
+            {
+              "name": "mode",
+              "type": "string",
+              "required": false,
+              "default": "current"
+            }
+          ]
+        },
+        {
+          "name": "locate_on",
+          "summary": "Alias for location_on; blocked for API keys.",
+          "args": []
+        },
+        {
+          "name": "enable_location",
+          "summary": "Alias for location_on; blocked for API keys.",
+          "args": []
+        },
+        {
+          "name": "location_off",
+          "summary": "Disable device location (blocked for API keys).",
+          "args": []
+        },
+        {
+          "name": "locate_off",
+          "summary": "Alias for location_off; blocked for API keys.",
+          "args": []
+        },
+        {
+          "name": "disable_location",
+          "summary": "Alias for location_off; blocked for API keys.",
+          "args": []
+        },
+        {
+          "name": "storage_grant",
+          "summary": "Grant PhoneLink storage permissions (blocked for API keys).",
+          "args": []
+        }
+      ]
+    },
+    {
+      "name": "Device actions and interaction",
+      "commands": [
+        {
+          "name": "lock",
+          "summary": "Lock the device screen.",
+          "args": []
+        },
+        {
+          "name": "unlock",
+          "summary": "Unlock using the supplied screen PIN/password (blocked for API keys).",
+          "args": [
+            {
+              "name": "pin",
+              "type": "string",
+              "required": true,
+              "sensitive": true
+            }
+          ]
+        },
+        {
+          "name": "wake",
+          "summary": "Wake the device screen.",
+          "args": []
+        },
+        {
+          "name": "toast",
+          "summary": "Show a message on the device.",
+          "args": [
+            {
+              "name": "message",
+              "type": "string",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "vibrate",
+          "summary": "Play the device ringtone until stopped.",
+          "args": []
+        },
+        {
+          "name": "ring",
+          "summary": "Server alias for vibrate.",
+          "args": []
+        },
+        {
+          "name": "vibrate_stop",
+          "summary": "Stop the active ringtone/vibration.",
+          "args": []
+        },
+        {
+          "name": "ring_stop",
+          "summary": "Server alias for vibrate_stop.",
+          "args": []
+        },
+        {
+          "name": "open_url",
+          "summary": "Open a URL on the device.",
+          "args": [
+            {
+              "name": "url",
+              "type": "string",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "clipboard_get",
+          "summary": "Read the device clipboard (blocked for API keys).",
+          "args": []
+        },
+        {
+          "name": "clipboard_set",
+          "summary": "Set device clipboard text (blocked for API keys).",
+          "args": [
+            {
+              "name": "text",
+              "type": "string",
+              "required": true,
+              "sensitive": true
+            }
+          ]
+        },
+        {
+          "name": "audio_mute",
+          "summary": "Mute or unmute media audio.",
+          "args": [
+            {
+              "name": "mute",
+              "type": "boolean",
+              "required": false,
+              "default": true
+            }
+          ]
+        },
+        {
+          "name": "audio_volume",
+          "summary": "Set media volume from 0–100 (or 0.0–1.0).",
+          "args": [
+            {
+              "name": "volume",
+              "type": "number",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "audio_volume_step",
+          "summary": "Adjust media volume by signed steps.",
+          "args": [
+            {
+              "name": "step",
+              "type": "integer",
+              "required": false,
+              "default": 1
+            }
+          ]
+        },
+        {
+          "name": "tap",
+          "summary": "Tap a screen coordinate; requires PhoneLink Accessibility.",
+          "args": [
+            {
+              "name": "x",
+              "type": "number",
+              "required": true
+            },
+            {
+              "name": "y",
+              "type": "number",
+              "required": true
+            },
+            {
+              "name": "normalized",
+              "type": "boolean",
+              "required": false,
+              "default": false
+            }
+          ]
+        },
+        {
+          "name": "swipe",
+          "summary": "Swipe between screen coordinates; requires PhoneLink Accessibility.",
+          "args": [
+            {
+              "name": "x1",
+              "type": "number",
+              "required": true
+            },
+            {
+              "name": "y1",
+              "type": "number",
+              "required": true
+            },
+            {
+              "name": "x2",
+              "type": "number",
+              "required": true
+            },
+            {
+              "name": "y2",
+              "type": "number",
+              "required": true
+            },
+            {
+              "name": "durationMs",
+              "type": "integer",
+              "required": false,
+              "default": 300
+            },
+            {
+              "name": "normalized",
+              "type": "boolean",
+              "required": false,
+              "default": false
+            }
+          ]
+        },
+        {
+          "name": "scroll",
+          "summary": "Scroll at a screen coordinate; requires PhoneLink Accessibility.",
+          "args": [
+            {
+              "name": "x",
+              "type": "number",
+              "required": true
+            },
+            {
+              "name": "y",
+              "type": "number",
+              "required": true
+            },
+            {
+              "name": "direction",
+              "type": "integer",
+              "required": false,
+              "default": -1
+            },
+            {
+              "name": "normalized",
+              "type": "boolean",
+              "required": false,
+              "default": false
+            }
+          ]
+        },
+        {
+          "name": "key",
+          "summary": "Send a supported global key/action; requires PhoneLink Accessibility.",
+          "args": [
+            {
+              "name": "name",
+              "type": "string",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "key_code",
+          "summary": "Send an Android key code; requires PhoneLink Accessibility.",
+          "args": [
+            {
+              "name": "code",
+              "type": "integer",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "text",
+          "summary": "Type into the focused field; requires PhoneLink Accessibility.",
+          "args": [
+            {
+              "name": "text",
+              "type": "string",
+              "required": true,
+              "sensitive": true
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "summary": "Type into the active search field; requires PhoneLink Accessibility.",
+          "args": [
+            {
+              "name": "text",
+              "type": "string",
+              "required": true,
+              "sensitive": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Remote screen controls",
+      "description": "These are device commands, not a public screen-session or streaming API. Starting capture may require on-device MediaProjection approval.",
+      "commands": [
+        {
+          "name": "screen_status",
+          "summary": "Read current screen capture status.",
+          "args": []
+        },
+        {
+          "name": "screen_start",
+          "summary": "Request screen capture; device owner may need to approve capture on the phone.",
+          "args": [
+            {
+              "name": "width",
+              "type": "integer",
+              "required": false,
+              "default": 720
+            },
+            {
+              "name": "fps",
+              "type": "integer",
+              "required": false,
+              "default": 8
+            },
+            {
+              "name": "quality",
+              "type": "integer",
+              "required": false,
+              "default": 70
+            },
+            {
+              "name": "audio",
+              "type": "boolean",
+              "required": false,
+              "default": false
+            },
+            {
+              "name": "h264",
+              "type": "boolean",
+              "required": false,
+              "default": false
+            }
+          ]
+        },
+        {
+          "name": "screen_stop",
+          "summary": "Stop the active screen capture service.",
+          "args": []
+        },
+        {
+          "name": "screen_options",
+          "summary": "Change options for a running screen capture service.",
+          "args": [
+            {
+              "name": "width",
+              "type": "integer",
+              "required": false,
+              "default": 720
+            },
+            {
+              "name": "fps",
+              "type": "integer",
+              "required": false,
+              "default": 8
+            },
+            {
+              "name": "quality",
+              "type": "integer",
+              "required": false,
+              "default": 70
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Device files",
+      "commands": [
+        {
+          "name": "fs_list",
+          "summary": "List a device directory.",
+          "args": [
+            {
+              "name": "path",
+              "type": "string",
+              "required": false
+            }
+          ]
+        },
+        {
+          "name": "fs_stat",
+          "summary": "Read metadata for a device path.",
+          "args": [
+            {
+              "name": "path",
+              "type": "string",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "fs_read",
+          "summary": "Read a device file (blocked for API keys).",
+          "args": [
+            {
+              "name": "path",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "maxBytes",
+              "type": "integer",
+              "required": false,
+              "default": 524288
+            }
+          ]
+        },
+        {
+          "name": "fs_chunk",
+          "summary": "Read a file chunk (blocked for API keys).",
+          "args": [
+            {
+              "name": "path",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "start",
+              "type": "integer",
+              "required": false,
+              "default": 0
+            },
+            {
+              "name": "length",
+              "type": "integer",
+              "required": false,
+              "default": 524288
+            }
+          ]
+        },
+        {
+          "name": "fs_write",
+          "summary": "Write file content (blocked for API keys).",
+          "args": [
+            {
+              "name": "path",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "b64",
+              "type": "string",
+              "required": true,
+              "sensitive": true
+            },
+            {
+              "name": "append",
+              "type": "boolean",
+              "required": false,
+              "default": false
+            }
+          ]
+        },
+        {
+          "name": "fs_mkdir",
+          "summary": "Create a device directory (blocked for API keys).",
+          "args": [
+            {
+              "name": "path",
+              "type": "string",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "fs_delete",
+          "summary": "Delete a device path (blocked for API keys).",
+          "args": [
+            {
+              "name": "path",
+              "type": "string",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "fs_rename",
+          "summary": "Rename a device file or directory (blocked for API keys).",
+          "args": [
+            {
+              "name": "path",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "newName",
+              "type": "string",
+              "required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Security and device policy",
+      "commands": [
+        {
+          "name": "wipe_data",
+          "summary": "Wipe the device (blocked for API keys; JWT requires administrator password).",
+          "args": [
+            {
+              "name": "wipeExternal",
+              "type": "boolean",
+              "required": false,
+              "default": false
+            }
+          ]
+        },
+        {
+          "name": "wipe",
+          "summary": "Server alias for wipe_data; API keys cannot run it.",
+          "args": []
+        },
+        {
+          "name": "set_password_rules",
+          "summary": "Set screen-lock password requirements (blocked for API keys).",
+          "args": [
+            {
+              "name": "minLength",
+              "type": "integer",
+              "required": false,
+              "default": 6
+            },
+            {
+              "name": "pinOnly",
+              "type": "boolean",
+              "required": false,
+              "default": true
+            },
+            {
+              "name": "minNumeric",
+              "type": "integer",
+              "required": false,
+              "default": 4
+            }
+          ]
+        },
+        {
+          "name": "password_rules",
+          "summary": "Server alias for set_password_rules; API keys cannot run it.",
+          "args": []
+        },
+        {
+          "name": "set_lock_password",
+          "summary": "Change the screen-lock password (blocked for API keys).",
+          "args": [
+            {
+              "name": "password",
+              "type": "string",
+              "required": true,
+              "sensitive": true
+            }
+          ]
+        },
+        {
+          "name": "set_pin",
+          "summary": "Server alias for set_lock_password; API keys cannot run it.",
+          "args": [
+            {
+              "name": "pin",
+              "type": "string",
+              "required": true,
+              "sensitive": true
+            }
+          ]
+        },
+        {
+          "name": "lock_password_changes",
+          "summary": "Manage password-change policy (blocked for API keys).",
+          "args": []
+        },
+        {
+          "name": "unlock_password_changes",
+          "summary": "Release password-change policy (blocked for API keys).",
+          "args": []
+        },
+        {
+          "name": "shutdown",
+          "summary": "Shut down the device (blocked for API keys).",
+          "args": []
+        },
+        {
+          "name": "reboot",
+          "summary": "Reboot the device (blocked for API keys).",
+          "args": []
+        },
+        {
+          "name": "restart",
+          "summary": "Server alias for reboot; API keys cannot run it.",
+          "args": []
+        },
+        {
+          "name": "dpc_status",
+          "summary": "Read Device Owner status. Its response can include a recovery token; handle it as sensitive.",
+          "args": []
+        },
+        {
+          "name": "dpc_provision_command",
+          "summary": "Read the Device Owner provisioning command.",
+          "args": []
+        },
+        {
+          "name": "dpc_accessibility_status",
+          "summary": "Read the Device Owner accessibility status.",
+          "args": []
+        },
+        {
+          "name": "dpc_audit_logs",
+          "summary": "Read the on-device Device Owner audit log.",
+          "args": []
+        },
+        {
+          "name": "dpc_permit_accessibility",
+          "summary": "Change Device Owner accessibility policy (blocked for API keys).",
+          "args": [
+            {
+              "name": "enable",
+              "type": "boolean",
+              "required": false,
+              "default": true
+            }
+          ]
+        },
+        {
+          "name": "dpc_apply_restrictions",
+          "summary": "Apply Device Owner restrictions (blocked for API keys).",
+          "args": []
+        },
+        {
+          "name": "dpc_clear_restrictions",
+          "summary": "Clear Device Owner restrictions (blocked for API keys).",
+          "args": []
+        },
+        {
+          "name": "dpc_set_install_blocked",
+          "summary": "Change app-install policy (blocked for API keys).",
+          "args": [
+            {
+              "name": "blocked",
+              "type": "boolean",
+              "required": false,
+              "default": true
+            }
+          ]
+        },
+        {
+          "name": "dpc_set_uninstall_blocked",
+          "summary": "Change app-uninstall policy (blocked for API keys).",
+          "args": [
+            {
+              "name": "blocked",
+              "type": "boolean",
+              "required": false,
+              "default": true
+            }
+          ]
+        },
+        {
+          "name": "dpc_unenroll",
+          "summary": "Remove Device Owner enrollment (blocked for API keys).",
+          "args": [
+            {
+              "name": "recoveryToken",
+              "type": "string",
+              "required": true,
+              "sensitive": true
+            }
+          ]
+        },
+        {
+          "name": "dpc_set_password_complexity",
+          "summary": "Change Device Owner password complexity (blocked for API keys).",
+          "args": [
+            {
+              "name": "complexity",
+              "type": "integer",
+              "required": false,
+              "default": 2
+            }
+          ]
+        },
+        {
+          "name": "dpc_set_min_password_length",
+          "summary": "Change Device Owner minimum password length (blocked for API keys).",
+          "args": [
+            {
+              "name": "length",
+              "type": "integer",
+              "required": false,
+              "default": 6
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "x-phonelink-aliases": {
+    "ring": "vibrate",
+    "ring_stop": "vibrate_stop",
+    "password_rules": "set_password_rules",
+    "set_pin": "set_lock_password",
+    "wipe": "wipe_data",
+    "restart": "reboot",
+    "grants": "admin_status",
+    "locate_on": "location_on",
+    "locate_off": "location_off",
+    "enable_location": "location_on",
+    "disable_location": "location_off"
+  }
+}

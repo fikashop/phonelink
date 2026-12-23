@@ -36,6 +36,11 @@ phonelink.fikashop.app {
 
     encode gzip zstd
 
+    # ---- API entry page (exact /api only; /api/* stays on the relay) ----
+    handle /api {
+        reverse_proxy 127.0.0.1:4173
+    }
+
     # ---- HTTP API (proxied to the Node relay on 127.0.0.1:7842) ----
     handle /api/* {
         reverse_proxy 127.0.0.1:7842 {

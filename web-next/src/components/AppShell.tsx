@@ -18,13 +18,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => { setNavOpen(false); }, [pathname]);
 
   const isLogin = pathname === '/login';
+  const isPublicRoute = isLogin || ['/docs', '/developers', '/api'].includes(pathname);
 
   useEffect(() => {
-    if (ready && !user && !isLogin) router.replace('/login');
+    if (ready && !user && !isPublicRoute) router.replace('/login');
     if (ready && user && isLogin) router.replace('/dashboard');
-  }, [ready, user, isLogin, router]);
+  }, [ready, user, isLogin, isPublicRoute, router]);
 
-  if (isLogin) return <>{children}</>;
+  if (isPublicRoute) return <>{children}</>;
   if (!ready) return <Spinner label="Connecting to PhoneLink…" />;
   if (!user) return <Spinner label="Redirecting to sign in…" />;
 

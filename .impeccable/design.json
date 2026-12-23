@@ -1,0 +1,669 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-23T22:49:47.431Z",
+  "title": "Design System: PhoneLink",
+  "extensions": {
+    "colorMeta": {
+      "admin-ground": {
+        "role": "neutral",
+        "displayName": "Admin Ground",
+        "canonical": "#0b0e13",
+        "tonalRamp": [
+          "#20252c",
+          "#303a4a",
+          "#40516e",
+          "#52698e",
+          "#6e85ab",
+          "#91a3bf",
+          "#bbc4d3",
+          "#eaecf0"
+        ]
+      },
+      "admin-sidebar": {
+        "role": "neutral",
+        "displayName": "Admin Sidebar",
+        "canonical": "#10141b",
+        "tonalRamp": [
+          "#21252c",
+          "#313a4a",
+          "#41516d",
+          "#53688d",
+          "#6f84aa",
+          "#92a2be",
+          "#bcc4d2",
+          "#ebecf0"
+        ]
+      },
+      "admin-surface": {
+        "role": "neutral",
+        "displayName": "Admin Surface",
+        "canonical": "#151a22",
+        "tonalRamp": [
+          "#21252b",
+          "#323b49",
+          "#42526b",
+          "#566a8b",
+          "#7186a7",
+          "#94a4bd",
+          "#bcc4d1",
+          "#ebedf0"
+        ]
+      },
+      "admin-input": {
+        "role": "neutral",
+        "displayName": "Admin Input",
+        "canonical": "#1c222c",
+        "tonalRamp": [
+          "#21252b",
+          "#323b48",
+          "#43526a",
+          "#576a89",
+          "#7386a6",
+          "#95a3bc",
+          "#bdc4d1",
+          "#ebedef"
+        ]
+      },
+      "admin-border": {
+        "role": "neutral",
+        "displayName": "Admin Border",
+        "canonical": "#26303d",
+        "tonalRamp": [
+          "#21262b",
+          "#323c48",
+          "#43546b",
+          "#566d8a",
+          "#7289a7",
+          "#94a6bc",
+          "#bdc6d1",
+          "#ebedf0"
+        ]
+      },
+      "admin-text": {
+        "role": "neutral",
+        "displayName": "Admin Text",
+        "canonical": "#e8eaee",
+        "tonalRamp": [
+          "#23252a",
+          "#363b44",
+          "#4a5264",
+          "#5f6b81",
+          "#7b879d",
+          "#9ba4b5",
+          "#c0c5ce",
+          "#ecedef"
+        ]
+      },
+      "admin-muted": {
+        "role": "neutral",
+        "displayName": "Admin Muted",
+        "canonical": "#9aa3ae",
+        "tonalRamp": [
+          "#242629",
+          "#383d43",
+          "#4d5660",
+          "#646f7d",
+          "#808b99",
+          "#9fa7b2",
+          "#c2c6cc",
+          "#ecedee"
+        ]
+      },
+      "admin-blue": {
+        "role": "primary",
+        "displayName": "Admin Blue",
+        "canonical": "#3d8bff",
+        "tonalRamp": [
+          "#10223c",
+          "#0d346e",
+          "#0046ad",
+          "#005ae0",
+          "#1a76ff",
+          "#5297ff",
+          "#9bbef3",
+          "#e3ebf8"
+        ]
+      },
+      "portal-ground": {
+        "role": "neutral",
+        "displayName": "Portal Ground",
+        "canonical": "#f6f8fa",
+        "tonalRamp": [
+          "#20262d",
+          "#2f3d4b",
+          "#3e576f",
+          "#507090",
+          "#6b8cad",
+          "#90a8c1",
+          "#bac7d4",
+          "#eaedf0"
+        ]
+      },
+      "portal-paper": {
+        "role": "neutral",
+        "displayName": "Portal Paper",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#262626",
+          "#3d3d3d",
+          "#575757",
+          "#707070",
+          "#8c8c8c",
+          "#a8a8a8",
+          "#c7c7c7",
+          "#ededed"
+        ]
+      },
+      "portal-ink": {
+        "role": "neutral",
+        "displayName": "Portal Ink",
+        "canonical": "#17212b",
+        "tonalRamp": [
+          "#20262d",
+          "#2f3d4c",
+          "#3c5771",
+          "#4e7092",
+          "#698caf",
+          "#8ea8c3",
+          "#b9c7d4",
+          "#eaedf0"
+        ]
+      },
+      "portal-text": {
+        "role": "neutral",
+        "displayName": "Portal Text",
+        "canonical": "#263545",
+        "tonalRamp": [
+          "#20262d",
+          "#2f3d4b",
+          "#3e5670",
+          "#506f91",
+          "#6b8bad",
+          "#8fa7c1",
+          "#bac6d4",
+          "#eaedf0"
+        ]
+      },
+      "portal-muted": {
+        "role": "neutral",
+        "displayName": "Portal Muted",
+        "canonical": "#5d6b79",
+        "tonalRamp": [
+          "#232629",
+          "#373d44",
+          "#4b5762",
+          "#62707f",
+          "#7d8c9b",
+          "#9da8b4",
+          "#c1c7cd",
+          "#ecedef"
+        ]
+      },
+      "portal-border": {
+        "role": "neutral",
+        "displayName": "Portal Border",
+        "canonical": "#e2e8ee",
+        "tonalRamp": [
+          "#20262c",
+          "#313d4a",
+          "#40576d",
+          "#53708d",
+          "#6e8caa",
+          "#92a8bf",
+          "#bbc7d2",
+          "#eaedf0"
+        ]
+      },
+      "portal-blue": {
+        "role": "primary",
+        "displayName": "Portal Blue",
+        "canonical": "#2f6ec4",
+        "tonalRamp": [
+          "#192434",
+          "#20395b",
+          "#224e8c",
+          "#2b66b5",
+          "#4681d3",
+          "#73a0dd",
+          "#acc3e2",
+          "#e7ecf3"
+        ]
+      },
+      "portal-primary": {
+        "role": "primary",
+        "displayName": "Portal Primary",
+        "canonical": "#226bbd",
+        "tonalRamp": [
+          "#172536",
+          "#1c3b5f",
+          "#1a5393",
+          "#226cbe",
+          "#3c88dc",
+          "#6ca5e5",
+          "#a8c5e6",
+          "#e6edf4"
+        ]
+      },
+      "docs-panel": {
+        "role": "neutral",
+        "displayName": "Docs Panel",
+        "canonical": "#101725",
+        "tonalRamp": [
+          "#1d232f",
+          "#2a3750",
+          "#344b79",
+          "#44619d",
+          "#5f7dba",
+          "#869dcb",
+          "#b5c1d8",
+          "#e9ecf1"
+        ]
+      },
+      "docs-panel-surface": {
+        "role": "neutral",
+        "displayName": "Docs Panel Surface",
+        "canonical": "#141e2e",
+        "tonalRamp": [
+          "#1e242f",
+          "#2a3950",
+          "#354f79",
+          "#44669c",
+          "#5f82b9",
+          "#86a0ca",
+          "#b5c3d8",
+          "#e9ecf1"
+        ]
+      },
+      "status-get": {
+        "role": "status",
+        "displayName": "Status Get",
+        "canonical": "#087c4e",
+        "tonalRamp": [
+          "#133a2a",
+          "#136846",
+          "#0ba366",
+          "#0ed385",
+          "#27f1a1",
+          "#5cf4b8",
+          "#a0eecf",
+          "#e4f6ef"
+        ]
+      },
+      "status-get-bg": {
+        "role": "status",
+        "displayName": "Status Get Bg",
+        "canonical": "#dff5e9",
+        "tonalRamp": [
+          "#1b3225",
+          "#24573b",
+          "#298453",
+          "#35ab6b",
+          "#50c887",
+          "#7bd6a4",
+          "#b0dec5",
+          "#e8f3ed"
+        ]
+      },
+      "status-post": {
+        "role": "status",
+        "displayName": "Status Post",
+        "canonical": "#ab5a11",
+        "tonalRamp": [
+          "#382514",
+          "#653b16",
+          "#9e5310",
+          "#cc6b14",
+          "#ea872e",
+          "#efa561",
+          "#ebc5a3",
+          "#f6ede5"
+        ]
+      },
+      "status-post-bg": {
+        "role": "status",
+        "displayName": "Status Post Bg",
+        "canonical": "#fff0dc",
+        "tonalRamp": [
+          "#3c2910",
+          "#6e440d",
+          "#ad6300",
+          "#e08000",
+          "#ff9d1a",
+          "#ffb552",
+          "#f3cd9b",
+          "#f8efe3"
+        ]
+      },
+      "status-update": {
+        "role": "status",
+        "displayName": "Status Update",
+        "canonical": "#1d65b2",
+        "tonalRamp": [
+          "#162636",
+          "#1a3c60",
+          "#185595",
+          "#1f6dc1",
+          "#3a89df",
+          "#6aa6e7",
+          "#a7c6e7",
+          "#e6edf5"
+        ]
+      },
+      "status-update-bg": {
+        "role": "status",
+        "displayName": "Status Update Bg",
+        "canonical": "#e4f0ff",
+        "tonalRamp": [
+          "#10243c",
+          "#0d386e",
+          "#004dad",
+          "#0064e0",
+          "#1a7fff",
+          "#529fff",
+          "#9bc2f3",
+          "#e3ecf8"
+        ]
+      },
+      "status-delete": {
+        "role": "status",
+        "displayName": "Status Delete",
+        "canonical": "#b23131",
+        "tonalRamp": [
+          "#331a1a",
+          "#592222",
+          "#882525",
+          "#b03030",
+          "#cd4b4b",
+          "#da7777",
+          "#e0aeae",
+          "#f3e7e7"
+        ]
+      },
+      "status-delete-bg": {
+        "role": "status",
+        "displayName": "Status Delete Bg",
+        "canonical": "#ffebeb",
+        "tonalRamp": [
+          "#3c1010",
+          "#6e0d0d",
+          "#ad0000",
+          "#e00000",
+          "#ff1a1a",
+          "#ff5252",
+          "#f39b9b",
+          "#f8e3e3"
+        ]
+      },
+      "action-violet": {
+        "role": "status",
+        "displayName": "Action Violet",
+        "canonical": "#6859ed",
+        "tonalRamp": [
+          "#181438",
+          "#1e1664",
+          "#1f119c",
+          "#2816ca",
+          "#4330e9",
+          "#7163ee",
+          "#aaa3eb",
+          "#e7e5f5"
+        ]
+      },
+      "status-success": {
+        "role": "status",
+        "displayName": "Status Success",
+        "canonical": "#34c759",
+        "tonalRamp": [
+          "#193320",
+          "#215a2f",
+          "#24893d",
+          "#2eb250",
+          "#49cf6b",
+          "#76db8f",
+          "#ade1ba",
+          "#e7f3ea"
+        ]
+      },
+      "status-warning": {
+        "role": "status",
+        "displayName": "Status Warning",
+        "canonical": "#f5a623",
+        "tonalRamp": [
+          "#3b2b12",
+          "#694811",
+          "#a66a08",
+          "#d78a0a",
+          "#f5a623",
+          "#f7bc59",
+          "#efd19e",
+          "#f7efe4"
+        ]
+      },
+      "status-error": {
+        "role": "status",
+        "displayName": "Status Error",
+        "canonical": "#ff453a",
+        "tonalRamp": [
+          "#3c1310",
+          "#6e120d",
+          "#ad0a00",
+          "#e00d00",
+          "#ff261a",
+          "#ff5b52",
+          "#f3a09b",
+          "#f8e4e3"
+        ]
+      },
+      "docs-line": {
+        "role": "neutral",
+        "displayName": "Docs Line",
+        "canonical": "#e4e8ed",
+        "tonalRamp": [
+          "#22262b",
+          "#343c47",
+          "#455568",
+          "#5a6e87",
+          "#758aa3",
+          "#97a6ba",
+          "#bec6d0",
+          "#ebedef"
+        ]
+      },
+      "docs-text": {
+        "role": "neutral",
+        "displayName": "Docs Text",
+        "canonical": "#273443",
+        "tonalRamp": [
+          "#20262c",
+          "#303c4a",
+          "#40556e",
+          "#536e8e",
+          "#6e8aab",
+          "#91a7bf",
+          "#bbc6d3",
+          "#eaedf0"
+        ]
+      },
+      "docs-muted": {
+        "role": "neutral",
+        "displayName": "Docs Muted",
+        "canonical": "#657280",
+        "tonalRamp": [
+          "#242629",
+          "#373d43",
+          "#4c5661",
+          "#63707d",
+          "#7f8c9a",
+          "#9ea8b3",
+          "#c2c7cc",
+          "#ecedee"
+        ]
+      },
+      "docs-blue": {
+        "role": "primary",
+        "displayName": "Docs Blue",
+        "canonical": "#3376c2",
+        "tonalRamp": [
+          "#192533",
+          "#213b59",
+          "#245489",
+          "#2f6cb2",
+          "#4988cf",
+          "#76a5db",
+          "#adc5e1",
+          "#e7edf3"
+        ]
+      },
+      "docs-panel-line": {
+        "role": "neutral",
+        "displayName": "Docs Panel Line",
+        "canonical": "#2c3748",
+        "tonalRamp": [
+          "#21252c",
+          "#323b49",
+          "#42526c",
+          "#556a8b",
+          "#7186a8",
+          "#93a4bd",
+          "#bcc5d2",
+          "#ebedf0"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Portal display",
+        "purpose": "Developer overview opening and major page titles."
+      },
+      "body": {
+        "displayName": "Interface sans",
+        "purpose": "Navigation, reading, and operational interface copy."
+      },
+      "label": {
+        "displayName": "Code and labels",
+        "purpose": "HTTP methods, endpoint paths, schemas, and examples."
+      }
+    },
+    "shadows": [
+      {
+        "name": "developer-example",
+        "value": "0 16px 34px rgba(21, 43, 69, .16)",
+        "purpose": "Separate the working API example from the light developer overview."
+      },
+      {
+        "name": "docs-panel",
+        "value": "0 6px 18px rgba(4, 9, 17, .14)",
+        "purpose": "Give request and response panels restrained depth against the dark rail."
+      }
+    ],
+    "motion": [
+      {
+        "name": "portal-control",
+        "value": "background .16s ease, border-color .16s ease, transform .16s ease",
+        "purpose": "Small feedback on interactive portal controls."
+      },
+      {
+        "name": "navigation-drawer",
+        "value": "transform .22s ease",
+        "purpose": "Reveal the API endpoint rail on narrow screens."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "docs-three-column-tighten",
+        "value": "1180px"
+      },
+      {
+        "name": "docs-navigation-drawer",
+        "value": "900px"
+      },
+      {
+        "name": "single-column",
+        "value": "820px"
+      },
+      {
+        "name": "phone",
+        "value": "560px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Portal Primary Button",
+      "kind": "button",
+      "refersTo": "portal-primary-button",
+      "description": "Primary navigation into the interactive API reference.",
+      "html": "<a class=\"ds-portal-primary\" href=\"/docs\">Explore the API reference</a>",
+      "css": ".ds-portal-primary { display: inline-flex; align-items: center; min-height: 42px; padding: 9px 16px; border: 1px solid #1d5eaa; border-radius: 7px; color: #fff; background: #226bbd; font: 650 13px/1.3 system-ui, sans-serif; text-decoration: none; } .ds-portal-primary:hover { background: #195da9; } .ds-portal-primary:focus-visible { outline: 3px solid rgba(47, 110, 196, .48); outline-offset: 2px; }"
+    },
+    {
+      "name": "Endpoint Search",
+      "kind": "input",
+      "refersTo": "docs-search",
+      "description": "Search endpoint and command navigation.",
+      "html": "<label class=\"ds-search\"><svg aria-hidden=\"true\" viewBox=\"0 0 20 20\"><circle cx=\"8.5\" cy=\"8.5\" r=\"5.25\"></circle><path d=\"m12.5 12.5 4 4\"></path></svg><input type=\"search\" placeholder=\"Search endpoints\"></label>",
+      "css": ".ds-search { display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 9px; border: 1px solid #e1e6eb; border-radius: 6px; background: #fff; color: #657280; } .ds-search svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; } .ds-search input { min-width: 0; border: 0; outline: 0; color: #364759; background: transparent; font: 11px system-ui, sans-serif; } .ds-search input::placeholder { color: #657280; } .ds-search:focus-within { border-color: #7fa8d2; box-shadow: 0 0 0 3px rgba(51, 118, 194, .1); }"
+    },
+    {
+      "name": "GET Method Badge",
+      "kind": "chip",
+      "refersTo": "method-get",
+      "description": "Semantic method marker for read operations.",
+      "html": "<span class=\"ds-method-get\">GET</span>",
+      "css": ".ds-method-get { display: inline-flex; align-items: center; justify-content: center; min-width: 42px; padding: 3px 7px; border-radius: 5px; color: #087c4e; background: #dff5e9; font: 750 10px/1.25 ui-monospace, monospace; }"
+    },
+    {
+      "name": "POST Method Badge",
+      "kind": "chip",
+      "refersTo": "method-post",
+      "description": "Semantic method marker for command and create operations.",
+      "html": "<span class=\"ds-method-post\">POST</span>",
+      "css": ".ds-method-post { display: inline-flex; align-items: center; justify-content: center; min-width: 42px; padding: 3px 7px; border-radius: 5px; color: #ab5a11; background: #fff0dc; font: 750 10px/1.25 ui-monospace, monospace; }"
+    },
+    {
+      "name": "Active Endpoint Navigation",
+      "kind": "nav",
+      "refersTo": "docs-nav-item",
+      "description": "Selected endpoint in the searchable left rail.",
+      "html": "<button class=\"ds-endpoint-active\" aria-current=\"page\"><span class=\"ds-method-get\">GET</span><span>List Devices</span></button>",
+      "css": ".ds-endpoint-active { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 5px 8px; border: 0; border-radius: 5px; color: #1f5e9d; background: #eaf2fb; text-align: left; font: 650 11px system-ui, sans-serif; } .ds-endpoint-active:focus-visible { outline: 3px solid rgba(47, 110, 196, .48); outline-offset: 2px; }"
+    },
+    {
+      "name": "Request Panel",
+      "kind": "custom",
+      "refersTo": "docs-code-panel",
+      "description": "Dark request and response workspace with code-language switching.",
+      "html": "<section class=\"ds-request-panel\"><h2>Request</h2><pre><code>curl -s -X POST \"$BASE/api/devices/$DEVICE_ID/command\"</code></pre></section>",
+      "css": ".ds-request-panel { padding: 13px; overflow: hidden; border: 1px solid #2c3748; border-radius: 10px; color: #dbe4ef; background: #141e2e; box-shadow: 0 6px 18px rgba(4, 9, 17, .14); } .ds-request-panel h2 { margin: 0 0 12px; color: #e6edf5; font: 650 11px system-ui, sans-serif; } .ds-request-panel pre { margin: 0; overflow: auto; color: #c5d3e2; font: 10px/1.7 ui-monospace, monospace; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Honest Reference",
+    "overview": "PhoneLink has two connected interface contexts. The administration console remains a dark, dense operating surface for managing a fleet. The public developer portal is a light reference surface framed by a searchable navigation rail and paired with dark request/response panels. Both use a restrained blue identity; endpoint method and result colors carry meaning rather than decoration.",
+    "keyCharacteristics": [
+      "Keep the administration console and developer portal visually distinct but recognizably PhoneLink.",
+      "Let endpoints, parameters, examples, and responses lead the reading order.",
+      "Keep credentials out of URLs, generated samples, and browser persistence."
+    ],
+    "rules": [
+      {
+        "name": "The Method Color Rule",
+        "body": "HTTP method colors identify method type; never use them as a substitute for response status or command permission.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do show the real method, path, required scope, parameters, body, responses, and errors for each documented operation.",
+      "Do label cached legacy screen-frame behavior separately from session streaming.",
+      "Do keep Try It credentials in memory only, use HTTPS for API keys, and include only $TOKEN placeholders in generated code.",
+      "Do preserve the light reading column and dark request/response panels shown in the supplied reference."
+    ],
+    "donts": [
+      "Don’t reuse Medusa branding, logos, or proprietary copy.",
+      "Don’t invent endpoints for Notifications, Events/Webhooks, or public screen streaming.",
+      "Don’t describe an API-key-blocked command as available to a command-scoped key.",
+      "Don’t put API credentials in URLs, generated examples, local storage, or session storage.",
+      "Don’t use Unicode characters or emoji as action icons on the public developer surfaces."
+    ]
+  }
+}

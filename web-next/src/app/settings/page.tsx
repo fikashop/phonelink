@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import PortalIcon from '@/components/PortalIcon';
 import { useConsole } from '@/lib/console';
 import { api, apiOrigin } from '@/lib/api';
 import { fmtDate } from '@/lib/format';
@@ -133,7 +135,7 @@ export default function SettingsPage() {
 
   const base = typeof window !== 'undefined' ? apiOrigin() : '<server-url>';
   const curlExample = `curl -s -X POST "${base}/api/devices/<DEVICE_ID>/command" \\
-  -H "Authorization: Bearer $API_KEY" \\
+  -H "Authorization: Bearer $TOKEN" \\
   -H 'Content-Type: application/json' \\
   -d '{"cmd":"ring","timeoutMs":15000}' | jq .`;
 
@@ -264,7 +266,7 @@ phonelink devices`}</pre>
                 onFocus={(e) => e.target.select()}
                 style={{ flex: '1 1 320px', fontFamily: 'monospace' }}
               />
-              <button type="button" onClick={() => void copyKey()}>{copied ? 'Copied ✓' : 'Copy Key'}</button>
+              <button type="button" onClick={() => void copyKey()}>{copied ? 'Copied' : 'Copy Key'}</button>
               <button
                 type="button"
                 className="ghost"
@@ -325,10 +327,15 @@ phonelink devices`}</pre>
         <h4 style={{ marginTop: 18 }}>Use it from your system</h4>
         <pre>{curlExample}</pre>
         <p className="small dim">
-          Set <code>BASE</code> to this server&apos;s API address ({base}) and <code>API_KEY</code> to the
+          Set <code>BASE</code> to this server&apos;s API address ({base}) and <code>TOKEN</code> to the
           generated key in your system&apos;s environment. List devices first with{' '}
           <code>GET /api/devices</code> to get a <code>DEVICE_ID</code>; read-only keys can list/get
           devices and read locations/logs, command keys can also POST commands.
+        </p>
+        <p className="small" style={{ marginTop: 10 }}>
+          <Link href="/docs">Open the interactive API reference <PortalIcon name="arrow-right" /></Link>
+          {' · '}
+          <Link href="/developers">Developer overview</Link>
         </p>
       </div>
     </div>
