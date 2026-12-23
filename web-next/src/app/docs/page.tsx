@@ -859,7 +859,7 @@ export default function DocsPage() {
         </div>
       </main>
 
-      <aside className={`docs-right-rail${tryMode ? ' is-try-mode' : ''}`} aria-label="Request and response panels">
+      <aside className="docs-right-rail" aria-label="Request and response panels">
         <div className="docs-mobile-panel-tabs">
           <button type="button" className={mobilePanel === 'request' ? 'active' : ''} onClick={() => setMobilePanel('request')}>Request</button>
           <button type="button" className={mobilePanel === 'response' ? 'active' : ''} onClick={() => setMobilePanel('response')}>Response</button>

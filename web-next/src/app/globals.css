@@ -721,11 +721,14 @@ tr.clickable { cursor: pointer; }
 
 /* Dark request/response rail */
 .docs-right-rail {
-  min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(170px, .4fr) minmax(300px, 1.6fr); gap: 13px;
-  padding: 17px 15px; color: #dbe4ef; background: var(--docs-panel); border-left: 1px solid #202a3a;
+  min-width: 0; min-height: 0; display: grid; grid-template-rows: max-content minmax(280px, 1fr); align-content: start; gap: 13px;
+  padding: 17px 15px; overflow-y: auto; color: #dbe4ef; background: var(--docs-panel); border-left: 1px solid #202a3a;
 }
-.docs-right-rail.is-try-mode { grid-template-rows: minmax(300px, .9fr) minmax(260px, 1.1fr); }
 .docs-code-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--docs-panel-line); border-radius: 10px; background: var(--docs-panel-surface); box-shadow: 0 6px 18px rgba(4, 9, 17, .14); }
+.docs-request-panel { min-height: 0; overflow: visible; }
+.docs-request-panel .docs-code-scroll { min-height: 0; flex: 0 0 auto; overflow: visible; }
+.docs-request-panel .docs-code-sample { white-space: pre-wrap; overflow-wrap: anywhere; }
+.docs-response-panel { min-height: 0; }
 .docs-request-panel.is-try-active { border-color: #7469ef; box-shadow: 0 0 0 2px rgba(116, 105, 239, .16), 0 8px 22px rgba(4, 9, 17, .2); }
 .docs-code-panel-header, .docs-response-header { flex: none; padding: 12px 13px 0; }
 .docs-code-heading { display: flex; align-items: center; gap: 8px; min-height: 22px; color: #aebaca; }
@@ -824,11 +827,12 @@ tr.clickable { cursor: pointer; }
   .docs-app { height: auto; min-height: 100dvh; display: flex; flex-direction: column; overflow: visible; }
   .docs-main { min-height: auto; overflow: visible; }
   .docs-reading-scroll { min-height: auto; overflow: visible; padding: 19px 18px 28px; }
-  .docs-right-rail { display: block; padding: 12px; border-left: 0; border-top: 1px solid #273449; }
+  .docs-right-rail { display: block; padding: 12px; overflow: visible; border-left: 0; border-top: 1px solid #273449; }
   .docs-mobile-panel-tabs { display: flex; gap: 5px; margin-bottom: 9px; padding: 4px; border: 1px solid #2b3749; border-radius: 6px; background: #141e2e; }
   .docs-mobile-panel-tabs button { flex: 1; min-height: 32px; border: 0 !important; border-radius: 4px !important; color: #9eacbd !important; background: transparent !important; font-size: 10px !important; cursor: pointer; }
   .docs-mobile-panel-tabs button.active { color: #eef4fa !important; background: #27354a !important; }
-  .docs-request-panel, .docs-response-panel { min-height: 440px; }
+  .docs-request-panel { min-height: 0; }
+  .docs-response-panel { min-height: 300px; }
   .docs-request-panel.mobile-hidden, .docs-response-panel.mobile-hidden { display: none; }
   .docs-code-panel { border-radius: 8px; }
   .docs-access-links { display: none; }
