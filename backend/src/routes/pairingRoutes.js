@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 const { randomToken, hashToken } = require('../auth/jwt');
-const { sendJson, parseJsonBody, requireAuth } = require('../auth/middleware');
+const { sendJson, parseJsonBody, requireJwt } = require('../auth/middleware');
 const pairingRepo = require('../db/repositories/pairingRepo');
 const devicesRepo = require('../db/repositories/devicesRepo');
 const usersRepo = require('../db/repositories/usersRepo');
@@ -75,7 +75,7 @@ async function handlePairingRoutes(req, res, urlPath) {
 
   // 3. Admin pastes Client pairingToken to claim the Client device
   if (req.method === 'POST' && urlPath === '/api/pairing/claim') {
-    const user = requireAuth(req, res);
+    const user = requireJwt(req, res);
     if (!user) return true;
     const body = await parseJsonBody(req);
     const pairingToken = String(body.pairingToken || '').trim();
@@ -154,7 +154,7 @@ async function handlePairingRoutes(req, res, urlPath) {
 
   // 4. Admin generates an invite QR code for a Client phone to scan
   if (req.method === 'POST' && urlPath === '/api/pairing/admin-invite') {
-    const user = requireAuth(req, res);
+    const user = requireJwt(req, res);
     if (!user) return true;
     const body = await parseJsonBody(req);
     const alias = body.alias ? String(body.alias).trim() : null;
@@ -187,7 +187,7 @@ async function handlePairingRoutes(req, res, urlPath) {
   // 5. Admin checks invite status to auto-navigate when Client scans the QR
   const inviteStatusMatch = urlPath.match(/^\/api\/pairing\/admin-invite\/([^/]+)$/);
   if (req.method === 'GET' && inviteStatusMatch) {
-    const user = requireAuth(req, res);
+    const user = requireJwt(req, res);
     if (!user) return true;
     const inviteId = decodeURIComponent(inviteStatusMatch[1]);
     const invite = pairingRepo.findAdminInviteById(inviteId);

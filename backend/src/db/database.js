@@ -105,6 +105,8 @@ CREATE TABLE IF NOT EXISTS command_logs (
   actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   actor_email TEXT,
   actor_role TEXT,
+  actor_type TEXT NOT NULL DEFAULT 'jwt',
+  api_key_id TEXT,
   cmd TEXT NOT NULL,
   args_json TEXT,
   ok INTEGER,
@@ -116,6 +118,22 @@ CREATE TABLE IF NOT EXISTS command_logs (
 
 CREATE INDEX IF NOT EXISTS idx_cmd_logs_device_time
   ON command_logs(device_id, created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS api_keys (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  prefix TEXT NOT NULL UNIQUE,
+  key_hash TEXT NOT NULL UNIQUE,
+  scopes_json TEXT NOT NULL DEFAULT '["devices:read"]',
+  expires_at INTEGER,
+  last_used_at INTEGER,
+  revoked_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id);
+CREATE INDEX IF NOT EXISTS idx_api_keys_prefix ON api_keys(prefix);
 `;
 
 function getDb() {
@@ -128,6 +146,13 @@ function getDb() {
   const policyColumns = db.prepare('PRAGMA table_info(device_policies)').all();
   if (!policyColumns.some((column) => column.name === 'password_locked')) {
     db.exec('ALTER TABLE device_policies ADD COLUMN password_locked INTEGER NOT NULL DEFAULT 0');
+  }
+  const commandLogColumns = db.prepare('PRAGMA table_info(command_logs)').all();
+  if (!commandLogColumns.some((column) => column.name === 'actor_type')) {
+    db.exec(`ALTER TABLE command_logs ADD COLUMN actor_type TEXT NOT NULL DEFAULT 'jwt'`);
+  }
+  if (!commandLogColumns.some((column) => column.name === 'api_key_id')) {
+    db.exec('ALTER TABLE command_logs ADD COLUMN api_key_id TEXT');
   }
   // Reset transient online flags on startup; live sockets mark devices online as they connect.
   db.exec('UPDATE devices SET is_online = 0');

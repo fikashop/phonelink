@@ -3,7 +3,7 @@
 const env = require('../config/env');
 const { hashPassword, verifyPassword } = require('../auth/password');
 const { signJwt } = require('../auth/jwt');
-const { sendJson, parseJsonBody, requireAuth } = require('../auth/middleware');
+const { sendJson, parseJsonBody, requireAuth, requireJwt, getPrincipal } = require('../auth/middleware');
 const usersRepo = require('../db/repositories/usersRepo');
 
 async function handleAuthRoutes(req, res, urlPath) {
@@ -73,15 +73,20 @@ async function handleAuthRoutes(req, res, urlPath) {
   if (req.method === 'GET' && urlPath === '/api/auth/me') {
     const user = requireAuth(req, res);
     if (!user) return true;
+    const principal = getPrincipal(req);
     sendJson(res, 200, {
       ...usersRepo.sanitizeUser(user),
       isTopAdmin: user.role === 'top_admin',
+      authType: principal ? principal.authType : 'jwt',
+      ...(principal && principal.apiKey
+        ? { apiKey: { id: principal.apiKey.id, name: principal.apiKey.name, scopes: principal.scopes } }
+        : {}),
     });
     return true;
   }
 
   if (req.method === 'POST' && urlPath === '/api/auth/change-password') {
-    const user = requireAuth(req, res);
+    const user = requireJwt(req, res);
     if (!user) return true;
     const body = await parseJsonBody(req);
     const currentPassword = String(body.currentPassword || '');

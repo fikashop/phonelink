@@ -48,4 +48,19 @@ export interface LocationFix {
   [key: string]: unknown;
 }
 
+export type ApiKeyScope = 'devices:read' | 'devices:command';
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: ApiKeyScope[];
+  expiresAt?: number | null;
+  lastUsedAt?: number | null;
+  revokedAt?: number | null;
+  createdAt: number;
+  status: 'active' | 'revoked' | 'expired';
+  isActive: boolean;
+}
+
 export type WsMessage = Record<string, any>;

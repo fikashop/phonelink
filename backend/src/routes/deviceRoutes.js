@@ -1,7 +1,10 @@
 'use strict';
 
-const { sendJson, parseJsonBody, requireAuth, canAccessDevice, extractBearer } = require('../auth/middleware');
+const env = require('../config/env');
+const { sendJson, parseJsonBody, requireAuth, requireScope, getPrincipal, canAccessDevice, extractBearer } = require('../auth/middleware');
 const { hashToken } = require('../auth/jwt');
+const { check: rateCheck } = require('../services/rateLimiter');
+const { SCOPES } = require('../db/repositories/apiKeysRepo');
 const devicesRepo = require('../db/repositories/devicesRepo');
 const locationsRepo = require('../db/repositories/locationsRepo');
 const commandsRepo = require('../db/repositories/commandsRepo');
@@ -39,6 +42,7 @@ async function handleDeviceRoutes(req, res, urlPath) {
   if (req.method === 'GET' && urlPath === '/api/devices') {
     const user = requireAuth(req, res);
     if (!user) return true;
+    if (!requireScope(req, res, SCOPES.READ, 'API key requires the devices:read scope')) return true;
     const devices = devicesRepo.listForUser(user).map((d) => ({
       ...d,
       lastLocations: locationsRepo.getLatestLocations(d.id, 5),
@@ -64,6 +68,18 @@ async function handleDeviceRoutes(req, res, urlPath) {
   }
   if (!canAccessDevice(user, device)) {
     sendJson(res, 403, { error: 'forbidden for this device' });
+    return true;
+  }
+
+  // API-key principals: reads need devices:read, PATCH/DELETE are JWT-only,
+  // and POST /command does its own scope/blocklist checks below.
+  const principal = getPrincipal(req);
+  const isApiKey = Boolean(principal && principal.authType === 'api_key');
+  if (isApiKey && req.method === 'GET') {
+    if (!requireScope(req, res, SCOPES.READ, 'API key requires the devices:read scope')) return true;
+  }
+  if (isApiKey && (req.method === 'PATCH' || req.method === 'DELETE')) {
+    sendJson(res, 403, { error: 'API keys cannot perform this action — sign in with your account session' });
     return true;
   }
 
@@ -141,6 +157,27 @@ async function handleDeviceRoutes(req, res, urlPath) {
       sendJson(res, 400, { error: 'cmd is required' });
       return true;
     }
+
+    let apiKeyId = null;
+    if (isApiKey) {
+      apiKeyId = principal.apiKey ? principal.apiKey.id : null;
+      if (!principal.scopes.includes(SCOPES.COMMAND)) {
+        sendJson(res, 403, { ok: false, cmd, error: 'API key requires the devices:command scope' });
+        return true;
+      }
+      const { cmd: resolvedCmd } = commandDispatcher.resolveCmd(cmd, body.args || {});
+      if (commandDispatcher.isBlockedForApiKey(resolvedCmd)) {
+        sendJson(res, 403, { ok: false, cmd, error: `${resolvedCmd} is blocked for API keys` });
+        return true;
+      }
+      const rate = rateCheck(apiKeyId ? `apikey:${apiKeyId}` : 'apikey:unknown', 'command', env.RATE_LIMIT_COMMAND);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', Math.ceil((rate.reset - Date.now()) / 1000) || '1');
+        sendJson(res, 429, { ok: false, cmd, error: 'too many commands for this API key, try again later' });
+        return true;
+      }
+    }
+
     const timeoutMs = Math.min(120000, Math.max(2000, Number(body.timeoutMs) || 30000));
     try {
       const data = await commandDispatcher.sendRawCommand({
@@ -150,6 +187,7 @@ async function handleDeviceRoutes(req, res, urlPath) {
         args: body.args || {},
         confirmPassword: String(body.confirmPassword || ''),
         timeoutMs,
+        apiKeyId,
       });
       sendJson(res, 200, { ok: true, cmd, data });
     } catch (err) {

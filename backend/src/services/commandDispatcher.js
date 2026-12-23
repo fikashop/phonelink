@@ -12,6 +12,49 @@ const pendingCommands = new Map();
 
 const DESTRUCTIVE_PASSWORD_CMDS = new Set(['wipe_data']);
 
+// Commands an API key may never run, matched against the *resolved* command
+// name (after CMD_ALIASES below), so aliases like `wipe`/`set_pin`/`restart`
+// are covered too. Includes destructive/policy commands and sensitive file /
+// clipboard reads. Everything else (ring, lock, locate, toast, volume,
+// screen control, taps, fs_list, ...) remains available to command-scoped keys.
+const API_KEY_BLOCKED_CMDS = new Set([
+  'wipe_data',
+  'set_lock_password',
+  'lock_password_changes',
+  'unlock_password_changes',
+  'set_password_rules',
+  'unlock',
+  'reboot',
+  'shutdown',
+  'location_on',
+  'location_off',
+  'storage_grant',
+  'clipboard_get',
+  'clipboard_set',
+  'fs_write',
+  'fs_delete',
+  'fs_rename',
+  'fs_mkdir',
+  'fs_read',
+  'fs_chunk',
+]);
+
+// Read-only DPC status commands an API key may run; all other dpc_* commands
+// mutate device policy and are blocked.
+const API_KEY_ALLOWED_DPC_CMDS = new Set([
+  'dpc_status',
+  'dpc_accessibility_status',
+  'dpc_audit_logs',
+  'dpc_provision_command',
+]);
+
+function isBlockedForApiKey(resolvedCmd) {
+  if (!resolvedCmd) return true;
+  if (API_KEY_BLOCKED_CMDS.has(resolvedCmd)) return true;
+  if (resolvedCmd.startsWith('dpc_')) return !API_KEY_ALLOWED_DPC_CMDS.has(resolvedCmd);
+  return false;
+}
+
 // Translate web/legacy command names to what the native phone module actually handles
 const CMD_ALIASES = {
   ring:           'vibrate',
@@ -117,12 +160,19 @@ function handleCommandSideEffects({ deviceId, actor, cmd, args, data }) {
   }
 }
 
-function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, confirmPassword = null, timeoutMs = 30000 }) {
+function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, confirmPassword = null, timeoutMs = 30000, apiKeyId = null }) {
   const { cmd, args } = resolveCmd(rawCmd, rawArgs);
   return new Promise((resolve, reject) => {
     const dev = devicesRepo.findById(deviceId);
     if (!dev) {
       reject(Object.assign(new Error('device not found'), { statusCode: 404 }));
+      return;
+    }
+
+    // API keys can never run destructive/policy commands — defense in depth:
+    // the HTTP route checks first, this guarantees it at the dispatcher.
+    if (apiKeyId && isBlockedForApiKey(cmd)) {
+      reject(Object.assign(new Error(`${cmd} is blocked for API keys`), { statusCode: 403 }));
       return;
     }
 
@@ -145,6 +195,8 @@ function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, conf
       actorUserId: actor.id,
       actorEmail: actor.email,
       actorRole: actor.role,
+      actorType: apiKeyId ? 'api_key' : 'jwt',
+      apiKeyId: apiKeyId || null,
       cmd,
       args,
     });
@@ -301,4 +353,7 @@ module.exports = {
   sendRawCommand,
   dispatchFromAdminWs,
   handleDeviceResult,
+  resolveCmd,
+  isBlockedForApiKey,
+  API_KEY_BLOCKED_CMDS,
 };

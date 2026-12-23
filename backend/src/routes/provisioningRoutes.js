@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const QRCode = require('qrcode');
 const env = require('../config/env');
-const { sendJson, parseJsonBody, requireAuth } = require('../auth/middleware');
+const { sendJson, parseJsonBody, requireJwt } = require('../auth/middleware');
 const pairingRepo = require('../db/repositories/pairingRepo');
 const apkService = require('../services/apkService');
 
@@ -90,7 +90,7 @@ async function handleProvisioningRoutes(req, res, urlPath) {
   }
 
   if (req.method === 'POST' && urlPath === '/api/provisioning/qr') {
-    const user = requireAuth(req, res);
+    const user = requireJwt(req, res);
     if (!user) return true;
 
     const apk = apkService.resolveProvisioningApk();

@@ -84,6 +84,12 @@ function attachFakePhone(ws, name) {
       case 'lock':
         reply(true, { result: 'locked', method: 'dpm' });
         break;
+      case 'vibrate':
+        reply(true, { result: 'vibrating' });
+        break;
+      case 'fs_write':
+        reply(true, { result: 'written' });
+        break;
       case 'unlock':
         reply(true, msg.args.pin === '1234'
           ? { result: 'unlocked', method: 'keypad' }
@@ -286,7 +292,10 @@ async function main() {
       if (isBinary) { admin1BinMsgs.push(Buffer.from(d)); return; }
       try { admin1Msgs.push(JSON.parse(d.toString())); } catch { /* ignore */ }
     });
-    topWs.on('message', (d) => topMsgs.push(JSON.parse(d.toString())));
+    topWs.on('message', (d, isBinary) => {
+      if (isBinary) return; // subscribed via hello; binary frames are not JSON
+      try { topMsgs.push(JSON.parse(d.toString())); } catch { /* ignore */ }
+    });
 
     await wait(300);
 
@@ -558,6 +567,103 @@ async function main() {
     check('top admin audit log records commands', auditRes.status === 200 && auditRes.body?.audit?.length >= 3);
     const unlockAudit = auditRes.body?.audit?.find((entry) => entry.cmd === 'unlock');
     check('unlock PIN is redacted from the audit log', unlockAudit?.args?.pin === '[REDACTED]');
+
+    // 10c. Developer API keys: create/list/revoke, scopes, tenant isolation,
+    // blocked destructive commands, expiry, and audit attribution.
+    const readKeyRes = await api('POST', '/api/api-keys', { name: 'Read only test', scope: 'read', expiresInDays: 90 }, admin1Token);
+    check('admin creates read-only API key (secret shown once)',
+      readKeyRes.status === 201 && String(readKeyRes.body?.key || '').startsWith('plk_')
+      && readKeyRes.body?.apiKey?.status === 'active'
+      && readKeyRes.body?.apiKey?.scopes?.includes('devices:read')
+      && !readKeyRes.body?.apiKey?.scopes?.includes('devices:command'));
+    const readKey = readKeyRes.body?.key || '';
+    const readKeyId = readKeyRes.body?.apiKey?.id;
+
+    const listKeysRes = await api('GET', '/api/api-keys', null, admin1Token);
+    check('list API keys never leaks the secret or hash',
+      listKeysRes.status === 200 && listKeysRes.body?.apiKeys?.some((k) => k.id === readKeyId)
+      && !JSON.stringify(listKeysRes.body).includes(readKey));
+
+    const readDevices = await api('GET', '/api/devices', null, readKey);
+    check('read-only key lists only its owner devices', readDevices.status === 200 && readDevices.body?.devices?.length === 2);
+
+    const readCmd = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'ring' }, readKey);
+    check('read-only key cannot run commands', readCmd.status === 403 && readCmd.body?.ok === false);
+
+    const keyMintByKey = await api('POST', '/api/api-keys', { name: 'Nested', scope: 'read' }, readKey);
+    check('API key cannot mint other API keys', keyMintByKey.status === 403);
+
+    const cmdKeyRes = await api('POST', '/api/api-keys', { name: 'Command test', scopes: ['devices:command'], expiresInDays: 0 }, admin1Token);
+    check('command key implies read scope and never expires when days=0',
+      cmdKeyRes.status === 201 && cmdKeyRes.body?.apiKey?.scopes?.includes('devices:read')
+      && cmdKeyRes.body?.apiKey?.scopes?.includes('devices:command')
+      && cmdKeyRes.body?.apiKey?.expiresAt === null);
+    const cmdKey = cmdKeyRes.body?.key || '';
+    const cmdKeyId = cmdKeyRes.body?.apiKey?.id;
+
+    const ringRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'ring', timeoutMs: 5000 }, cmdKey);
+    check('command key runs ring (alias vibrate)', ringRes.status === 200 && ringRes.body?.ok === true && ringRes.body?.data?.result === 'vibrating');
+
+    const wipeByKey = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'wipe_data', confirmPassword: 'Password123' }, cmdKey);
+    check('command key blocked from wipe_data even with password', wipeByKey.status === 403);
+
+    const unlockByKey = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'unlock', args: { pin: '1234' } }, cmdKey);
+    check('command key blocked from unlock', unlockByKey.status === 403);
+
+    const fsWriteByKey = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'fs_write', args: { path: '/storage/emulated/0/x.txt', b64: 'aGk=' } }, cmdKey);
+    check('command key blocked from fs_write', fsWriteByKey.status === 403);
+
+    const setPinByKey = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'set_pin', args: { pin: '9999' } }, cmdKey);
+    check('command key blocked from set_pin alias', setPinByKey.status === 403);
+
+    const patchByKey = await api('PATCH', `/api/devices/${claim1.body.device.id}`, { alias: 'Hacked' }, cmdKey);
+    check('API key cannot PATCH a device', patchByKey.status === 403);
+
+    const deleteByKey = await api('DELETE', `/api/devices/${claim2.body.device.id}`, null, cmdKey);
+    const stillThere = await api('GET', `/api/devices/${claim2.body.device.id}`, null, admin1Token);
+    check('API key cannot DELETE a device (and it survives)', deleteByKey.status === 403 && stillThere.status === 200);
+
+    const changePwByKey = await api('POST', '/api/auth/change-password', { currentPassword: 'Password123', newPassword: 'NewPassword123' }, cmdKey);
+    check('API key cannot change the account password', changePwByKey.status === 403);
+
+    const topByKey = await api('GET', '/api/top-admin/devices', null, cmdKey);
+    check('API key cannot use top-admin endpoints', topByKey.status === 403);
+
+    const admin2KeyRes = await api('POST', '/api/api-keys', { name: 'Admin2 read', scope: 'read' }, admin2Token);
+    const crossTenant = await api('GET', `/api/devices/${claim1.body.device.id}`, null, admin2KeyRes.body?.key || '');
+    check('admin 2 key forbidden from admin 1 device', crossTenant.status === 403);
+
+    const topKeyRes = await api('POST', '/api/api-keys', { name: 'Top fleet read', scope: 'command' }, topToken);
+    const topKeyDevices = await api('GET', '/api/devices', null, topKeyRes.body?.key || '');
+    check('top admin key sees all devices', topKeyDevices.status === 200 && topKeyDevices.body?.devices?.length === 2);
+
+    const meByKey = await api('GET', '/api/auth/me', null, cmdKey);
+    check('auth/me identifies API-key principal', meByKey.status === 200 && meByKey.body?.authType === 'api_key' && meByKey.body?.apiKey?.id === cmdKeyId);
+
+    const keyDeviceLogs = await api('GET', `/api/devices/${claim1.body.device.id}/logs?limit=20`, null, admin1Token);
+    const ringLog = (keyDeviceLogs.body?.logs || []).find((log) => log.cmd === 'vibrate');
+    check('API-key command is attributed in the audit log', ringLog?.actorType === 'api_key' && ringLog?.apiKeyId === cmdKeyId);
+
+    const expiredRes = await api('POST', '/api/api-keys', { name: 'Expired', scope: 'read', expiresAt: Date.now() - 1000 }, admin1Token);
+    const expiredUse = await api('GET', '/api/devices', null, expiredRes.body?.key || '');
+    check('expired API key is rejected', expiredRes.status === 201 && expiredUse.status === 401);
+
+    const tempKeyRes = await api('POST', '/api/api-keys', { name: 'To revoke', scope: 'read' }, admin1Token);
+    const revokeRes = await api('DELETE', `/api/api-keys/${tempKeyRes.body?.apiKey?.id}`, null, admin1Token);
+    const revokedUse = await api('GET', '/api/devices', null, tempKeyRes.body?.key || '');
+    check('revoked API key is rejected', revokeRes.status === 200 && revokeRes.body?.apiKey?.status === 'revoked' && revokedUse.status === 401);
+
+    const bogusKeyUse = await api('GET', '/api/devices', null, 'plk_deadbeef_deadbeef');
+    check('bogus API key is rejected', bogusKeyUse.status === 401);
+
+    let wsKeyRejected = false;
+    try {
+      const keyWs = await connectWs(`/ws/admin?token=${encodeURIComponent(cmdKey)}`);
+      keyWs.close();
+    } catch {
+      wsKeyRejected = true;
+    }
+    check('API key cannot open the admin WebSocket', wsKeyRejected);
 
     // 10b. Login rate limiting must key on the LAST X-Forwarded-For entry
     // (appended by the trusted edge proxy); rotating spoofed leading

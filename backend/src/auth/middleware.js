@@ -1,8 +1,10 @@
 'use strict';
 
+const crypto = require('crypto');
 const { URL } = require('url');
-const { verifyJwt } = require('./jwt');
+const { verifyJwt, hashToken } = require('./jwt');
 const usersRepo = require('../db/repositories/usersRepo');
+const apiKeysRepo = require('../db/repositories/apiKeysRepo');
 
 function sendJson(res, statusCode, payload) {
   res.writeHead(statusCode, {
@@ -58,18 +60,94 @@ function resolveUserFromToken(token) {
   return user;
 }
 
-function requireAuth(req, res) {
+// Developer API keys are only accepted from the Authorization header — never
+// from a ?token= query string, which would leak into logs and proxies.
+function extractHeaderBearer(req) {
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return '';
+}
+
+function resolveApiKey(raw) {
+  if (typeof raw !== 'string' || !raw.startsWith('plk_')) return null;
+  const parts = raw.split('_');
+  if (parts.length !== 3 || !parts[1] || !parts[2]) return null;
+  const row = apiKeysRepo.findByPrefix(parts[1]);
+  if (!row || row.revoked_at) return null;
+  if (row.expires_at && row.expires_at <= Date.now()) return null;
+  const expected = Buffer.from(row.key_hash);
+  const actual = Buffer.from(hashToken(raw));
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return null;
+  const user = usersRepo.findById(row.user_id);
+  if (!user || !user.is_active) return null;
+  apiKeysRepo.touchLastUsed(row.id);
+  return { user, apiKey: row, scopes: apiKeysRepo.parseScopes(row) };
+}
+
+// A principal is either a browser JWT session or a developer API key.
+// requireAuth (below) accepts both and returns the owning user row for
+// backwards compatibility; the full principal is stashed on req.principal.
+function resolvePrincipal(req) {
   const token = extractBearer(req);
-  const user = resolveUserFromToken(token);
-  if (!user) {
+  const jwtUser = resolveUserFromToken(token);
+  if (jwtUser) {
+    return { user: jwtUser, authType: 'jwt', apiKey: null, scopes: [] };
+  }
+  const keyPrincipal = resolveApiKey(extractHeaderBearer(req));
+  if (keyPrincipal) {
+    return { user: keyPrincipal.user, authType: 'api_key', apiKey: keyPrincipal.apiKey, scopes: keyPrincipal.scopes };
+  }
+  return null;
+}
+
+function getPrincipal(req) {
+  return req.principal || null;
+}
+
+function hasScope(req, scope) {
+  const principal = getPrincipal(req);
+  if (!principal) return false;
+  if (principal.authType === 'jwt') return true;
+  return principal.scopes.includes(scope);
+}
+
+function requireAuth(req, res) {
+  const principal = resolvePrincipal(req);
+  if (!principal) {
     sendJson(res, 401, { error: 'authentication required' });
     return null;
   }
-  return user;
+  req.principal = principal;
+  return principal.user;
+}
+
+// Sensitive/account routes (key management, pairing, password change) are
+// JWT-session only: an API key must never mint/revoke keys or take over an
+// account, even though it acts as the user for device reads/commands.
+function requireJwt(req, res) {
+  const principal = resolvePrincipal(req);
+  if (!principal) {
+    sendJson(res, 401, { error: 'authentication required' });
+    return null;
+  }
+  if (principal.authType !== 'jwt') {
+    sendJson(res, 403, { error: 'API keys cannot perform this action — sign in with your account session' });
+    return null;
+  }
+  req.principal = principal;
+  return principal.user;
+}
+
+function requireScope(req, res, scope, message) {
+  if (hasScope(req, scope)) return true;
+  sendJson(res, 403, { error: message || `API key requires the ${scope} scope` });
+  return false;
 }
 
 function requireTopAdmin(req, res) {
-  const user = requireAuth(req, res);
+  const user = requireJwt(req, res);
   if (!user) return null;
   if (user.role !== 'top_admin') {
     sendJson(res, 403, { error: 'top admin privileges required' });
@@ -88,8 +166,15 @@ module.exports = {
   sendJson,
   parseJsonBody,
   extractBearer,
+  extractHeaderBearer,
   resolveUserFromToken,
+  resolveApiKey,
+  resolvePrincipal,
+  getPrincipal,
+  hasScope,
   requireAuth,
+  requireJwt,
+  requireScope,
   requireTopAdmin,
   canAccessDevice,
 };

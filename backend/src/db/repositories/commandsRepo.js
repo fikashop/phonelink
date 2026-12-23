@@ -17,18 +17,20 @@ function redactArgs(args) {
   return out;
 }
 
-function createLog({ deviceId, actorUserId, actorEmail, actorRole, cmd, args }) {
+function createLog({ deviceId, actorUserId, actorEmail, actorRole, actorType = 'jwt', apiKeyId = null, cmd, args }) {
   const res = getDb()
     .prepare(
       `INSERT INTO command_logs (
-         device_id, actor_user_id, actor_email, actor_role, cmd, args_json, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+         device_id, actor_user_id, actor_email, actor_role, actor_type, api_key_id, cmd, args_json, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       deviceId,
       actorUserId || null,
       actorEmail || null,
       actorRole || null,
+      actorType === 'api_key' ? 'api_key' : 'jwt',
+      apiKeyId || null,
       cmd,
       JSON.stringify(redactArgs(args)),
       Date.now(),
@@ -56,6 +58,8 @@ function formatLog(row) {
     actorUserId: row.actor_user_id,
     actorEmail: row.actor_email,
     actorRole: row.actor_role,
+    actorType: row.actor_type || 'jwt',
+    apiKeyId: row.api_key_id || null,
     cmd: row.cmd,
     args: row.args_json ? JSON.parse(row.args_json) : {},
     ok: row.ok == null ? null : Boolean(row.ok),
