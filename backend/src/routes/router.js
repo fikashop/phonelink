@@ -14,6 +14,7 @@ const { handlePairingRoutes } = require('./pairingRoutes');
 const { handleDeviceRoutes } = require('./deviceRoutes');
 const { handleApiKeyRoutes } = require('./apiKeyRoutes');
 const { handleTopAdminRoutes } = require('./adminRoutes');
+const { handleContactRoutes } = require('./contactRoutes');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -161,6 +162,12 @@ async function handleHttpRequest(req, res) {
       res.setHeader('Retry-After', Math.ceil((r.reset - Date.now()) / 1000) || '1');
       return sendJson(res, 429, { error: 'too many registration attempts, try again later' });
     }
+  } else if (urlPath === '/api/contact') {
+    const r = rateCheck(ip, 'contact', env.RATE_LIMIT_CONTACT);
+    if (!r.allowed) {
+      res.setHeader('Retry-After', Math.ceil((r.reset - Date.now()) / 1000) || '1');
+      return sendJson(res, 429, { error: 'too many messages, try again later' });
+    }
   } else if (urlPath.startsWith('/api/pairing/')) {
     const r = rateCheck(ip, 'pairing', env.RATE_LIMIT_PAIRING);
     if (!r.allowed) {
@@ -190,6 +197,7 @@ async function handleHttpRequest(req, res) {
   }
 
   try {
+    if (await handleContactRoutes(req, res, urlPath)) return;
     if (await handleAuthRoutes(req, res, urlPath)) return;
     if (await handlePairingRoutes(req, res, urlPath)) return;
     // if (await handleProvisioningRoutes(req, res, urlPath)) return; // disabled: Device Owner QR provisioning deferred to future release

@@ -17,12 +17,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => { setNavOpen(false); }, [pathname]);
 
-  const isLogin = pathname === '/login';
-  const isPublicRoute = isLogin || ['/docs', '/developers', '/api'].includes(pathname);
+  const isLogin = pathname === '/console/login';
+  // Everything outside /console is public (marketing site, docs, developer
+  // portal); only console pages get the authenticated shell.
+  const isPublicRoute = isLogin || !pathname.startsWith('/console');
 
   useEffect(() => {
-    if (ready && !user && !isPublicRoute) router.replace('/login');
-    if (ready && user && isLogin) router.replace('/dashboard');
+    if (ready && !user && !isPublicRoute) router.replace('/console/login');
+    if (ready && user && isLogin) router.replace('/console/dashboard');
   }, [ready, user, isLogin, isPublicRoute, router]);
 
   if (isPublicRoute) return <>{children}</>;
@@ -35,33 +37,33 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     {
       title: 'Command',
       items: [
-        { href: '/dashboard', label: 'Dashboard', icon: '▣' },
-        { href: '/devices', label: 'Devices', icon: '▤', count: `${onlineCount}/${devices.length}` },
+        { href: '/console/dashboard', label: 'Dashboard', icon: '▣' },
+        { href: '/console/devices', label: 'Devices', icon: '▤', count: `${onlineCount}/${devices.length}` },
       ],
     },
     {
       title: 'Fleet',
       items: [
-        { href: '/enroll', label: 'Enrollment', icon: '＋' },
-        { href: '/policies', label: 'Policies & Compliance', icon: '⛨' },
-        { href: '/apps', label: 'Apps', icon: '▦' },
-        { href: '/content', label: 'Content & Files', icon: '▥' },
+        { href: '/console/enroll', label: 'Enrollment', icon: '＋' },
+        { href: '/console/policies', label: 'Policies & Compliance', icon: '⛨' },
+        { href: '/console/apps', label: 'Apps', icon: '▦' },
+        { href: '/console/content', label: 'Content & Files', icon: '▥' },
       ],
     },
     {
       title: 'Operations',
       items: [
-        { href: '/location', label: 'Location', icon: '◎' },
-        { href: '/reports', label: 'Reports', icon: '☰' },
-        { href: '/audit', label: 'Audit Log', icon: '≣' },
+        { href: '/console/location', label: 'Location', icon: '◎' },
+        { href: '/console/reports', label: 'Reports', icon: '☰' },
+        { href: '/console/audit', label: 'Audit Log', icon: '≣' },
       ],
     },
     {
       title: 'Administration',
       items: [
-        ...(isTopAdmin ? [{ href: '/users', label: 'Administrators', icon: '⚿' } as NavItem] : []),
-        ...(isTopAdmin ? [{ href: '/top-admin', label: 'Top Admin Monitor', icon: '★' } as NavItem] : []),
-        { href: '/settings', label: 'Settings', icon: '⚙' },
+        ...(isTopAdmin ? [{ href: '/console/users', label: 'Administrators', icon: '⚿' } as NavItem] : []),
+        ...(isTopAdmin ? [{ href: '/console/top-admin', label: 'Top Admin Monitor', icon: '★' } as NavItem] : []),
+        { href: '/console/settings', label: 'Settings', icon: '⚙' },
       ],
     },
   ];
@@ -74,10 +76,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       (d) => d.id.toLowerCase().startsWith(q)
         || String(d.alias || d.model || d.name || '').toLowerCase().includes(q),
     );
-    if (hit) router.push(`/devices/${hit.id}`);
+    if (hit) router.push(`/console/devices/${hit.id}`);
     else {
       try { window.localStorage.setItem('phonelink_device_query', query.trim()); } catch { /* ignore */ }
-      router.push('/devices');
+      router.push('/console/devices');
     }
     setQuery('');
   };
@@ -93,8 +95,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <div key={sec.title}>
             <div className="nav-section">{sec.title}</div>
             {sec.items.map((item) => {
-              const active = item.href === '/devices'
-                ? pathname === '/devices' || pathname.startsWith('/devices/')
+              const active = item.href === '/console/devices'
+                ? pathname === '/console/devices' || pathname.startsWith('/console/devices/')
                 : pathname === item.href || pathname.startsWith(`${item.href}/`);
               return (
                 <Link key={item.href} href={item.href} className={`nav-item${active ? ' active' : ''}`}>
@@ -139,7 +141,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           {isTopAdmin ? <span className="badge top">Top Admin</span> : null}
           <button
             className="ghost"
-            onClick={() => { logout(); router.replace('/login'); }}
+            onClick={() => { logout(); router.replace('/console/login'); }}
           >
             Logout
           </button>

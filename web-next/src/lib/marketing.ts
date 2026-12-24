@@ -1,0 +1,599 @@
+// Marketing content model for the public site (src/app/(marketing)/).
+// Every capability claim here is traced to an implemented console page or
+// backend route (see web-next/public/openapi.json and PRODUCT.md) — no
+// pricing, certifications, testimonials, or roadmap features are described
+// as available.
+
+export type MockVariant =
+  | 'devices'
+  | 'enrollment'
+  | 'command'
+  | 'screen'
+  | 'policies'
+  | 'apps'
+  | 'monitoring'
+  | 'location'
+  | 'audit';
+
+export interface Capability {
+  title: string;
+  text: string;
+}
+
+export interface RelatedLink {
+  href: string;
+  label: string;
+}
+
+export interface FeaturePageData {
+  path: string;
+  navLabel: string;
+  metaTitle: string;
+  metaDescription: string;
+  eyebrow: string;
+  headline: string;
+  lede: string;
+  intro: string[];
+  capabilities: Capability[];
+  mock: MockVariant;
+  useCaseTitle: string;
+  useCase: string;
+  related: RelatedLink[];
+}
+
+export const PLATFORM_PAGES: FeaturePageData[] = [
+  {
+    path: '/platform/device-management',
+    navLabel: 'Device Management',
+    metaTitle: 'Device Management',
+    metaDescription:
+      'Manage your enrolled Android fleet from one console: live status, device detail, search, and account-scoped device lists.',
+    eyebrow: 'Platform · Device Management',
+    headline: 'Every managed device, in one list.',
+    lede: 'The PhoneLink console brings your enrolled Android devices into a single operational view — status, identity, and detail, without chasing individual phones.',
+    intro: [
+      'Administrators sign in to the web console and see the devices paired to their account. Each device opens into a single detail view with Overview, Security & Policies, Files, Location, Screen Mirror, and Activity tabs, so status checks and follow-up actions happen in one place.',
+      'Device information comes from the device itself as it checks in with the relay: model, connection state, battery, network, and last-seen time. Nothing on this page depends on a separate monitoring service.',
+    ],
+    capabilities: [
+      {
+        title: 'Fleet at a glance',
+        text: 'Online or offline, model, battery, network, and last-seen time for every device paired to your account.',
+      },
+      {
+        title: 'One detail view per device',
+        text: 'Overview, security, files, location, screen mirror, and activity tabs for the device you are working on.',
+      },
+      {
+        title: 'Find a device quickly',
+        text: 'Search the fleet by device alias, model, or ID from the console top bar.',
+      },
+      {
+        title: 'Account-scoped fleets',
+        text: 'Devices belong to the administrator account that claimed them, keeping separate teams’ fleets separate.',
+      },
+    ],
+    mock: 'devices',
+    useCaseTitle: 'Start-of-day fleet check',
+    useCase:
+      'Open the console, scan which phones are online and charging, then open a single device to review its recent activity before the working day begins.',
+    related: [
+      { href: '/platform/device-enrollment', label: 'Device Enrollment' },
+      { href: '/platform/device-monitoring', label: 'Device Monitoring' },
+      { href: '/request-demo', label: 'Book a walkthrough' },
+    ],
+  },
+  {
+    path: '/platform/device-enrollment',
+    navLabel: 'Device Enrollment',
+    metaTitle: 'Device Enrollment',
+    metaDescription:
+      'Link Android phones to your PhoneLink administrator account with console-generated invites and pairing tokens.',
+    eyebrow: 'Platform · Device Enrollment',
+    headline: 'Link a phone in minutes, from the console.',
+    lede: 'Enrollment starts in the web console: create an invite or pairing claim for the device, and it joins your fleet under your administrator account.',
+    intro: [
+      'From the Enrollment page, an administrator creates an admin invite for a new device or claims a pairing started from the phone. Once claimed, the device reports its model, battery, network, and granted capabilities to the relay and appears in the fleet list.',
+      'Because enrollment is tied to an administrator account, devices handed between staff can stay enrolled to the same organisational account instead of being re-registered person by person.',
+    ],
+    capabilities: [
+      {
+        title: 'Console-generated invites',
+        text: 'Create an admin invite from the Enrollment page and hand it to the person holding the device.',
+      },
+      {
+        title: 'Pairing by claim token',
+        text: 'Devices that start pairing present a claim the administrator accepts from the console.',
+      },
+      {
+        title: 'Instant fleet visibility',
+        text: 'A claimed device checks in with its model, battery, network, and reported grants, and shows up in the device list.',
+      },
+      {
+        title: 'Clean removal',
+        text: 'Devices you no longer manage can be removed from their device page.',
+      },
+    ],
+    mock: 'enrollment',
+    useCaseTitle: 'Rolling out phones to a team',
+    useCase:
+      'An IT administrator prepares enrollment invites for a batch of phones, hands each device to its user with the invite, and watches the fleet list fill up as devices are claimed.',
+    related: [
+      { href: '/platform/device-management', label: 'Device Management' },
+      { href: '/platform/remote-management', label: 'Remote Management' },
+      { href: '/request-demo', label: 'Book a walkthrough' },
+    ],
+  },
+  {
+    path: '/platform/remote-management',
+    navLabel: 'Remote Management',
+    metaTitle: 'Remote Management',
+    metaDescription:
+      'Send supported commands to managed Android devices from the console, mobile admin, CLI, or scoped API keys — with results and logs.',
+    eyebrow: 'Platform · Remote Management',
+    headline: 'Send a command. See the result.',
+    lede: 'Administrators can run supported commands on managed phones from the browser console or mobile admin app, and integrations can do the same through the API.',
+    intro: [
+      'Commands are dispatched from the console over the administrator connection to the paired device, and the device’s result is returned to the console. Each command is tracked and recorded in the device’s activity, so there is a per-device history of what was asked and what came back.',
+      'The same command endpoint is available to integrations holding a `devices:command` API key created by an administrator in Settings. Which commands a phone supports is defined by the PhoneLink Android client and documented in the API reference.',
+    ],
+    capabilities: [
+      {
+        title: 'Commands from the console',
+        text: 'Run supported device commands from the web console and mobile admin app without touching the phone.',
+      },
+      {
+        title: 'Tracked results',
+        text: 'Every command gets a result (or a timeout) shown back in the console and stored in the device’s activity log.',
+      },
+      {
+        title: 'Command via API',
+        text: 'Integrations with a command-scoped API key can call the documented device command endpoint over HTTPS.',
+      },
+      {
+        title: 'CLI parity',
+        text: 'The PhoneLink CLI talks to the same relay and account, so terminal-driven operations match the console.',
+      },
+    ],
+    mock: 'command',
+    useCaseTitle: 'A phone that won’t answer',
+    useCase:
+      'Instead of tracking the device down, an administrator sends a supported command from the console, reads the result in the activity log, and only escalates to a site visit if the device stays silent.',
+    related: [
+      { href: '/platform/remote-support', label: 'Remote Support' },
+      { href: '/docs?operation=sendDeviceCommand', label: 'Command endpoint in the API reference' },
+      { href: '/request-demo', label: 'Book a walkthrough' },
+    ],
+  },
+  {
+    path: '/platform/remote-support',
+    navLabel: 'Remote Support',
+    metaTitle: 'Remote Support',
+    metaDescription:
+      'View the latest screen frame from a managed device in the console mirror tab, with end-to-end encrypted screen sharing between phone and browser.',
+    eyebrow: 'Platform · Remote Support',
+    headline: 'See what the phone sees — without being there.',
+    lede: 'When a managed device shares its screen, the console mirror tab shows the frame stream in the browser, negotiated directly between the phone and the administrator’s browser.',
+    intro: [
+      'The mirror tab subscribes to the selected device’s screen stream. Screen frames are encrypted end-to-end between the phone and the admin browser (ECDH hello/ack); the relay forwards ciphertext only and drops plaintext frames once encryption is negotiated.',
+      'If no stream is active, the console reports that state instead of showing a stale image, and the latest cached frame can also be retrieved through the documented API endpoint.',
+    ],
+    capabilities: [
+      {
+        title: 'Browser-based viewing',
+        text: 'Watch the shared screen in the console mirror tab — no extra support software on the administrator’s machine.',
+      },
+      {
+        title: 'Encrypted negotiation',
+        text: 'Phone and browser negotiate an encrypted session; the relay only forwards ciphertext.',
+      },
+      {
+        title: 'Latest frame on demand',
+        text: 'Request the most recent cached frame for a device through the console or the screen/latest API endpoint.',
+      },
+      {
+        title: 'Honest state reporting',
+        text: 'When a device has not shared a frame yet, the console says so rather than guessing.',
+      },
+    ],
+    mock: 'screen',
+    useCaseTitle: 'Talking a user through a frozen screen',
+    useCase:
+      'Support asks the user to start screen sharing, confirms the exact screen they are stuck on in the mirror tab, and guides them step by step while looking at the same frame.',
+    related: [
+      { href: '/platform/remote-management', label: 'Remote Management' },
+      { href: '/security', label: 'How screen privacy works' },
+      { href: '/request-demo', label: 'Book a walkthrough' },
+    ],
+  },
+  {
+    path: '/platform/application-management',
+    navLabel: 'Application Management',
+    metaTitle: 'Application Management',
+    metaDescription:
+      'See which PhoneLink client version every managed device runs, alongside relay and server information, from the Apps & Packages page.',
+    eyebrow: 'Platform · Application Management',
+    headline: 'Know what every phone is running.',
+    lede: 'The Apps & Packages page brings your relay information and fleet table together: server origin, dashboard URL, relay version, and every enrolled device with its status.',
+    intro: [
+      'The console lists every enrolled device in a fleet table with its online status, alongside a client-version column, and each row links to that device’s page. Relay version and server details sit in the same view.',
+      'PhoneLink clients are installed from a locally built release APK today; the standalone APK download endpoint is currently disabled on the backend. Installed-app inventory and required/blocked app policies are not part of the current release and are not presented as available.',
+    ],
+    capabilities: [
+      {
+        title: 'Fleet table',
+        text: 'Every enrolled device with its online status, in a table that links to each device’s page.',
+      },
+      {
+        title: 'Relay information in context',
+        text: 'Server origin, dashboard URL, and relay version shown where administrators look.',
+      },
+      {
+        title: 'Jump from fleet table to device',
+        text: 'Each row links straight to that device’s console page for follow-up.',
+      },
+      {
+        title: 'Honest current state',
+        text: 'What the client does not yet support is labelled in the product, not silently omitted.',
+      },
+    ],
+    mock: 'apps',
+    useCaseTitle: 'Fleet-wide client upgrade',
+    useCase:
+      'After rolling out a new client build, an administrator opens Apps & Packages and watches the fleet version column turn over device by device until every phone reports the new build.',
+    related: [
+      { href: '/platform/device-management', label: 'Device Management' },
+      { href: '/platform/device-monitoring', label: 'Device Monitoring' },
+      { href: '/request-demo', label: 'Book a walkthrough' },
+    ],
+  },
+  {
+    path: '/platform/device-monitoring',
+    navLabel: 'Device Monitoring',
+    metaTitle: 'Device Monitoring',
+    metaDescription:
+      'Dashboard totals, live device status, battery and network state, last-seen times, and saved location history for your Android fleet.',
+    eyebrow: 'Platform · Device Monitoring',
+    headline: 'Fleet health, visible at a glance.',
+    lede: 'The dashboard summarises your fleet — totals, online count, low batteries, stale devices — and each device page carries the detailed status and saved locations.',
+    intro: [
+      'As devices check in, the console updates their status live over the administrator connection: online state, battery level and charging state, network type, and last-seen time. The dashboard aggregates these into the numbers an administrator actually scans — including devices not seen for a week.',
+      'Locations saved by a device (where location reporting is enabled on the device) are listed per device with timestamps, and are also available to integrations through the locations endpoint.',
+    ],
+    capabilities: [
+      {
+        title: 'Dashboard fleet totals',
+        text: 'Total, online, offline, low-battery, and not-seen-recently counts computed from live device state.',
+      },
+      {
+        title: 'Live status updates',
+        text: 'Battery, network, and last-seen changes stream into the console as devices report them.',
+      },
+      {
+        title: 'Saved location history',
+        text: 'Per-device location lists with timestamps for the locations the device has saved.',
+      },
+      {
+        title: 'Activity trails',
+        text: 'Per-device logs of commands and events, so monitoring questions have an evidence trail.',
+      },
+    ],
+    mock: 'monitoring',
+    useCaseTitle: 'Catching a forgotten charger',
+    useCase:
+      'The dashboard flags phones at or below 20% battery and devices not seen for days, so an administrator can intervene before a forgotten device becomes a flat, silent one.',
+    related: [
+      { href: '/platform/device-management', label: 'Device Management' },
+      { href: '/solutions/logistics', label: 'Logistics' },
+      { href: '/request-demo', label: 'Book a walkthrough' },
+    ],
+  },
+  {
+    path: '/platform/security-policies',
+    navLabel: 'Security Policies',
+    metaTitle: 'Security Policies',
+    metaDescription:
+      'Account authentication, scoped and revocable API keys, per-device reported grants, and an audit log of console and API actions.',
+    eyebrow: 'Platform · Security Policies',
+    headline: 'Controls you operate, evidence you can review.',
+    lede: 'PhoneLink concentrates administrative control in accounts, roles, and scoped keys — and records who did what in an audit log administrators can inspect.',
+    intro: [
+      'Administrators sign in to the console, and integrations authenticate with Bearer API keys an administrator creates in Settings. Keys carry `devices:read` or `devices:command` scope and can expire or be revoked; a key inherits its owner’s device access and can never exceed it.',
+      'Each device also reports the permissions (grants) it holds, which the console surfaces on the device security tab and in compliance views. Policy presets in the console help administrators review those reported grants fleet-wide.',
+    ],
+    capabilities: [
+      {
+        title: 'Scoped API keys',
+        text: 'Read-only or command keys with expiry and revocation, created and managed in console Settings.',
+      },
+      {
+        title: 'Reported device grants',
+        text: 'Review the permissions each device reports from its security tab and compliance views.',
+      },
+      {
+        title: 'Role separation',
+        text: 'Administrators manage their own fleets; the server’s top admin account oversees the whole server.',
+      },
+      {
+        title: 'Audit log',
+        text: 'Console and API-key actions are recorded with attribution and available to administrators.',
+      },
+    ],
+    mock: 'policies',
+    useCaseTitle: 'Reviewing a fleet before an audit',
+    useCase:
+      'An administrator opens Policies, checks which devices report missing grants, follows up with the owners, and exports the picture from the audit log when asked who changed what.',
+    related: [
+      { href: '/security', label: 'Security overview' },
+      { href: '/platform/remote-management', label: 'Remote Management' },
+      { href: '/request-demo', label: 'Book a walkthrough' },
+    ],
+  },
+];
+
+export const SOLUTION_PAGES: FeaturePageData[] = [
+  {
+    path: '/solutions/enterprise',
+    navLabel: 'Enterprise',
+    metaTitle: 'Enterprise Android Device Management',
+    metaDescription:
+      'Run PhoneLink on your own Linux server and let your IT team operate the whole Android fleet from one administrator account.',
+    eyebrow: 'Solutions · Enterprise',
+    headline: 'One server, one console, the whole fleet.',
+    lede: 'PhoneLink is built for organisations that want their device fleet under their own roof: you operate the relay server, your team administers devices from the browser.',
+    intro: [
+      'An IT team runs the PhoneLink relay on a Linux server it controls, then operates the fleet from the web console, the mobile admin app, or the CLI — all talking to the same account and devices. Open registration can be closed by the server operator once the team’s accounts exist.',
+      'Devices are enrolled to the organisation’s administrator account, so phones can be handed between staff without losing their place in the fleet, and every command lands in a per-device activity trail.',
+    ],
+    capabilities: [
+      {
+        title: 'Self-operated relay',
+        text: 'The server runs where you put it, following the deployment documentation for your environment.',
+      },
+      {
+        title: 'Team accounts, separate fleets',
+        text: 'Each administrator sees the devices paired to their account; the top admin oversees the server.',
+      },
+      {
+        title: 'Browser, mobile, and CLI',
+        text: 'The same fleet is administrable from the web console, the mobile admin app, and the terminal.',
+      },
+      {
+        title: 'Recorded operations',
+        text: 'Commands and sign-in activity are attributed in logs, per device and server-wide for the top admin.',
+      },
+    ],
+    mock: 'devices',
+    useCaseTitle: 'A small IT team, many phones',
+    useCase:
+      'Two administrators share responsibility for a few hundred phones: each sees their own enrolled devices, and the top admin account keeps the server-wide view for escalations.',
+    related: [
+      { href: '/platform/device-management', label: 'Device Management' },
+      { href: '/security', label: 'Security overview' },
+      { href: '/request-demo', label: 'Book a walkthrough' },
+    ],
+  },
+  {
+    path: '/solutions/retail',
+    navLabel: 'Retail & POS',
+    metaTitle: 'Android Device Management for Retail',
+    metaDescription:
+      'Keep in-store Android devices visible and reachable: status, battery, saved locations, and recorded commands from one console.',
+    eyebrow: 'Solutions · Retail & POS',
+    headline: 'In-store phones you can actually see.',
+    lede: 'Shared and fixed Android devices in stores stay enrolled to one account, so head office can check status and reach a device without visiting the shop floor.',
+    intro: [
+      'Store devices enrolled to a central administrator account report status, battery, and network as they check in. From the console, staff can identify which phones are online, chase the ones running low, and send supported commands — recorded in each device’s activity log.',
+      'Where devices save locations, head office can review the saved location history per device. PhoneLink makes no retail-specific compliance claims; it provides the visibility and command trail described here.',
+    ],
+    capabilities: [
+      {
+        title: 'Store device visibility',
+        text: 'Online state, battery, and last-seen for every enrolled in-store device.',
+      },
+      {
+        title: 'Reach the device',
+        text: 'Send supported commands from the console or a scoped API key instead of calling the store.',
+      },
+      {
+        title: 'Shared-device continuity',
+        text: 'Devices stay enrolled to the store or company account across staff changes.',
+      },
+      {
+        title: 'A trail per device',
+        text: 'Activity logs show what was run on each phone and when.',
+      },
+    ],
+    mock: 'monitoring',
+    useCaseTitle: 'Monday-morning store check',
+    useCase:
+      'Before opening, operations scans the dashboard for offline or low-battery store phones and follows up only with the stores that need attention.',
+    related: [
+      { href: '/platform/device-monitoring', label: 'Device Monitoring' },
+      { href: '/platform/remote-management', label: 'Remote Management' },
+      { href: '/request-demo', label: 'Book a walkthrough' },
+    ],
+  },
+  {
+    path: '/solutions/logistics',
+    navLabel: 'Logistics',
+    metaTitle: 'Android Fleet Visibility for Logistics',
+    metaDescription:
+      'Follow enrolled driver and warehouse phones with last-seen status, saved location history, and per-device activity logs.',
+    eyebrow: 'Solutions · Logistics',
+    headline: 'Where are the phones — and are they alive?',
+    lede: 'For fleets carried with the job, PhoneLink shows last-seen state and the locations devices have saved, per device, in one console.',
+    intro: [
+      'Driver and warehouse phones enrolled to an operations account check in with status, battery, and network. The dashboard surfaces devices that have gone quiet, and each device page lists the locations it has saved with timestamps.',
+      'PhoneLink reports what devices send: saved locations and last-seen times are historical records of device reports, presented for operational follow-up rather than live tracking claims.',
+    ],
+    capabilities: [
+      {
+        title: 'Last-seen and status',
+        text: 'See when each device last checked in, its battery, and its network at that moment.',
+      },
+      {
+        title: 'Saved location history',
+        text: 'Per-device lists of saved locations, also available through the locations API endpoint.',
+      },
+      {
+        title: 'Stale-device flags',
+        text: 'Dashboard counts for devices not seen recently, so silent phones stand out.',
+      },
+      {
+        title: 'Per-device activity',
+        text: 'Commands and events recorded against each device for later questions.',
+      },
+    ],
+    mock: 'location',
+    useCaseTitle: 'The phone that stopped reporting',
+    useCase:
+      'A driver’s phone drops off the dashboard. Operations opens the device page, checks the last saved location and last-seen time, and decides whether to call the driver or dispatch a replacement.',
+    related: [
+      { href: '/platform/device-monitoring', label: 'Device Monitoring' },
+      { href: '/platform/remote-management', label: 'Remote Management' },
+      { href: '/request-demo', label: 'Book a walkthrough' },
+    ],
+  },
+  {
+    path: '/solutions/field-operations',
+    navLabel: 'Field Operations',
+    metaTitle: 'Android Device Management for Field Operations',
+    metaDescription:
+      'Shared field phones stay enrolled to one account across shifts, with fleet status, commands, and an activity trail from the browser console.',
+    eyebrow: 'Solutions · Field Operations',
+    headline: 'Phones that change hands, fleets that don’t blink.',
+    lede: 'Crews share devices, shifts rotate, and phones get handed over — PhoneLink keeps them enrolled to your operation’s account with status visible from the browser.',
+    intro: [
+      'Field phones enrolled to a company administrator account remain in the fleet as they move between staff and sites. Supervisors check the dashboard for online and low-battery devices, then open individual devices for location history, files, and activity.',
+      'When something needs attention on a specific phone, supported commands can be sent from the console and the result is recorded against that device — useful when the next crew inherits the same handset.',
+    ],
+    capabilities: [
+      {
+        title: 'Shift-proof enrollment',
+        text: 'Devices stay on the company account as they are handed between crew members.',
+      },
+      {
+        title: 'Supervisor dashboard',
+        text: 'Fleet totals with low-battery and not-seen-recently flags for start-of-shift checks.',
+      },
+      {
+        title: 'Per-device records',
+        text: 'Files, saved locations, and activity are organised by device, not by who held it last.',
+      },
+      {
+        title: 'Recorded commands',
+        text: 'Actions taken on a shared phone are attributable in its activity log.',
+      },
+    ],
+    mock: 'audit',
+    useCaseTitle: 'Shift handover',
+    useCase:
+      'The incoming crew lead opens the console, confirms every shared phone is online and charged enough for the shift, and reviews what was run on the handsets overnight.',
+    related: [
+      { href: '/platform/device-enrollment', label: 'Device Enrollment' },
+      { href: '/platform/device-monitoring', label: 'Device Monitoring' },
+      { href: '/request-demo', label: 'Book a walkthrough' },
+    ],
+  },
+];
+
+export const MARKETING_ROUTES: string[] = [
+  '/',
+  '/platform',
+  ...PLATFORM_PAGES.map((p) => p.path),
+  '/solutions',
+  ...SOLUTION_PAGES.map((p) => p.path),
+  '/security',
+  '/pricing',
+  '/resources',
+  '/resources/guides',
+  '/resources/faq',
+  '/company/about',
+  '/company/contact',
+  '/request-demo',
+  '/privacy',
+  '/terms',
+];
+
+export interface GuideCard {
+  tag: string;
+  title: string;
+  text: string;
+  href: string;
+  linkLabel: string;
+}
+
+export const GUIDES: GuideCard[] = [
+  {
+    tag: 'Console',
+    title: 'Create and scope an API key',
+    text: 'Sign in, open Settings, create a Developer API Key, choose devices:read or devices:command scope and an expiry, and copy the secret once.',
+    href: '/console/settings',
+    linkLabel: 'Open console Settings',
+  },
+  {
+    tag: 'API',
+    title: 'List your managed devices',
+    text: 'Call GET /api/devices with a read-scoped key to list the devices your account can see, with status included.',
+    href: '/docs?operation=listDevices',
+    linkLabel: 'Open the listDevices operation',
+  },
+  {
+    tag: 'API',
+    title: 'Inspect one device',
+    text: 'GET /api/devices/{deviceId} returns one managed device by ID — the same record the console device page shows.',
+    href: '/docs?operation=getDevice',
+    linkLabel: 'Open the getDevice operation',
+  },
+  {
+    tag: 'API',
+    title: 'Send a device command',
+    text: 'POST /api/devices/{deviceId}/command runs a supported command with a command-scoped key and returns the device’s result.',
+    href: '/docs?operation=sendDeviceCommand',
+    linkLabel: 'Open the sendDeviceCommand operation',
+  },
+  {
+    tag: 'Console',
+    title: 'Enroll a new phone',
+    text: 'From Enrollment, create an admin invite or accept a pairing claim, then confirm the device appears in your fleet list.',
+    href: '/console/enroll',
+    linkLabel: 'Open Enrollment',
+  },
+];
+
+export interface Faq {
+  q: string;
+  a: string;
+}
+
+export const FAQS: Faq[] = [
+  {
+    q: 'How does a phone join PhoneLink?',
+    a: 'An administrator creates an invite or accepts a pairing claim from the console Enrollment page. The Android device then reports to that administrator’s account on your relay server and appears in the fleet list with its model, battery, and network state.',
+  },
+  {
+    q: 'Who can see a managed device?',
+    a: 'Only the administrator account the device was claimed by. The server operator’s top admin account additionally oversees the whole server. API keys inherit their owner’s device access and cannot exceed it.',
+  },
+  {
+    q: 'Do we host PhoneLink ourselves?',
+    a: 'Yes — PhoneLink runs as a relay server operated by your organisation, with the web console, mobile admin app, and CLI connecting to it. Deployment follows the project’s server documentation.',
+  },
+  {
+    q: 'Can our own systems integrate with PhoneLink?',
+    a: 'Yes, over HTTPS. Administrators create API keys with devices:read or devices:command scope in console Settings, and integrations call the documented endpoints with a Bearer key. See the API reference for the current surface.',
+  },
+  {
+    q: 'What can we see on each device?',
+    a: 'Status, battery, network, and last-seen time; saved locations the device has reported; files and activity views; and the permissions (grants) the device reports. Screen sharing shows the latest frame when a device is sharing.',
+  },
+  {
+    q: 'Can registration be closed on our server?',
+    a: 'Yes. The server operator can disable open registration in server configuration once administrator accounts exist, so only intended accounts can sign up.',
+  },
+  {
+    q: 'How is pricing structured?',
+    a: 'PhoneLink uses quote-based enterprise pricing that depends on fleet size and requirements rather than public subscription tiers. See the Pricing page and talk to sales for a quote.',
+  },
+];

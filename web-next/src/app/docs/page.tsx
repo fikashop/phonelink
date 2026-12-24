@@ -554,10 +554,10 @@ export default function DocsPage() {
       {navOpen ? <button className="docs-nav-backdrop" aria-label="Close endpoint navigation" onClick={() => setNavOpen(false)} /> : null}
       <aside className={`docs-sidebar${navOpen ? ' is-open' : ''}`} aria-label="API endpoint navigation">
         <div className="docs-brand-row">
-          <Link href="/developers" className="docs-brand">
+          <Link href="/" className="docs-brand">
             <span>Phone<span className="docs-brand-accent">Link</span></span>
           </Link>
-          <Link href="/developers" className="docs-brand-sub">Developer API</Link>
+          <Link href="/" className="docs-brand-sub">Developer API</Link>
         </div>
         <label className="docs-search">
           <PortalIcon name="search" className="docs-search-icon" />
@@ -603,21 +603,19 @@ export default function DocsPage() {
           <a href="/openapi.json" target="_blank" rel="noreferrer">JSON spec</a>
         </div>
         <div className="docs-sidebar-footer-links">
-          <Link href="/developers">Developers</Link>
-          <Link href="/api">API entry</Link>
-          <Link href="/login">Console</Link>
+          <Link href="/console/dashboard">Console</Link>
         </div>
       </aside>
 
       <main className="docs-main">
         <div className="docs-mobile-toolbar">
           <button type="button" className="docs-mobile-menu" onClick={() => setNavOpen(true)} aria-label="Open endpoint navigation" aria-expanded={navOpen}><PortalIcon name="menu" /></button>
-          <Link href="/developers" className="docs-mobile-brand">Phone<span>Link</span> API</Link>
-          <Link href="/dashboard" className="docs-mobile-console">Console <PortalIcon name="external" /></Link>
+          <Link href="/" className="docs-mobile-brand">Phone<span>Link</span> API</Link>
+          <Link href="/console/dashboard" className="docs-mobile-console">Console <PortalIcon name="external" /></Link>
         </div>
         <div className="docs-reading-scroll">
           <div className="docs-breadcrumb">
-            <Link href="/developers">PhoneLink API</Link><span>/</span>
+            <Link href="/">PhoneLink API</Link><span>/</span>
             <span>{selectedEntry?.operation['x-phonelink-category'] || selectedNavItem?.label || 'Reference'}</span>
           </div>
 
@@ -773,7 +771,7 @@ export default function DocsPage() {
               <div className="docs-callout">
                 <strong>Create a key in PhoneLink Settings.</strong>
                 <p>Sign in to the administration console, open Settings, then Developer API Keys. Choose a scope and expiry, then copy the key once.</p>
-                <Link href="/settings">Manage API keys in Settings <PortalIcon name="external" /></Link>
+                <Link href="/console/settings">Manage API keys in Settings <PortalIcon name="external" /></Link>
               </div>
               <section className="docs-reference-section">
                 <h2>Send the key in the Authorization header</h2>

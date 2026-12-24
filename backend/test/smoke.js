@@ -688,6 +688,37 @@ async function main() {
     }
     check('login rate limit keys on last XFF entry (spoof-proof)', saw429);
 
+    // 10c. Public contact form (enterprise site company page)
+    const contactOk = await api('POST', '/api/contact', {
+      name: 'Jane Evaluator',
+      email: 'jane@example.com',
+      subject: 'Enterprise evaluation',
+      message: 'We would like to evaluate PhoneLink for our field devices.',
+    });
+    check('contact message accepted and stored', contactOk.status === 201 && contactOk.body?.ok === true && Boolean(contactOk.body?.id));
+
+    const contactBadEmail = await api('POST', '/api/contact', {
+      name: 'Jane Evaluator',
+      email: 'not-an-email',
+      message: 'We would like to evaluate PhoneLink.',
+    });
+    check('contact message rejects invalid email', contactBadEmail.status === 400);
+
+    const contactShort = await api('POST', '/api/contact', {
+      name: 'Jane Evaluator',
+      email: 'jane@example.com',
+      message: 'short',
+    });
+    check('contact message rejects too-short message', contactShort.status === 400);
+
+    const contactHoneypot = await api('POST', '/api/contact', {
+      name: 'Bot',
+      email: 'bot@example.com',
+      message: 'buy things buy things buy things',
+      website: 'https://spam.example',
+    });
+    check('contact honeypot silently accepted without id', contactHoneypot.status === 201 && contactHoneypot.body?.id === null);
+
     // 11. CLI tests
     const cli = (args) => new Promise((resolve) => {
       const p = spawn('node', [path.join(__dirname, '..', 'cli.js'), '--host', '127.0.0.1', '--port', String(PORT), ...args], {

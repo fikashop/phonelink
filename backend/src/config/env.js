@@ -79,5 +79,6 @@ module.exports = {
   RATE_LIMIT_LOGIN: Number(process.env.PHONELINK_RATE_LIMIT_LOGIN) || 20,
   RATE_LIMIT_PAIRING: Number(process.env.PHONELINK_RATE_LIMIT_PAIRING) || 30,
   RATE_LIMIT_COMMAND: Number(process.env.PHONELINK_RATE_LIMIT_COMMAND) || 120,
+  RATE_LIMIT_CONTACT: Number(process.env.PHONELINK_RATE_LIMIT_CONTACT) || 10,
   ensureDir,
 };

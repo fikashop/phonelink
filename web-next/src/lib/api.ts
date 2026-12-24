@@ -1,22 +1,16 @@
 // API origin resolution:
-// - NEXT_PUBLIC_API_BASE overrides everything (build-time).
-// - When this console is served directly by its own Next dev server
-//   (3000/3001/3100/4173/5173), the PhoneLink backend is assumed on the
-//   same hostname port 7842 (the LAN-PC hosting model), so a changed PC IP
-//   never breaks the console.
-// - Otherwise (same-origin behind the backend relay or the production
-//   nginx :8443/:443 terminator) requests stay relative.
-const CONSOLE_DEV_PORTS = new Set(['3000', '3001', '3100', '4173', '5173']);
-function isConsoleDevPort(port: string): boolean {
-  return CONSOLE_DEV_PORTS.has(port);
-}
-
+// - NEXT_PUBLIC_API_BASE overrides everything (build-time) for split-origin
+//   deployments where the browser can reach the backend directly.
+// - By default requests stay relative (same-origin): behind the backend
+//   relay in the production takeover mode, behind nginx/Caddy, and against
+//   this console's own Next server in dev/Preview, where next.config.ts
+//   rewrites proxy /api/* and /ws/* to the backend port (BACKEND_PORT,
+//   default 7842 standalone). No backend port is hardcoded here, so any
+//   allocated console port works unchanged.
 export function apiBase(): string {
   if (typeof window === 'undefined') return '';
   const fromEnv = process.env.NEXT_PUBLIC_API_BASE;
   if (fromEnv) return fromEnv.replace(/\/+$/, '');
-  const { protocol, hostname, port } = window.location;
-  if (isConsoleDevPort(port)) return `${protocol}//${hostname}:7842`;
   return '';
 }
 
@@ -27,10 +21,12 @@ export function apiOrigin(): string {
 
 export function wsBase(): string {
   if (typeof window === 'undefined') return 'ws://127.0.0.1:7842';
-  const { protocol, hostname, port, host } = window.location;
-  const proto = protocol === 'https:' ? 'wss:' : 'ws:';
-  if (isConsoleDevPort(port)) return `${proto}//${hostname}:7842`;
-  return `${proto}//${host}`;
+  const fromEnv = process.env.NEXT_PUBLIC_API_BASE;
+  if (fromEnv) {
+    return fromEnv.replace(/\/+$/, '').replace(/^http/, 'ws');
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}`;
 }
 
 const TOKEN_KEY = 'phonelink_token';

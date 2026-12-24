@@ -8,18 +8,22 @@ PhoneLink manage only their own devices; the Top Admin sees the whole server.
 
 | Route | Class | Contents |
 |---|---|---|
-| `/dashboard` | Command Center | Fleet/security posture widgets with drill-downs |
-| `/devices`, `/devices/[id]/*` | Devices | Group tree (status/model/owner), device table, device 360° tabs: Overview, Security & Policies, Files, Location, Screen Mirror, Activity |
-| `/enroll` | Enrollment | Link by QR invite, link by client pairing token, provisioning guidance |
-| `/policies` | Policies & Compliance | Fleet compliance rules from reported grants; console-side policy presets applied per device |
-| `/apps` | Apps & Packages | Client APK/server info (standalone download endpoint currently disabled backend-side), fleet client versions |
-| `/content` | Content & Files | Per-device file explorer entry points |
-| `/location` | Location Intelligence | Fleet location view (per-device panel) |
-| `/reports` | Reports & Insights | CSV fleet/device/location/audit reports |
-| `/audit` | Audit Log | Global audit trail (Top Admin) |
-| `/users` | Identity (Top Admin) | Administrator accounts, suspend/activate |
-| `/top-admin` | Administration (Top Admin) | Server overview, all devices |
-| `/settings` | Administration | Server info, session, change password, CLI access |
+| `/console/dashboard` | Command Center | Fleet/security posture widgets with drill-downs |
+| `/console/devices`, `/console/devices/[id]/*` | Devices | Group tree (status/model/owner), device table, device 360° tabs: Overview, Security & Policies, Files, Location, Screen Mirror, Activity |
+| `/console/enroll` | Enrollment | Link by QR invite, link by client pairing token, provisioning guidance |
+| `/console/policies` | Policies & Compliance | Fleet compliance rules from reported grants; console-side policy presets applied per device |
+| `/console/apps` | Apps & Packages | Client APK/server info (standalone download endpoint currently disabled backend-side), fleet client versions |
+| `/console/content` | Content & Files | Per-device file explorer entry points |
+| `/console/location` | Location Intelligence | Fleet location view (per-device panel) |
+| `/console/reports` | Reports & Insights | CSV fleet/device/location/audit reports |
+| `/console/audit` | Audit Log | Global audit trail (Top Admin) |
+| `/console/users` | Identity (Top Admin) | Administrator accounts, suspend/activate |
+| `/console/top-admin` | Administration (Top Admin) | Server overview, all devices |
+| `/console/settings` | Administration | Server info, session, change password, CLI access |
+
+All admin console pages live under the `/console` prefix; landing/marketing and
+developer-docs pages (`/`, `/enterprise`, `/docs`, `/developers`, `/api`) stay at
+the root. Old unprefixed console URLs return 404.
 
 Backend/Phase-2 items intentionally **not** faked in the UI: persisted
 policy-profile objects and group assignment, installed-app inventory,
