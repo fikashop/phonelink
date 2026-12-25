@@ -5,6 +5,7 @@ import Link from 'next/link';
 import PortalIcon from '@/components/PortalIcon';
 import { apiOrigin } from '@/lib/api';
 import openApiJson from '../../../public/openapi.json';
+import CliReference from './CliReference';
 
 type Parameter = {
   name: string;
@@ -95,6 +96,7 @@ const navGroups: Array<{ title: string; items: Array<{ id: string; label: string
   {
     title: 'Resources',
     items: [
+      { id: 'cli-reference', label: 'PhoneLink CLI', kind: 'cli-reference' },
       { id: 'code-examples', label: 'Code Examples', kind: 'code-examples' },
       { id: 'changelog', label: 'Changelog', kind: 'changelog' },
     ],
@@ -352,7 +354,13 @@ export default function DocsPage() {
 
   useEffect(() => {
     setBaseUrl(apiOrigin());
-    const operation = new URLSearchParams(window.location.search).get('operation');
+    const params = new URLSearchParams(window.location.search);
+    const operation = params.get('operation');
+    const item = params.get('item');
+    if (item === 'cli' || item === 'cli-reference') {
+      setSelectedId('cli-reference');
+      return;
+    }
     if (operation && operationById.has(operation)) {
       setSelectedId(operation);
       setRequestBody(readBodyExample(operationById.get(operation)));
@@ -378,6 +386,7 @@ export default function DocsPage() {
   const isAuthenticationPage = selectedId === 'authentication';
   const isCodeExamplesPage = selectedId === 'code-examples';
   const isChangelogPage = selectedId === 'changelog';
+  const isCliPage = selectedId === 'cli-reference';
   const pathParameters = selectedEntry ? getParameters(selectedEntry).filter((p) => p.in === 'path') : [];
   const queryParameters = selectedEntry ? getParameters(selectedEntry).filter((p) => p.in === 'query') : [];
   const requiresKey = Boolean(selectedEntry && (selectedEntry.operation.security || []).length > 0);
@@ -550,7 +559,7 @@ export default function DocsPage() {
   };
 
   return (
-    <div className="docs-app">
+    <div className={`docs-app${isCliPage ? ' docs-app--wide' : ''}`}>
       {navOpen ? <button className="docs-nav-backdrop" aria-label="Close endpoint navigation" onClick={() => setNavOpen(false)} /> : null}
       <aside className={`docs-sidebar${navOpen ? ' is-open' : ''}`} aria-label="API endpoint navigation">
         <div className="docs-brand-row">
@@ -843,6 +852,8 @@ export default function DocsPage() {
               <p>Set <code>BASE</code>, <code>DEVICE_ID</code>, and <code>TOKEN</code> in your environment. Use a command-scoped key for the <code>ring</code> example.</p>
               <Link href="/docs?operation=sendDeviceCommand" className="docs-text-link">Open the command endpoint <PortalIcon name="arrow-right" /></Link>
             </section>
+          ) : isCliPage ? (
+            <CliReference />
           ) : isChangelogPage ? (
             <section className="docs-static-page">
               <h1>Changelog</h1>
@@ -857,6 +868,7 @@ export default function DocsPage() {
         </div>
       </main>
 
+      {!isCliPage ? (
       <aside className="docs-right-rail" aria-label="Request and response panels">
         <div className="docs-mobile-panel-tabs">
           <button type="button" className={mobilePanel === 'request' ? 'active' : ''} onClick={() => setMobilePanel('request')}>Request</button>
@@ -956,6 +968,7 @@ export default function DocsPage() {
           </div>
         </section>
       </aside>
+      ) : null}
     </div>
   );
 }

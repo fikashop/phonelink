@@ -24,11 +24,16 @@ export default function ResourcesPage() {
 
       <section className="mkt-section" aria-labelledby="resources-cards-heading">
         <div className="mkt-wrap">
-          <div className="mkt-card-grid mkt-card-grid--3">
+          <div className="mkt-card-grid mkt-card-grid--2">
             <article className="mkt-card">
               <h3>Guides</h3>
               <p>Task-oriented walkthroughs for API keys, enrollment, and the core API operations.</p>
               <Link href="/resources/guides" className="mkt-text-link">Browse guides <PortalIcon name="arrow-right" /></Link>
+            </article>
+            <article className="mkt-card">
+              <h3>PhoneLink CLI</h3>
+              <p>Every terminal command with copy-ready examples — from login to factory reset.</p>
+              <Link href="/docs?item=cli" className="mkt-text-link">Open CLI documentation <PortalIcon name="arrow-right" /></Link>
             </article>
             <article className="mkt-card">
               <h3>FAQ</h3>

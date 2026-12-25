@@ -572,6 +572,9 @@ tr.clickable { cursor: pointer; }
   background: #fff;
   font: 13px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 }
+.docs-app--wide { grid-template-columns: 244px minmax(430px, 1fr); }
+.docs-app--wide .docs-reading-scroll { padding-inline: clamp(28px, 4vw, 64px); }
+.docs-static-page .mkt-codeblock { margin: 14px 0 20px; }
 .docs-app a { color: inherit; text-decoration: none; }
 .docs-app a:hover { text-decoration: none; }
 .docs-sidebar { min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--docs-line); background: #fbfcfd; }
@@ -1787,6 +1790,72 @@ a.ent-nav-button { text-decoration: none; }
 .mkt-code-card pre code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13px; line-height: 1.65; color: #E6EEF8;
+}
+
+/* Copy-ready code blocks (CLI docs) — light grey theme to match docs pages */
+.mkt-codeblock {
+  margin: 16px 0 22px;
+  background: #EDF1F5; border: 1px solid #D8E2EE; border-radius: 12px; overflow: hidden;
+}
+.mkt-codeblock-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 10px 8px 16px; background: #E2EAF2; border-bottom: 1px solid #D8E2EE;
+}
+.mkt-codeblock-title {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
+  color: #52657C;
+}
+.mkt-codeblock pre { margin: 0; padding: 15px 18px; overflow-x: auto; }
+.mkt-codeblock code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13.5px; line-height: 1.65; color: #22364B; white-space: pre;
+  background: transparent; padding: 0; border-radius: 0;
+}
+.mkt-codeblock-copy {
+  background: #fff; color: #31465b;
+  border: 1px solid #CBD8E8; border-radius: 7px;
+  padding: 5px 11px; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer;
+  flex: none;
+}
+.mkt-codeblock-copy:hover { background: #F0F5FA; border-color: #2878D0; color: #1F63AD; }
+.mkt-codeblock--output { background: #F8FAFC; }
+.mkt-codeblock--output .mkt-codeblock-head { background: #EFF4F9; }
+.mkt-codeblock--output code { color: #52657C; }
+
+/* CLI docs table of contents (sticky inside the docs reading pane) */
+.cli-toc {
+  position: sticky; top: 0; z-index: 6;
+  display: flex; gap: 8px; overflow-x: auto;
+  padding: 12px 2px; margin: 0 0 18px;
+  background: rgba(255,255,255,.96); backdrop-filter: blur(6px);
+  border-bottom: 1px solid #e9edf0;
+  scrollbar-width: none;
+}
+.cli-toc::-webkit-scrollbar { display: none; }
+.cli-toc a {
+  flex: none; padding: 6px 13px; border-radius: 999px;
+  border: 1px solid #dbe4ef; background: #fff;
+  color: #465564; font-size: 12px; font-weight: 650; text-decoration: none;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.cli-toc a:hover { color: #1f5e9d; border-color: #b9d2ee; }
+.cli-toc a.active { background: #1f5e9d; border-color: #1f5e9d; color: #fff; }
+.docs-reference-section { scroll-margin-top: 14px; }
+.mkt-cli-warning {
+  background: #FEF1F1; border: 1px solid #F5C2C2; color: #9B2226;
+  border-radius: 10px; padding: 13px 16px; margin: 18px 0 4px;
+  font-size: 14.5px; line-height: 1.6;
+}
+.mkt-flags-table { width: 100%; border-collapse: collapse; margin: 16px 0 22px; font-size: 14.5px; }
+.mkt-flags-table th, .mkt-flags-table td {
+  text-align: left; padding: 10px 12px; border-bottom: 1px solid #E2E8EE; vertical-align: top;
+}
+.mkt-flags-table th { color: #101C2D; font-weight: 720; }
+.mkt-flags-table td code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px; background: #EAF2FC; color: #1F63AD;
+  padding: 2px 7px; border-radius: 6px; white-space: nowrap;
 }
 
 /* Pricing note */
