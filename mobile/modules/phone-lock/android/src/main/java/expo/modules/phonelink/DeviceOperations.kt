@@ -1021,7 +1021,16 @@ object DeviceOperations {
   ): Map<String, Any?> {
     val packageName = args.optString("packageName").trim()
     require(packageName.isNotEmpty()) { "packageName is required" }
-    require(packageName != context.packageName) { "Refusing to replace the PhoneLink agent itself" }
+    if (packageName == context.packageName) {
+      // Self-update: allowed only when the replacement APK is signed by the
+      // same certificate as the running agent (prevents remote takeover of
+      // the agent by a differently-signed build).
+      val expectedSigner = args.optString("signerSha256").trim()
+      val ownSigner = installedSignerSha256(context, packageName)
+      require(expectedSigner.isNotEmpty() && ownSigner != null && ownSigner.equals(expectedSigner, ignoreCase = true)) {
+        "Refusing agent self-update: signer mismatch"
+      }
+    }
     val url = args.optString("url").trim()
     require(url.isNotEmpty()) { "url is required" }
     val expectedSha256 = args.optString("sha256").trim()
