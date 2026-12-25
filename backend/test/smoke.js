@@ -831,7 +831,8 @@ async function main() {
     });
     const appQs = { packageName: 'com.example.capture', versionName: '1.2.0', versionCode: '7', minSdk: '26', name: 'Capture App' };
     const regularUpload = await uploadApk(admin1Token, appQs);
-    check('regular admin cannot upload APKs (top admin only)', regularUpload.status === 403);
+    check('regular admin uploads into own library', regularUpload.status === 201
+      && regularUpload.body?.app?.ownerEmail === 'admin1@example.com');
     const anonUpload = await uploadApk('', appQs);
     check('anonymous upload rejected', anonUpload.status === 401);
     const topUpload = await uploadApk(topToken, appQs);
@@ -848,18 +849,28 @@ async function main() {
     const duplicateUpload = await uploadApk(topToken, appQs, duplicatePayload);
     check('duplicate versionCode rejected (versions immutable)', duplicateUpload.status === 409);
     const libList = await api('GET', '/api/apps', null, admin1Token);
-    check('any admin can browse the app library', libList.status === 200
-      && (libList.body?.apps || []).some((a) => a.packageName === 'com.example.capture' && a.latestVersion?.versionCode === 7));
+    check('library is scoped to the owning account', libList.status === 200
+      && (libList.body?.apps || []).some((a) => a.packageName === 'com.example.capture' && a.latestVersion?.versionCode === 7 && a.ownerEmail === 'admin1@example.com')
+      && !(libList.body?.apps || []).some((a) => a.ownerEmail === TOP_ADMIN_EMAIL));
+    const topLibList = await api('GET', '/api/apps', null, topToken);
+    check('top admin sees all account libraries', topLibList.status === 200
+      && (topLibList.body?.apps || []).some((a) => a.ownerEmail === 'admin1@example.com')
+      && (topLibList.body?.apps || []).some((a) => a.ownerEmail === TOP_ADMIN_EMAIL));
     const uploadedVersionId = topUpload.body?.version?.id;
-    const versionList = await api('GET', `/api/apps/${encodeURIComponent(topUpload.body?.app?.id || '')}/versions`, null, admin1Token);
+    const ownVersionId = regularUpload.body?.version?.id;
+    const versionList = await api('GET', `/api/apps/${encodeURIComponent(regularUpload.body?.app?.id || '')}/versions`, null, admin1Token);
     check('app version history lists the upload', versionList.status === 200 && (versionList.body?.versions || []).length === 1);
-    const fullDownload = await rawDownload(`/api/app-versions/${encodeURIComponent(uploadedVersionId || '')}/download`, admin1Token);
+    const foreignVersions = await api('GET', `/api/apps/${encodeURIComponent(topUpload.body?.app?.id || '')}/versions`, null, admin2Token);
+    check('foreign app versions hidden (404)', foreignVersions.status === 404);
+    const foreignDownload = await rawDownload(`/api/app-versions/${encodeURIComponent(uploadedVersionId || '')}/download`, admin2Token);
+    check('foreign app download rejected', foreignDownload.status === 401);
+    const fullDownload = await rawDownload(`/api/app-versions/${encodeURIComponent(uploadedVersionId || '')}/download`, topToken);
     check('APK download returns exact bytes with checksum header', fullDownload.status === 200
       && fullDownload.body.equals(fakeApk)
       && fullDownload.headers['x-checksum-sha256'] === fakeSha);
     const anonDownload = await rawDownload(`/api/app-versions/${encodeURIComponent(uploadedVersionId || '')}/download`, '');
     check('APK download requires authentication', anonDownload.status === 401);
-    const rangeDownload = await rawDownload(`/api/app-versions/${encodeURIComponent(uploadedVersionId || '')}/download`, admin1Token, { Range: 'bytes=0-3' });
+    const rangeDownload = await rawDownload(`/api/app-versions/${encodeURIComponent(uploadedVersionId || '')}/download`, topToken, { Range: 'bytes=0-3' });
     check('APK download supports Range requests', rangeDownload.status === 206
       && rangeDownload.body.equals(fakeApk.subarray(0, 4))
       && String(rangeDownload.headers['content-range'] || '').startsWith('bytes 0-3/'));
@@ -893,11 +904,11 @@ async function main() {
 
     // 10f. Deployment engine (Phase 3): create, dispatch, status rollup
     const foreignDep = await api('POST', '/api/deployments', {
-      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id],
+      action: 'install', appVersionId: ownVersionId, deviceIds: [claim1.body.device.id],
     }, admin2Token);
-    check('deployment to another admin device forbidden', foreignDep.status === 403);
+    check('deployment of another account app/device forbidden', foreignDep.status === 403);
     const depCreate = await api('POST', '/api/deployments', {
-      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id, claim2.body.device.id],
+      action: 'install', appVersionId: ownVersionId, deviceIds: [claim1.body.device.id, claim2.body.device.id],
     }, admin1Token);
     check('deployment created for owned devices', depCreate.status === 201 && depCreate.body?.deployment?.counts?.total === 2);
     const depId = depCreate.body?.deployment?.id;
@@ -910,7 +921,7 @@ async function main() {
     }, admin1Token);
     check('deployment with unknown version rejected', depBadVersion.status === 404);
     const uninstDep = await api('POST', '/api/deployments', {
-      action: 'uninstall', appId: topUpload.body.app.id, deviceIds: [claim1.body.device.id],
+      action: 'uninstall', appId: regularUpload.body.app.id, deviceIds: [claim1.body.device.id],
     }, admin1Token);
     const uninstId = uninstDep.body?.deployment?.id;
     await wait(700);
@@ -926,11 +937,11 @@ async function main() {
 
     // 10g. Scheduling + storage quota + orphan sweep (Phase 5)
     const badSchedule = await api('POST', '/api/deployments', {
-      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id], scheduledAt: 'not-a-date',
+      action: 'install', appVersionId: ownVersionId, deviceIds: [claim1.body.device.id], scheduledAt: 'not-a-date',
     }, admin1Token);
     check('invalid scheduledAt rejected', badSchedule.status === 400);
     const schedDep = await api('POST', '/api/deployments', {
-      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id],
+      action: 'install', appVersionId: ownVersionId, deviceIds: [claim1.body.device.id],
       scheduledAt: new Date(Date.now() + 60000).toISOString(),
     }, admin1Token);
     check('scheduled deployment created pending', schedDep.status === 201
@@ -944,7 +955,7 @@ async function main() {
     const schedCancel = await api('POST', `/api/deployments/${encodeURIComponent(schedId || '')}/cancel`, {}, admin1Token);
     check('scheduled deployment can be cancelled', schedCancel.status === 200 && schedCancel.body?.deployment?.status === 'cancelled');
     const dueDep = await api('POST', '/api/deployments', {
-      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id],
+      action: 'install', appVersionId: ownVersionId, deviceIds: [claim1.body.device.id],
       scheduledAt: new Date(Date.now() + 1200).toISOString(),
     }, admin1Token);
     const dueId = dueDep.body?.deployment?.id;
@@ -974,7 +985,7 @@ async function main() {
 
     // 10h. Recovery sweep: restart-stranded active targets expire
     const stuckDep = await api('POST', '/api/deployments', {
-      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id],
+      action: 'install', appVersionId: ownVersionId, deviceIds: [claim1.body.device.id],
       scheduledAt: new Date(Date.now() + 60000).toISOString(),
     }, admin1Token);
     const stuckId = stuckDep.body?.deployment?.id;

@@ -2,11 +2,9 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { useConsole } from '@/lib/console';
 import { apiBase, getToken } from '@/lib/api';
 
 export default function ApkHangarPage() {
-  const { isTopAdmin } = useConsole();
 
   // ── Upload (Top Admin only, enforced server-side too) ─────────────────
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -70,15 +68,14 @@ export default function ApkHangarPage() {
     <div>
       <h1 className="page-title">APK Hangar</h1>
       <p className="page-sub">
-        Every APK uploaded here lands in the central App Library — immutable, checksummed,
-        and ready to deploy. Uploaded files are visible to every administrator on this server.
+        Every APK uploaded here lands in your account’s App Library — immutable, checksummed,
+        and ready to deploy to your devices. Uploads are private to your administrator account.
       </p>
 
-      {isTopAdmin ? (
-        <form className="card" style={{ marginBottom: 16 }} onSubmit={onUpload}>
+      <form className="card" style={{ marginBottom: 16 }} onSubmit={onUpload}>
           <h3>Upload APK</h3>
           <p className="small dim" style={{ marginTop: 4 }}>
-            Top Admin only. Package name, version, and minimum SDK are read from the APK when
+            Package name, version, and minimum SDK are read from the APK when
             possible; fill them in only if this server cannot read the manifest. The file is
             verified by SHA-256 and stored immutably — a versionCode can never be re-uploaded.
           </p>
@@ -126,16 +123,7 @@ export default function ApkHangarPage() {
           <button className="primary" type="submit" disabled={!uploadFile || uploading}>
             {uploading ? `Uploading… ${progress}%` : 'Upload APK'}
           </button>
-        </form>
-      ) : (
-        <div className="card" style={{ marginBottom: 16 }}>
-          <h3>Upload APK</h3>
-          <p className="small dim">
-            Only the server Top Admin can upload applications to the library. Applications
-            uploaded by the Top Admin appear above for every administrator on this server.
-          </p>
-        </div>
-      )}
+      </form>
 
 
 

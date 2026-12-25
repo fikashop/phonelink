@@ -3,12 +3,13 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { sendJson, requireJwt, requireTopAdmin, resolveUserFromToken, extractBearer, canAccessDevice } = require('../auth/middleware');
+const { sendJson, requireJwt, resolveUserFromToken, extractBearer, canAccessDevice } = require('../auth/middleware');
 const { hashToken, verifyJwt } = require('../auth/jwt');
 const env = require('../config/env');
 const appsRepo = require('../db/repositories/appsRepo');
 const deviceAppsRepo = require('../db/repositories/deviceAppsRepo');
 const devicesRepo = require('../db/repositories/devicesRepo');
+const usersRepo = require('../db/repositories/usersRepo');
 const apkService = require('../services/apkService');
 
 const PACKAGE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -125,7 +126,7 @@ async function handleUpload(req, res, user) {
       throw httpError(400, 'minSdk must be a whole number between 1 and 100');
     }
 
-    const existingApp = appsRepo.findAppByPackage(packageName);
+    const existingApp = appsRepo.findAppByPackageForOwner(packageName, user.id);
     if (existingApp && appsRepo.findVersionByAppAndCode(existingApp.id, versionCode)) {
       throw httpError(409, `Version ${versionName} (${versionCode}) of ${packageName} already exists — uploaded versions are immutable, upload a higher versionCode`);
     }
@@ -168,11 +169,20 @@ function wsCleanup(filePath) {
   cleanup(filePath);
 }
 
-function authorizeDownload(req) {
+function authorizeDownload(req, app) {
   const token = extractBearer(req);
-  if (!token) return false;
-  if (resolveUserFromToken(token)) return true;
-  return Boolean(devicesRepo.findByTokenHash(hashToken(token)));
+  if (!token || !app) return false;
+  const jwtUser = resolveUserFromToken(token);
+  if (jwtUser) {
+    return jwtUser.role === 'top_admin' || jwtUser.id === app.owner_user_id;
+  }
+  const device = devicesRepo.findByTokenHash(hashToken(token));
+  if (!device) return false;
+  if (device.admin_id === app.owner_user_id) return true;
+  // Top-Admin-owned apps (e.g. the PhoneLink client) stay downloadable by
+  // paired devices; scoped deployment tokens remain the primary path.
+  const owner = usersRepo.findById(app.owner_user_id);
+  return Boolean(owner && owner.role === 'top_admin');
 }
 
 function authorizeScopedDownload(req, versionId) {
@@ -233,7 +243,7 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
     && !/^\/api\/devices\/[^/]+\/installed-apps$/.test(urlPath)) return false;
 
   if (req.method === 'POST' && urlPath === '/api/apps/upload') {
-    const user = requireTopAdmin(req, res);
+    const user = requireJwt(req, res);
     if (!user) return true;
     await handleUpload(req, res, user);
     return true;
@@ -243,7 +253,7 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
     const user = requireJwt(req, res);
     if (!user) return true;
     sendJson(res, 200, {
-      apps: appsRepo.listAppsWithLatest(),
+      apps: appsRepo.listAppsWithLatest(user),
       storage: { usedBytes: apkDirBytes(), quotaBytes: env.APK_DIR_MAX_BYTES || 0 },
     });
     return true;
@@ -254,7 +264,7 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
     const user = requireJwt(req, res);
     if (!user) return true;
     const app = appsRepo.findAppById(decodeURIComponent(versionsMatch[1]));
-    if (!app) {
+    if (!app || (user.role !== 'top_admin' && app.owner_user_id !== user.id)) {
       sendJson(res, 404, { error: 'application not found' });
       return true;
     }
@@ -287,13 +297,14 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
 
   const downloadMatch = urlPath.match(/^\/api\/app-versions\/([^/]+)\/download$/);
   if (req.method === 'GET' && downloadMatch) {
-    if (!authorizeScopedDownload(req, decodeURIComponent(downloadMatch[1])) && !authorizeDownload(req)) {
-      sendJson(res, 401, { error: 'authentication required' });
-      return true;
-    }
     const version = appsRepo.findVersionById(decodeURIComponent(downloadMatch[1]));
     if (!version) {
       sendJson(res, 404, { error: 'application version not found' });
+      return true;
+    }
+    const app = appsRepo.findAppById(version.appId);
+    if (!authorizeScopedDownload(req, version.id) && !authorizeDownload(req, app)) {
+      sendJson(res, 401, { error: 'authentication required' });
       return true;
     }
     streamVersion(req, res, version);

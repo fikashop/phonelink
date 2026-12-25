@@ -150,11 +150,13 @@ CREATE INDEX IF NOT EXISTS idx_contact_created ON contact_messages(created_at DE
 
 CREATE TABLE IF NOT EXISTS apps (
   id TEXT PRIMARY KEY,
-  package_name TEXT NOT NULL UNIQUE,
+  package_name TEXT NOT NULL,
   name TEXT NOT NULL,
+  owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  UNIQUE(owner_user_id, package_name)
 );
 
 CREATE TABLE IF NOT EXISTS app_versions (
@@ -245,6 +247,38 @@ function getDb() {
   const userColumns = db.prepare('PRAGMA table_info(users)').all();
   if (!userColumns.some((column) => column.name === 'tokens_valid_after')) {
     db.exec('ALTER TABLE users ADD COLUMN tokens_valid_after INTEGER');
+  }
+  // App Repository ownership: rebuild apps with owner_user_id + per-owner
+  // package uniqueness. Existing rows are owned by their creator (Top Admin
+  // seeded the pre-ownership library).
+  const appColumns = db.prepare('PRAGMA table_info(apps)').all();
+  if (appColumns.length && !appColumns.some((column) => column.name === 'owner_user_id')) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec(`
+      CREATE TABLE apps_new (
+        id TEXT PRIMARY KEY,
+        package_name TEXT NOT NULL,
+        name TEXT NOT NULL,
+        owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(owner_user_id, package_name)
+      );
+      INSERT INTO apps_new (id, package_name, name, owner_user_id, created_by, created_at, updated_at)
+      SELECT id, package_name, name,
+             COALESCE(created_by,
+                      (SELECT id FROM users WHERE role = 'top_admin' ORDER BY created_at ASC LIMIT 1),
+                      (SELECT id FROM users ORDER BY created_at ASC LIMIT 1)),
+             created_by, created_at, updated_at
+      FROM apps
+      WHERE COALESCE(created_by,
+                     (SELECT id FROM users WHERE role = 'top_admin' ORDER BY created_at ASC LIMIT 1),
+                     (SELECT id FROM users ORDER BY created_at ASC LIMIT 1)) IS NOT NULL;
+      DROP TABLE apps;
+      ALTER TABLE apps_new RENAME TO apps;
+    `);
+    db.exec('PRAGMA foreign_keys = ON');
   }
   db.exec('PRAGMA foreign_keys = ON');
   // Reset transient online flags on startup; live sockets mark devices online as they connect.

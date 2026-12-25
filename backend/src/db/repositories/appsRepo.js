@@ -9,6 +9,8 @@ function formatApp(row) {
     id: row.id,
     packageName: row.package_name,
     name: row.name,
+    ownerUserId: row.owner_user_id || null,
+    ownerEmail: row.owner_email || null,
     createdBy: row.created_by || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -40,24 +42,30 @@ const VERSION_SELECT = `
 `;
 
 function findAppById(id) {
-  return getDb().prepare('SELECT * FROM apps WHERE id = ?').get(id) || null;
+  return getDb().prepare(`
+    SELECT a.*, u.email AS owner_email
+    FROM apps a LEFT JOIN users u ON u.id = a.owner_user_id
+    WHERE a.id = ?
+  `).get(id) || null;
 }
 
-function findAppByPackage(packageName) {
-  return getDb().prepare('SELECT * FROM apps WHERE package_name = ?').get(packageName) || null;
+function findAppByPackageForOwner(packageName, ownerUserId) {
+  return getDb().prepare('SELECT * FROM apps WHERE package_name = ? AND owner_user_id = ?')
+    .get(packageName, ownerUserId) || null;
 }
 
 function upsertApp({ packageName, name, userId }) {
   const now = Date.now();
   const id = crypto.randomUUID();
-  return getDb().prepare(`
-    INSERT INTO apps (id, package_name, name, created_by, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(package_name) DO UPDATE SET
+  const row = getDb().prepare(`
+    INSERT INTO apps (id, package_name, name, owner_user_id, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(owner_user_id, package_name) DO UPDATE SET
       name = excluded.name,
       updated_at = excluded.updated_at
     RETURNING *
-  `).get(id, packageName, name, userId || null, now, now);
+  `).get(id, packageName, name, userId, userId || null, now, now);
+  return findAppById(row.id);
 }
 
 function findVersionByAppAndCode(appId, versionCode) {
@@ -92,8 +100,14 @@ function listVersions(appId) {
     .all(appId).map(formatVersion);
 }
 
-function listAppsWithLatest() {
-  const apps = getDb().prepare('SELECT * FROM apps ORDER BY name ASC, package_name ASC').all();
+function listAppsWithLatest(user) {
+  const select = `
+    SELECT a.*, u.email AS owner_email
+    FROM apps a LEFT JOIN users u ON u.id = a.owner_user_id
+  `;
+  const apps = user && user.role !== 'top_admin'
+    ? getDb().prepare(`${select} WHERE a.owner_user_id = ? ORDER BY a.name ASC, a.package_name ASC`).all(user.id)
+    : getDb().prepare(`${select} ORDER BY a.name ASC, a.package_name ASC`).all();
   return apps.map((row) => {
     const latest = getDb().prepare(`${VERSION_SELECT} WHERE v.app_id = ? ORDER BY v.version_code DESC LIMIT 1`)
       .get(row.id);
@@ -116,7 +130,7 @@ module.exports = {
   formatApp,
   formatVersion,
   findAppById,
-  findAppByPackage,
+  findAppByPackageForOwner,
   upsertApp,
   findVersionByAppAndCode,
   findVersionById,

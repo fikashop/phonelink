@@ -121,10 +121,16 @@ async function createDeployment({ actor, body, baseUrl }) {
     if (!version) throw httpError(404, 'application version not found');
     app = appsRepo.findAppById(version.appId);
     if (!app) throw httpError(404, 'application not found');
+    if (actor.role !== 'top_admin' && app.owner_user_id !== actor.id) {
+      throw httpError(403, 'application belongs to another account');
+    }
     packageName = app.package_name;
   } else if (body.appId) {
     app = appsRepo.findAppById(body.appId);
     if (!app) throw httpError(404, 'application not found');
+    if (actor.role !== 'top_admin' && app.owner_user_id !== actor.id) {
+      throw httpError(403, 'application belongs to another account');
+    }
     packageName = app.package_name;
   } else if (body.packageName) {
     packageName = String(body.packageName).trim().slice(0, 255);

@@ -24,6 +24,7 @@ interface AppEntry {
   id: string;
   packageName: string;
   name: string;
+  ownerEmail: string | null;
   latestVersion: AppVersion | null;
   versionCount: number;
   createdAt: number;
@@ -118,8 +119,8 @@ export default function AppsPage() {
       <div className="card" style={{ marginBottom: 16 }}>
         <h3>App Library</h3>
         <p className="small dim" style={{ marginTop: 4 }}>
-          Central repository of Android applications for this server. Versions are immutable —
-          uploading a new versionCode never overwrites an earlier APK.
+          Your application library on this server — versions are immutable, and uploading a
+          new versionCode never overwrites an earlier APK.
         </p>
         {storageInfo ? (
           <p className="small dim">
@@ -132,13 +133,13 @@ export default function AppsPage() {
           <p className="small dim">Loading application library…</p>
         ) : !apps.length ? (
           <p className="small dim">
-            No applications uploaded yet.
-            {isTopAdmin ? <> Use the <Link href="/console/apk-hangar">APK Hangar</Link> to add the first APK.</> : ''}
+            No applications in your library yet. Use the{' '}
+            <Link href="/console/apk-hangar">APK Hangar</Link> to add the first APK.
           </p>
         ) : (
           <table>
             <thead>
-              <tr><th>Application</th><th>Latest version</th><th>Versions</th><th>Size</th><th>Updated</th><th /></tr>
+              <tr><th>Application</th>{isTopAdmin ? <th>Owner</th> : null}<th>Latest version</th><th>Versions</th><th>Size</th><th>Updated</th><th /></tr>
             </thead>
             <tbody>
               {apps.map((app) => (
@@ -148,6 +149,7 @@ export default function AppsPage() {
                       <strong>{app.name}</strong>
                       <div className="small dim">{app.packageName}</div>
                     </td>
+                    {isTopAdmin ? <td className="small">{app.ownerEmail || '--'}</td> : null}
                     <td>{app.latestVersion ? `${app.latestVersion.versionName} (${app.latestVersion.versionCode})` : '--'}</td>
                     <td>{app.versionCount}</td>
                     <td>{app.latestVersion ? formatBytes(app.latestVersion.sizeBytes) : '--'}</td>
@@ -167,7 +169,7 @@ export default function AppsPage() {
                   </tr>
                   {expanded[app.id] ? (
                     <tr>
-                      <td colSpan={6}>
+                      <td colSpan={isTopAdmin ? 7 : 6}>
                         {expanded[app.id].loading ? (
                           <span className="small dim">Loading versions…</span>
                         ) : expanded[app.id].error ? (
