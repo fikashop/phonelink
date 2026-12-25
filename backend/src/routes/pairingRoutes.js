@@ -20,7 +20,7 @@ async function handlePairingRoutes(req, res, urlPath) {
   if (req.method === 'POST' && urlPath === '/api/pairing/init') {
     const body = await parseJsonBody(req);
     const deviceMeta = body.deviceMeta && typeof body.deviceMeta === 'object' ? body.deviceMeta : {};
-    const session = pairingRepo.createPairingSession({
+    const session = await pairingRepo.createPairingSession({
       deviceId: body.deviceId ? String(body.deviceId) : undefined,
       deviceMeta,
     });
@@ -51,7 +51,7 @@ async function handlePairingRoutes(req, res, urlPath) {
     const pairingId = decodeURIComponent(statusMatch[1]);
     const url = new URL(req.url, 'http://localhost');
     const token = url.searchParams.get('token') || '';
-    const session = pairingRepo.findById(pairingId);
+    const session = await pairingRepo.findById(pairingId);
     if (!session || session.token_hash !== hashToken(token)) {
       sendJson(res, 404, { error: 'pairing session not found' });
       return true;
@@ -61,7 +61,7 @@ async function handlePairingRoutes(req, res, urlPath) {
       return true;
     }
     if (session.status === 'claimed') {
-      const deviceToken = pairingRepo.consumeIssuedDeviceToken(session.id);
+      const deviceToken = await pairingRepo.consumeIssuedDeviceToken(session.id);
       sendJson(res, 200, {
         status: 'claimed',
         deviceId: session.device_id,
@@ -75,7 +75,7 @@ async function handlePairingRoutes(req, res, urlPath) {
 
   // 3. Admin pastes Client pairingToken to claim the Client device
   if (req.method === 'POST' && urlPath === '/api/pairing/claim') {
-    const user = requireJwt(req, res);
+    const user = await requireJwt(req, res);
     if (!user) return true;
     const body = await parseJsonBody(req);
     const pairingToken = String(body.pairingToken || '').trim();
@@ -86,7 +86,7 @@ async function handlePairingRoutes(req, res, urlPath) {
       return true;
     }
 
-    const session = pairingRepo.findPendingByToken(pairingToken);
+    const session = await pairingRepo.findPendingByToken(pairingToken);
     if (!session) {
       sendJson(res, 404, { error: 'invalid pairing token' });
       return true;
@@ -108,7 +108,7 @@ async function handlePairingRoutes(req, res, urlPath) {
     }
 
     const deviceToken = randomToken(32);
-    const device = devicesRepo.upsertPairedDevice({
+    const device = await devicesRepo.upsertPairedDevice({
       id: session.device_id,
       adminId: user.id,
       alias,
@@ -118,7 +118,7 @@ async function handlePairingRoutes(req, res, urlPath) {
 
     const pairingWs = registry.pairingSockets.get(session.id);
     if (pairingWs && pairingWs.readyState === 1) {
-      pairingRepo.markClaimed({
+      await pairingRepo.markClaimed({
         sessionId: session.id,
         adminUserId: user.id,
         issuedDeviceToken: null,
@@ -131,7 +131,7 @@ async function handlePairingRoutes(req, res, urlPath) {
         adminName: user.name,
       });
     } else {
-      pairingRepo.markClaimed({
+      await pairingRepo.markClaimed({
         sessionId: session.id,
         adminUserId: user.id,
         issuedDeviceToken: deviceToken,
@@ -154,13 +154,13 @@ async function handlePairingRoutes(req, res, urlPath) {
 
   // 4. Admin generates an invite QR code for a Client phone to scan
   if (req.method === 'POST' && urlPath === '/api/pairing/admin-invite') {
-    const user = requireJwt(req, res);
+    const user = await requireJwt(req, res);
     if (!user) return true;
     const body = await parseJsonBody(req);
     const alias = body.alias ? String(body.alias).trim() : null;
     const baseUrl = body.serverUrl ? String(body.serverUrl).replace(/\/+$/, '') : serverBaseUrl(req);
 
-    const invite = pairingRepo.createAdminInvite({
+    const invite = await pairingRepo.createAdminInvite({
       adminUserId: user.id,
       alias,
     });
@@ -187,10 +187,10 @@ async function handlePairingRoutes(req, res, urlPath) {
   // 5. Admin checks invite status to auto-navigate when Client scans the QR
   const inviteStatusMatch = urlPath.match(/^\/api\/pairing\/admin-invite\/([^/]+)$/);
   if (req.method === 'GET' && inviteStatusMatch) {
-    const user = requireJwt(req, res);
+    const user = await requireJwt(req, res);
     if (!user) return true;
     const inviteId = decodeURIComponent(inviteStatusMatch[1]);
-    const invite = pairingRepo.findAdminInviteById(inviteId);
+    const invite = await pairingRepo.findAdminInviteById(inviteId);
     if (!invite || (invite.admin_user_id !== user.id && user.role !== 'top_admin')) {
       sendJson(res, 404, { error: 'invite not found' });
       return true;
@@ -216,7 +216,7 @@ async function handlePairingRoutes(req, res, urlPath) {
       return true;
     }
 
-    const invite = pairingRepo.findPendingAdminInviteByToken(inviteToken);
+    const invite = await pairingRepo.findPendingAdminInviteByToken(inviteToken);
     if (!invite) {
       sendJson(res, 404, { error: 'invalid invite QR code' });
       return true;
@@ -230,14 +230,14 @@ async function handlePairingRoutes(req, res, urlPath) {
       return true;
     }
 
-    const adminUser = usersRepo.findById(invite.admin_user_id);
+    const adminUser = await usersRepo.findById(invite.admin_user_id);
     if (!adminUser || !adminUser.is_active) {
       sendJson(res, 403, { error: 'admin account is inactive' });
       return true;
     }
 
     const deviceToken = randomToken(32);
-    const device = devicesRepo.upsertPairedDevice({
+    const device = await devicesRepo.upsertPairedDevice({
       id: requestedDeviceId,
       adminId: adminUser.id,
       alias: invite.alias || undefined,
@@ -245,7 +245,7 @@ async function handlePairingRoutes(req, res, urlPath) {
       tokenHash: hashToken(deviceToken),
     });
 
-    pairingRepo.markAdminInviteClaimed({
+    await pairingRepo.markAdminInviteClaimed({
       inviteId: invite.id,
       deviceId: device.id,
     });

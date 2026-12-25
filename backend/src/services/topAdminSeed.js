@@ -7,17 +7,17 @@ const env = require('../config/env');
 const { hashPassword } = require('../auth/password');
 const usersRepo = require('../db/repositories/usersRepo');
 
-function seedTopAdmin() {
+async function seedTopAdmin() {
   const email = env.TOP_ADMIN_EMAIL.toLowerCase();
-  const existing = usersRepo.findByEmail(email);
+  const existing = await usersRepo.findByEmail(email);
 
   if (existing) {
     if (env.TOP_ADMIN_PASSWORD) {
-      usersRepo.promoteToTopAdmin(existing.id, hashPassword(env.TOP_ADMIN_PASSWORD));
+      await usersRepo.promoteToTopAdmin(existing.id, hashPassword(env.TOP_ADMIN_PASSWORD));
     } else if (existing.role !== 'top_admin' || !existing.is_active) {
-      usersRepo.promoteToTopAdmin(existing.id, null);
+      await usersRepo.promoteToTopAdmin(existing.id, null);
     }
-    return usersRepo.findById(existing.id);
+    return await usersRepo.findById(existing.id);
   }
 
   let initialPassword = env.TOP_ADMIN_PASSWORD;
@@ -27,7 +27,7 @@ function seedTopAdmin() {
     generated = true;
   }
 
-  const created = usersRepo.createUser({
+  const created = await usersRepo.createUser({
     email,
     name: env.TOP_ADMIN_NAME,
     passwordHash: hashPassword(initialPassword),

@@ -1035,7 +1035,15 @@ async function main() {
       scheduledAt: new Date(Date.now() + 60000).toISOString(),
     }, admin1Token);
     const stuckId = stuckDep.body?.deployment?.id;
-    if (stuckId) {
+    if (stuckId && process.env.PHONELINK_DATABASE_URL) {
+      // PostgreSQL mode: force the stuck state directly in the test database.
+      const { Client } = require('pg');
+      const client = new Client({ connectionString: process.env.PHONELINK_DATABASE_URL });
+      await client.connect();
+      await client.query('UPDATE deployments SET scheduled_at = NULL WHERE id = $1', [stuckId]);
+      await client.query("UPDATE deployment_targets SET status = 'installing', updated_at = $1 WHERE deployment_id = $2", [Date.now() - 21 * 60000, stuckId]);
+      await client.end();
+    } else if (stuckId) {
       const { DatabaseSync } = require('node:sqlite');
       for (let attempt = 0; attempt < 5; attempt += 1) {
         try {

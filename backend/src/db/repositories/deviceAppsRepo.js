@@ -18,10 +18,10 @@ function sanitizeApps(apps) {
     .filter((a) => a.packageName);
 }
 
-function upsertInventory(deviceId, apps) {
+async function upsertInventory(deviceId, apps) {
   const clean = sanitizeApps(apps);
   const now = Date.now();
-  getDb().prepare(`
+  await getDb().prepare(`
     INSERT INTO device_app_inventory (device_id, apps_json, reported_at)
     VALUES (?, ?, ?)
     ON CONFLICT(device_id) DO UPDATE SET
@@ -31,8 +31,8 @@ function upsertInventory(deviceId, apps) {
   return clean;
 }
 
-function getInventory(deviceId) {
-  const row = getDb().prepare('SELECT * FROM device_app_inventory WHERE device_id = ?').get(deviceId);
+async function getInventory(deviceId) {
+  const row = await getDb().prepare('SELECT * FROM device_app_inventory WHERE device_id = ?').get(deviceId);
   if (!row) return null;
   let apps = [];
   try {

@@ -41,12 +41,12 @@ function formatTarget(row) {
   };
 }
 
-function findDeploymentRaw(id) {
-  return getDb().prepare('SELECT * FROM deployments WHERE id = ?').get(id) || null;
+async function findDeploymentRaw(id) {
+  return await getDb().prepare('SELECT * FROM deployments WHERE id = ?').get(id) || null;
 }
 
-function findTargetRaw(id) {
-  return getDb().prepare('SELECT * FROM deployment_targets WHERE id = ?').get(id) || null;
+async function findTargetRaw(id) {
+  return await getDb().prepare('SELECT * FROM deployment_targets WHERE id = ?').get(id) || null;
 }
 
 function computeDeploymentStatus(targets) {
@@ -73,106 +73,109 @@ function countsFor(targets) {
   return counts;
 }
 
-function refreshDeploymentStatus(deploymentId) {
-  const dep = findDeploymentRaw(deploymentId);
+async function refreshDeploymentStatus(deploymentId) {
+  const dep = await findDeploymentRaw(deploymentId);
   if (!dep) return null;
-  if (dep.scheduled_at && dep.scheduled_at > Date.now()) return getDeployment(deploymentId);
-  const targets = getDb().prepare('SELECT status FROM deployment_targets WHERE deployment_id = ?').all(deploymentId);
+  if (dep.scheduled_at && dep.scheduled_at > Date.now()) return await getDeployment(deploymentId);
+  const targets = await getDb().prepare('SELECT status FROM deployment_targets WHERE deployment_id = ?').all(deploymentId);
   const status = computeDeploymentStatus(targets);
   if (status !== dep.status) {
-    getDb().prepare('UPDATE deployments SET status = ?, updated_at = ? WHERE id = ?')
+    await getDb().prepare('UPDATE deployments SET status = ?, updated_at = ? WHERE id = ?')
       .run(status, Date.now(), deploymentId);
   }
-  return getDeployment(deploymentId);
+  return await getDeployment(deploymentId);
 }
 
-function getDeployment(id) {
-  const row = findDeploymentRaw(id);
+async function getDeployment(id) {
+  const row = await findDeploymentRaw(id);
   if (!row) return null;
-  const targets = listTargets(id);
+  const targets = await listTargets(id);
   return { ...formatDeployment(row), counts: countsFor(targets), targets };
 }
 
-function listDeploymentsForUser(user) {
+async function listDeploymentsForUser(user) {
   const rows = user.role === 'top_admin'
-    ? getDb().prepare('SELECT * FROM deployments ORDER BY created_at DESC LIMIT 200').all()
-    : getDb().prepare('SELECT * FROM deployments WHERE created_by = ? ORDER BY created_at DESC LIMIT 200').all(user.id);
-  return rows.map((row) => {
-    const targets = listTargets(row.id);
-    return { ...formatDeployment(row), counts: countsFor(targets) };
-  });
+    ? await getDb().prepare('SELECT * FROM deployments ORDER BY created_at DESC LIMIT 200').all()
+    : await getDb().prepare('SELECT * FROM deployments WHERE created_by = ? ORDER BY created_at DESC LIMIT 200').all(user.id);
+  const result = [];
+  for (const row of rows) {
+    const targets = await listTargets(row.id);
+    result.push({ ...formatDeployment(row), counts: countsFor(targets) });
+  }
+  return result;
 }
 
-function createDeployment({ appId, appVersionId, packageName, action, userId, scheduledAt = null, baseUrl = null }) {
+async function createDeployment({ appId, appVersionId, packageName, action, userId, scheduledAt = null, baseUrl = null }) {
   const id = crypto.randomUUID();
   const now = Date.now();
-  getDb().prepare(`
+  await getDb().prepare(`
     INSERT INTO deployments (id, app_id, app_version_id, package_name, action, status, scheduled_at, base_url, created_by, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
   `).run(id, appId || null, appVersionId || null, packageName, action, scheduledAt || null, baseUrl || null, userId || null, now, now);
-  return findDeploymentRaw(id);
+  return await findDeploymentRaw(id);
 }
 
-function claimDueDeployments(nowMs) {
-  const due = getDb().prepare('SELECT * FROM deployments WHERE scheduled_at IS NOT NULL AND scheduled_at <= ? ORDER BY scheduled_at ASC')
+async function claimDueDeployments(nowMs) {
+  const due = await getDb().prepare('SELECT * FROM deployments WHERE scheduled_at IS NOT NULL AND scheduled_at <= ? ORDER BY scheduled_at ASC')
     .all(nowMs);
   const claimed = [];
   for (const row of due) {
-    const res = getDb().prepare(`
+    const res = await getDb().prepare(`
       UPDATE deployments SET scheduled_at = NULL, status = 'running', updated_at = ?
       WHERE id = ? AND scheduled_at IS NOT NULL AND scheduled_at <= ?
     `).run(nowMs, row.id, nowMs);
-    if (Number(res.changes) === 1) claimed.push(findDeploymentRaw(row.id));
+    if (Number(res.changes) === 1) claimed.push(await findDeploymentRaw(row.id));
   }
   return claimed;
 }
 
-function createTargets(deploymentId, deviceIds) {
+async function createTargets(deploymentId, deviceIds) {
   const now = Date.now();
-  const insert = getDb().prepare(`
+  const insert = await getDb().prepare(`
     INSERT INTO deployment_targets (id, deployment_id, device_id, status, progress, message, attempts, created_at, updated_at)
     VALUES (?, ?, ?, 'pending', NULL, '', 0, ?, ?)
   `);
   const targets = [];
   for (const deviceId of deviceIds) {
     const id = crypto.randomUUID();
-    insert.run(id, deploymentId, deviceId, now, now);
-    targets.push(findTargetRaw(id));
+    await insert.run(id, deploymentId, deviceId, now, now);
+    targets.push(await findTargetRaw(id));
   }
   return targets;
 }
 
-function listTargets(deploymentId) {
-  return getDb().prepare('SELECT * FROM deployment_targets WHERE deployment_id = ? ORDER BY created_at ASC')
-    .all(deploymentId).map(formatTarget);
+async function listTargets(deploymentId) {
+  const rows = await getDb().prepare('SELECT * FROM deployment_targets WHERE deployment_id = ? ORDER BY created_at ASC')
+    .all(deploymentId);
+  return rows.map(formatTarget);
 }
 
-function listTargetRows(deploymentId) {
-  return getDb().prepare('SELECT * FROM deployment_targets WHERE deployment_id = ? ORDER BY created_at ASC')
+async function listTargetRows(deploymentId) {
+  return await getDb().prepare('SELECT * FROM deployment_targets WHERE deployment_id = ? ORDER BY created_at ASC')
     .all(deploymentId);
 }
 
-function findTargetById(id) {
-  const row = findTargetRaw(id);
+async function findTargetById(id) {
+  const row = await findTargetRaw(id);
   return row ? formatTarget(row) : null;
 }
 
-function findTargetByCommand(deviceId, commandId) {
+async function findTargetByCommand(deviceId, commandId) {
   if (!Number.isInteger(commandId)) return null;
-  return getDb().prepare('SELECT * FROM deployment_targets WHERE device_id = ? AND command_id = ? ORDER BY updated_at DESC LIMIT 1')
+  return await getDb().prepare('SELECT * FROM deployment_targets WHERE device_id = ? AND command_id = ? ORDER BY updated_at DESC LIMIT 1')
     .get(deviceId, commandId) || null;
 }
 
-function markDispatchStarted(targetId, commandId) {
-  getDb().prepare(`
+async function markDispatchStarted(targetId, commandId) {
+  await getDb().prepare(`
     UPDATE deployment_targets
     SET command_id = ?, attempts = attempts + 1, started_at = COALESCE(started_at, ?), updated_at = ?
     WHERE id = ?
   `).run(commandId, Date.now(), Date.now(), targetId);
 }
 
-function updateTargetProgress(targetId, { status, message, progress }) {
-  getDb().prepare(`
+async function updateTargetProgress(targetId, { status, message, progress }) {
+  await getDb().prepare(`
     UPDATE deployment_targets
     SET status = ?, message = ?, progress = ?, updated_at = ?
     WHERE id = ?
@@ -185,9 +188,9 @@ function updateTargetProgress(targetId, { status, message, progress }) {
   );
 }
 
-function finishTarget(targetId, status, message, error) {
+async function finishTarget(targetId, status, message, error) {
   const now = Date.now();
-  getDb().prepare(`
+  await getDb().prepare(`
     UPDATE deployment_targets
     SET status = ?, message = ?, error = ?, progress = ?, finished_at = ?, updated_at = ?
     WHERE id = ?
@@ -202,8 +205,8 @@ function finishTarget(targetId, status, message, error) {
   );
 }
 
-function resetTargetForRetry(targetId) {
-  getDb().prepare(`
+async function resetTargetForRetry(targetId) {
+  await getDb().prepare(`
     UPDATE deployment_targets
     SET status = 'pending', progress = NULL, message = '', error = NULL,
         command_id = NULL, finished_at = NULL, updated_at = ?
@@ -211,9 +214,9 @@ function resetTargetForRetry(targetId) {
   `).run(Date.now(), targetId);
 }
 
-function expireStaleTargets(beforeMs) {
+async function expireStaleTargets(beforeMs) {
   const placeholders = ACTIVE_STATUSES.map(() => '?').join(', ');
-  const rows = getDb().prepare(`
+  const rows = await getDb().prepare(`
     SELECT t.id, t.deployment_id
     FROM deployment_targets t
     JOIN deployments d ON d.id = t.deployment_id
@@ -223,17 +226,17 @@ function expireStaleTargets(beforeMs) {
   `).all(...ACTIVE_STATUSES, beforeMs);
   let expired = 0;
   for (const row of rows) {
-    finishTarget(row.id, 'failed', 'Interrupted — no progress for 20 minutes (the server may have restarted)', 'stale active target expired');
-    refreshDeploymentStatus(row.deployment_id);
+    await finishTarget(row.id, 'failed', 'Interrupted — no progress for 20 minutes (the server may have restarted)', 'stale active target expired');
+    await refreshDeploymentStatus(row.deployment_id);
     expired += 1;
   }
   return expired;
 }
 
-function cancelPendingTargets(deploymentId) {
+async function cancelPendingTargets(deploymentId) {
   const now = Date.now();
-  getDb().prepare('UPDATE deployments SET scheduled_at = NULL, updated_at = ? WHERE id = ?').run(now, deploymentId);
-  getDb().prepare(`
+  await getDb().prepare('UPDATE deployments SET scheduled_at = NULL, updated_at = ? WHERE id = ?').run(now, deploymentId);
+  await getDb().prepare(`
     UPDATE deployment_targets
     SET status = 'cancelled', message = 'Cancelled before dispatch', finished_at = ?, updated_at = ?
     WHERE deployment_id = ? AND status = 'pending'

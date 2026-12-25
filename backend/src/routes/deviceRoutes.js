@@ -22,12 +22,12 @@ async function handleDeviceRoutes(req, res, urlPath) {
       sendJson(res, 401, { error: 'device token required' });
       return true;
     }
-    const device = devicesRepo.findByTokenHash(hashToken(raw));
+    const device = await devicesRepo.findByTokenHash(hashToken(raw));
     if (!device) {
       sendJson(res, 401, { error: 'device not registered' });
       return true;
     }
-    const admin = usersRepo.findById(device.admin_id);
+    const admin = await usersRepo.findById(device.admin_id);
     sendJson(res, 200, {
       registered: true,
       deviceId: device.id,
@@ -40,14 +40,18 @@ async function handleDeviceRoutes(req, res, urlPath) {
 
   // ── Admin-authenticated device routes below ──────────────────────────────
   if (req.method === 'GET' && urlPath === '/api/devices') {
-    const user = requireAuth(req, res);
+    const user = await requireAuth(req, res);
     if (!user) return true;
     if (!requireScope(req, res, SCOPES.READ, 'API key requires the devices:read scope')) return true;
-    const devices = devicesRepo.listForUser(user).map((d) => ({
-      ...d,
-      lastLocations: locationsRepo.getLatestLocations(d.id, 5),
-      policy: policiesRepo.getByDevice(d.id),
-    }));
+    const deviceRows = await devicesRepo.listForUser(user);
+    const devices = [];
+    for (const d of deviceRows) {
+      devices.push({
+        ...d,
+        lastLocations: await locationsRepo.getLatestLocations(d.id, 5),
+        policy: await policiesRepo.getByDevice(d.id),
+      });
+    }
     sendJson(res, 200, { devices });
     return true;
   }
@@ -55,12 +59,12 @@ async function handleDeviceRoutes(req, res, urlPath) {
   const deviceMatch = urlPath.match(/^\/api\/devices\/([^/]+)(?:\/(.*))?$/);
   if (!deviceMatch) return false;
 
-  const user = requireAuth(req, res);
+  const user = await requireAuth(req, res);
   if (!user) return true;
 
   const deviceId = decodeURIComponent(deviceMatch[1]);
   const subPath = deviceMatch[2] || '';
-  const device = devicesRepo.findById(deviceId);
+  const device = await devicesRepo.findById(deviceId);
 
   if (!device) {
     sendJson(res, 404, { error: 'device not found' });
@@ -86,9 +90,9 @@ async function handleDeviceRoutes(req, res, urlPath) {
   if (req.method === 'GET' && subPath === '') {
     sendJson(res, 200, {
       device: devicesRepo.formatDevice(device),
-      locations: locationsRepo.getLatestLocations(device.id, 5),
-      policy: policiesRepo.getByDevice(device.id),
-      logs: commandsRepo.listByDevice(device.id, 30),
+      locations: await locationsRepo.getLatestLocations(device.id, 5),
+      policy: await policiesRepo.getByDevice(device.id),
+      logs: await commandsRepo.listByDevice(device.id, 30),
     });
     return true;
   }
@@ -96,7 +100,7 @@ async function handleDeviceRoutes(req, res, urlPath) {
   if (req.method === 'PATCH' && subPath === '') {
     const body = await parseJsonBody(req);
     const nextAdminId = user.role === 'top_admin' && body.adminId ? String(body.adminId) : undefined;
-    const updated = devicesRepo.updateDeviceAdmin(device.id, {
+    const updated = await devicesRepo.updateDeviceAdmin(device.id, {
       alias: body.alias !== undefined ? String(body.alias).trim() : undefined,
       adminId: nextAdminId,
     });
@@ -115,7 +119,7 @@ async function handleDeviceRoutes(req, res, urlPath) {
       }
       registry.deviceSockets.delete(device.id);
     }
-    devicesRepo.removeDevice(device.id);
+    await devicesRepo.removeDevice(device.id);
     sendJson(res, 200, { ok: true });
     return true;
   }
@@ -125,7 +129,7 @@ async function handleDeviceRoutes(req, res, urlPath) {
     const limit = Number(url.searchParams.get('limit')) || 5;
     sendJson(res, 200, {
       deviceId: device.id,
-      locations: locationsRepo.getLatestLocations(device.id, limit),
+      locations: await locationsRepo.getLatestLocations(device.id, limit),
     });
     return true;
   }
@@ -135,7 +139,7 @@ async function handleDeviceRoutes(req, res, urlPath) {
     const limit = Number(url.searchParams.get('limit')) || 50;
     sendJson(res, 200, {
       deviceId: device.id,
-      logs: commandsRepo.listByDevice(device.id, limit),
+      logs: await commandsRepo.listByDevice(device.id, limit),
     });
     return true;
   }

@@ -17,8 +17,8 @@ function redactArgs(args) {
   return out;
 }
 
-function createLog({ deviceId, actorUserId, actorEmail, actorRole, actorType = 'jwt', apiKeyId = null, cmd, args }) {
-  const res = getDb()
+async function createLog({ deviceId, actorUserId, actorEmail, actorRole, actorType = 'jwt', apiKeyId = null, cmd, args }) {
+  const res = await getDb()
     .prepare(
       `INSERT INTO command_logs (
          device_id, actor_user_id, actor_email, actor_role, actor_type, api_key_id, cmd, args_json, created_at
@@ -38,9 +38,9 @@ function createLog({ deviceId, actorUserId, actorEmail, actorRole, actorType = '
   return Number(res.lastInsertRowid);
 }
 
-function finishLog(logId, { ok, resultSummary = null, error = null }) {
+async function finishLog(logId, { ok, resultSummary = null, error = null }) {
   if (!logId) return;
-  getDb()
+  await getDb()
     .prepare(
       `UPDATE command_logs
        SET ok = ?, result_summary = ?, error = ?, completed_at = ?
@@ -70,22 +70,22 @@ function formatLog(row) {
   };
 }
 
-function listByDevice(deviceId, limit = 50) {
+async function listByDevice(deviceId, limit = 50) {
   const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
-  return getDb()
+  const rows = await getDb()
     .prepare(
       `SELECT * FROM command_logs
        WHERE device_id = ?
        ORDER BY created_at DESC, id DESC
        LIMIT ?`,
     )
-    .all(deviceId, safeLimit)
-    .map(formatLog);
+    .all(deviceId, safeLimit);
+  return rows.map(formatLog);
 }
 
-function listGlobalAudit(limit = 100) {
+async function listGlobalAudit(limit = 100) {
   const safeLimit = Math.min(500, Math.max(1, Number(limit) || 100));
-  return getDb()
+  const rows = await getDb()
     .prepare(
       `SELECT l.*, d.model AS device_model, d.alias AS device_alias
        FROM command_logs l
@@ -93,8 +93,8 @@ function listGlobalAudit(limit = 100) {
        ORDER BY l.created_at DESC, l.id DESC
        LIMIT ?`,
     )
-    .all(safeLimit)
-    .map(formatLog);
+    .all(safeLimit);
+  return rows.map(formatLog);
 }
 
 module.exports = {

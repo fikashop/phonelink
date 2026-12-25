@@ -29,18 +29,18 @@ async function handleAuthRoutes(req, res, urlPath) {
       sendJson(res, 400, { error: `password must be at least ${env.MIN_PASSWORD_LENGTH} characters` });
       return true;
     }
-    if (usersRepo.findByEmail(email)) {
+    if (await usersRepo.findByEmail(email)) {
       sendJson(res, 409, { error: 'an account with this email already exists' });
       return true;
     }
 
-    const user = usersRepo.createUser({
+    const user = await usersRepo.createUser({
       email,
       name: name || email.split('@')[0],
       passwordHash: hashPassword(password),
       role: 'admin',
     });
-    usersRepo.updateLastLogin(user.id);
+    await usersRepo.updateLastLogin(user.id);
     const token = signJwt({ sub: user.id, role: user.role, email: user.email });
     sendJson(res, 201, { user: usersRepo.sanitizeUser(user), token });
     return true;
@@ -50,7 +50,7 @@ async function handleAuthRoutes(req, res, urlPath) {
     const body = await parseJsonBody(req);
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
-    const user = usersRepo.findByEmail(email);
+    const user = await usersRepo.findByEmail(email);
     if (!user || !verifyPassword(password, user.password_hash)) {
       sendJson(res, 401, { error: 'invalid email or password' });
       return true;
@@ -59,7 +59,7 @@ async function handleAuthRoutes(req, res, urlPath) {
       sendJson(res, 403, { error: 'this account has been suspended' });
       return true;
     }
-    usersRepo.updateLastLogin(user.id);
+    await usersRepo.updateLastLogin(user.id);
     const token = signJwt({ sub: user.id, role: user.role, email: user.email });
     sendJson(res, 200, {
       user: usersRepo.sanitizeUser(user),
@@ -71,7 +71,7 @@ async function handleAuthRoutes(req, res, urlPath) {
   }
 
   if (req.method === 'GET' && urlPath === '/api/auth/me') {
-    const user = requireAuth(req, res);
+    const user = await requireAuth(req, res);
     if (!user) return true;
     const principal = getPrincipal(req);
     sendJson(res, 200, {
@@ -86,7 +86,7 @@ async function handleAuthRoutes(req, res, urlPath) {
   }
 
   if (req.method === 'POST' && urlPath === '/api/auth/change-password') {
-    const user = requireJwt(req, res);
+    const user = await requireJwt(req, res);
     if (!user) return true;
     const body = await parseJsonBody(req);
     const currentPassword = String(body.currentPassword || '');
@@ -99,7 +99,7 @@ async function handleAuthRoutes(req, res, urlPath) {
       sendJson(res, 400, { error: `new password must be at least ${env.MIN_PASSWORD_LENGTH} characters` });
       return true;
     }
-    usersRepo.updatePassword(user.id, hashPassword(newPassword));
+    await usersRepo.updatePassword(user.id, hashPassword(newPassword));
     sendJson(res, 200, { ok: true });
     return true;
   }

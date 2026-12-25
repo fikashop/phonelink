@@ -14,10 +14,10 @@ async function handleAppDeploymentsRoutes(req, res, urlPath) {
   if (!urlPath.startsWith('/api/deployments')) return false;
 
   if (urlPath === '/api/deployments') {
-    const user = requireJwt(req, res);
+    const user = await requireJwt(req, res);
     if (!user) return true;
     if (req.method === 'GET') {
-      sendJson(res, 200, { deployments: deploymentsService.listDeploymentsForUser(user) });
+      sendJson(res, 200, { deployments: await deploymentsService.listDeploymentsForUser(user) });
       return true;
     }
     if (req.method === 'POST') {
@@ -32,17 +32,17 @@ async function handleAppDeploymentsRoutes(req, res, urlPath) {
   const match = urlPath.match(/^\/api\/deployments\/([^/]+)(?:\/(cancel|retry-failed))?$/);
   if (!match) return false;
 
-  const user = requireJwt(req, res);
+  const user = await requireJwt(req, res);
   if (!user) return true;
   const id = decodeURIComponent(match[1]);
   const action = match[2] || null;
 
   if (req.method === 'GET' && !action) {
-    sendJson(res, 200, { deployment: deploymentsService.getDeploymentForUser(user, id) });
+    sendJson(res, 200, { deployment: await deploymentsService.getDeploymentForUser(user, id) });
     return true;
   }
   if (req.method === 'POST' && action === 'cancel') {
-    sendJson(res, 200, { deployment: deploymentsService.cancelDeployment(user, id) });
+    sendJson(res, 200, { deployment: await deploymentsService.cancelDeployment(user, id) });
     return true;
   }
   if (req.method === 'POST' && action === 'retry-failed') {

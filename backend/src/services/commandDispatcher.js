@@ -119,11 +119,11 @@ function summarizeResult(cmd, data) {
   return 'ok';
 }
 
-function handleCommandSideEffects({ deviceId, actor, cmd, args, data }) {
+async function handleCommandSideEffects({ deviceId, actor, cmd, args, data }) {
   const loc = locationFromResult(cmd, data);
   if (loc) {
-    const saved = locationsRepo.recordLocation(deviceId, loc);
-    const dev = devicesRepo.findById(deviceId);
+    const saved = await locationsRepo.recordLocation(deviceId, loc);
+    const dev = await devicesRepo.findById(deviceId);
     if (saved && dev) {
       registry.broadcastToWatchers(dev.admin_id, {
         t: 'device_location',
@@ -132,8 +132,8 @@ function handleCommandSideEffects({ deviceId, actor, cmd, args, data }) {
       });
     }
   } else if (cmd === 'set_password_rules' && data) {
-    const existing = policiesRepo.getByDevice(deviceId);
-    policiesRepo.upsertPolicy(deviceId, {
+    const existing = await policiesRepo.getByDevice(deviceId);
+    await policiesRepo.upsertPolicy(deviceId, {
       minLength: args?.minLength != null ? Number(args.minLength) : null,
       pinOnly: Boolean(args?.pinOnly),
       quality: String(args?.quality || (args?.pinOnly ? 'numeric' : 'alphanumeric')),
@@ -141,7 +141,7 @@ function handleCommandSideEffects({ deviceId, actor, cmd, args, data }) {
       updatedByUserId: actor?.id || null,
     });
   } else if (cmd === 'lock_password_changes' && data) {
-    policiesRepo.upsertPolicy(deviceId, {
+    await policiesRepo.upsertPolicy(deviceId, {
       minLength: args?.minLength != null ? Number(args.minLength) : null,
       pinOnly: Boolean(args?.pinOnly),
       quality: data.passwordChangesLocked ? 'managed' : String(args?.quality || (args?.pinOnly ? 'numeric' : 'alphanumeric')),
@@ -149,8 +149,8 @@ function handleCommandSideEffects({ deviceId, actor, cmd, args, data }) {
       updatedByUserId: actor?.id || null,
     });
   } else if (cmd === 'unlock_password_changes' && data) {
-    const existing = policiesRepo.getByDevice(deviceId);
-    policiesRepo.upsertPolicy(deviceId, {
+    const existing = await policiesRepo.getByDevice(deviceId);
+    await policiesRepo.upsertPolicy(deviceId, {
       minLength: existing?.minLength ?? null,
       pinOnly: Boolean(existing?.pinOnly),
       quality: data.passwordChangesLocked ? 'managed' : 'unrestricted',
@@ -158,66 +158,68 @@ function handleCommandSideEffects({ deviceId, actor, cmd, args, data }) {
       updatedByUserId: actor?.id || null,
     });
   } else if (cmd === 'admin_status' && data) {
-    devicesRepo.updateStatus(deviceId, { grants: data });
+    await devicesRepo.updateStatus(deviceId, { grants: data });
   } else if (cmd === 'system' || cmd === 'systemInfo') {
-    devicesRepo.updateSystem(deviceId, data);
+    await devicesRepo.updateSystem(deviceId, data);
   } else if (cmd === 'app_inventory' && data && Array.isArray(data.apps)) {
-    deviceAppsRepo.upsertInventory(deviceId, data.apps);
+    await deviceAppsRepo.upsertInventory(deviceId, data.apps);
   }
 }
 
-function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, confirmPassword = null, timeoutMs = 30000, apiKeyId = null, deploymentTargetId = null, onCommandSent = null }) {
+async function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, confirmPassword = null, timeoutMs = 30000, apiKeyId = null, deploymentTargetId = null, onCommandSent = null }) {
   const { cmd, args } = resolveCmd(rawCmd, rawArgs);
+  const dev = await devicesRepo.findById(deviceId);
+  if (!dev) {
+    throw Object.assign(new Error('device not found'), { statusCode: 404 });
+  }
+
+  // API keys can never run destructive/policy commands — defense in depth:
+  // the HTTP route checks first, this guarantees it at the dispatcher.
+  if (apiKeyId && isBlockedForApiKey(cmd)) {
+    throw Object.assign(new Error(`${cmd} is blocked for API keys`), { statusCode: 403 });
+  }
+
+  if (DESTRUCTIVE_PASSWORD_CMDS.has(cmd)) {
+    if (!confirmPassword || !verifyPassword(String(confirmPassword), actor.password_hash)) {
+      throw Object.assign(new Error('admin password confirmation is required for wipe_data'), { statusCode: 403 });
+    }
+  }
+
+  const deviceWs = registry.getLiveDeviceSocket(deviceId);
+  if (!deviceWs) {
+    throw Object.assign(new Error('device is offline'), { statusCode: 503 });
+  }
+
+  const id = registry.nextId();
+  const logId = await commandsRepo.createLog({
+    deviceId,
+    actorUserId: actor.id,
+    actorEmail: actor.email,
+    actorRole: actor.role,
+    actorType: apiKeyId ? 'api_key' : 'jwt',
+    apiKeyId: apiKeyId || null,
+    cmd,
+    args,
+  });
+
   return new Promise((resolve, reject) => {
-    const dev = devicesRepo.findById(deviceId);
-    if (!dev) {
-      reject(Object.assign(new Error('device not found'), { statusCode: 404 }));
-      return;
-    }
-
-    // API keys can never run destructive/policy commands — defense in depth:
-    // the HTTP route checks first, this guarantees it at the dispatcher.
-    if (apiKeyId && isBlockedForApiKey(cmd)) {
-      reject(Object.assign(new Error(`${cmd} is blocked for API keys`), { statusCode: 403 }));
-      return;
-    }
-
-    if (DESTRUCTIVE_PASSWORD_CMDS.has(cmd)) {
-      if (!confirmPassword || !verifyPassword(String(confirmPassword), actor.password_hash)) {
-        reject(Object.assign(new Error('admin password confirmation is required for wipe_data'), { statusCode: 403 }));
-        return;
-      }
-    }
-
-    const deviceWs = registry.getLiveDeviceSocket(deviceId);
-    if (!deviceWs) {
-      reject(Object.assign(new Error('device is offline'), { statusCode: 503 }));
-      return;
-    }
-
-    const id = registry.nextId();
-    const logId = commandsRepo.createLog({
-      deviceId,
-      actorUserId: actor.id,
-      actorEmail: actor.email,
-      actorRole: actor.role,
-      actorType: apiKeyId ? 'api_key' : 'jwt',
-      apiKeyId: apiKeyId || null,
-      cmd,
-      args,
-    });
-
     const timer = setTimeout(() => {
       pendingCommands.delete(id);
-      commandsRepo.finishLog(logId, { ok: false, error: `${cmd} timed out` });
-      if (deploymentTargetId) {
-        const target = deploymentsRepo.findTargetRaw(deploymentTargetId);
-        if (target) {
-          deploymentsRepo.finishTarget(deploymentTargetId, 'failed', 'Timed out waiting for the device', `${cmd} timed out`);
-          deploymentsRepo.refreshDeploymentStatus(target.deployment_id);
+      (async () => {
+        try {
+          await commandsRepo.finishLog(logId, { ok: false, error: `${cmd} timed out` });
+          if (deploymentTargetId) {
+            const target = await deploymentsRepo.findTargetRaw(deploymentTargetId);
+            if (target) {
+              await deploymentsRepo.finishTarget(deploymentTargetId, 'failed', 'Timed out waiting for the device', `${cmd} timed out`);
+              await deploymentsRepo.refreshDeploymentStatus(target.deployment_id);
+            }
+          }
+        } catch (err) {
+          console.error('[dispatcher] timeout bookkeeping failed:', err.message);
         }
-      }
-      reject(Object.assign(new Error(`${cmd} timed out`), { statusCode: 504 }));
+        reject(Object.assign(new Error(`${cmd} timed out`), { statusCode: 504 }));
+      })();
     }, timeoutMs);
 
     pendingCommands.set(id, {
@@ -242,7 +244,7 @@ function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, conf
   });
 }
 
-function dispatchFromAdminWs({ ws, user, msg }) {
+async function dispatchFromAdminWs({ ws, user, msg }) {
   const deviceId = msg.deviceId;
   const clientCmdId = msg.id ?? 0;
   if (!deviceId || typeof msg.cmd !== 'string') {
@@ -250,7 +252,7 @@ function dispatchFromAdminWs({ ws, user, msg }) {
     return;
   }
 
-  const dev = devicesRepo.findById(deviceId);
+  const dev = await devicesRepo.findById(deviceId);
   if (!dev || (user.role !== 'top_admin' && dev.admin_id !== user.id)) {
     registry.sendWs(ws, { t: 'res', id: clientCmdId, deviceId, cmd: msg.cmd, ok: false, err: 'forbidden or device not found' });
     return;
@@ -273,7 +275,7 @@ function dispatchFromAdminWs({ ws, user, msg }) {
   }
 
   const id = registry.nextId();
-  const logId = commandsRepo.createLog({
+  const logId = await commandsRepo.createLog({
     deviceId,
     actorUserId: user.id,
     actorEmail: user.email,
@@ -284,7 +286,8 @@ function dispatchFromAdminWs({ ws, user, msg }) {
 
   const timer = setTimeout(() => {
     pendingCommands.delete(id);
-    commandsRepo.finishLog(logId, { ok: false, error: `${cmd} timed out` });
+    commandsRepo.finishLog(logId, { ok: false, error: `${cmd} timed out` })
+      .catch((err) => console.error('[dispatcher] timeout bookkeeping failed:', err.message));
     registry.sendWs(ws, { t: 'res', id: clientCmdId, deviceId, cmd, ok: false, err: `${cmd} timed out` });
   }, 60000);
 
@@ -310,25 +313,25 @@ const APP_STATUS_VALUES = new Set([
   'awaiting_user_confirmation', 'uninstalling',
 ]);
 
-function handleAppStatus(deviceId, msg) {
+async function handleAppStatus(deviceId, msg) {
   const status = typeof msg.status === 'string' ? msg.status : '';
   if (!APP_STATUS_VALUES.has(status)) return;
   const entry = Number.isInteger(msg.id) ? pendingCommands.get(msg.id) : null;
   const targetId = entry?.deploymentTargetId
-    || deploymentsRepo.findTargetByCommand(deviceId, msg.id)?.id
+    || (await deploymentsRepo.findTargetByCommand(deviceId, msg.id))?.id
     || null;
   if (!targetId) return;
-  const target = deploymentsRepo.findTargetRaw(targetId);
-  if (!target || target.status === 'cancelled') return;
-  deploymentsRepo.updateTargetProgress(targetId, {
+  const target = await deploymentsRepo.findTargetRaw(targetId);
+  if (!target || ['cancelled', 'installed', 'uninstalled', 'failed'].includes(target.status)) return;
+  await deploymentsRepo.updateTargetProgress(targetId, {
     status,
     message: typeof msg.message === 'string' ? msg.message : '',
     progress: Number.isFinite(Number(msg.progress)) && msg.progress != null ? Number(msg.progress) : null,
   });
-  deploymentsRepo.refreshDeploymentStatus(target.deployment_id);
+  await deploymentsRepo.refreshDeploymentStatus(target.deployment_id);
 }
 
-function handleDeviceResult(deviceId, msg) {
+async function handleDeviceResult(deviceId, msg) {
   const entry = pendingCommands.get(msg.id);
   const ok = Boolean(msg.ok);
 
@@ -337,7 +340,7 @@ function handleDeviceResult(deviceId, msg) {
     clearTimeout(entry.timer);
 
     if (ok) {
-      handleCommandSideEffects({
+      await handleCommandSideEffects({
         deviceId,
         actor: entry.actor,
         cmd: entry.cmd,
@@ -347,7 +350,7 @@ function handleDeviceResult(deviceId, msg) {
     }
 
     if (entry.deploymentTargetId) {
-      const target = deploymentsRepo.findTargetRaw(entry.deploymentTargetId);
+      const target = await deploymentsRepo.findTargetRaw(entry.deploymentTargetId);
       if (target) {
         let status = 'failed';
         let message = '';
@@ -358,17 +361,17 @@ function handleDeviceResult(deviceId, msg) {
           status = 'uninstalled';
           message = msg.data?.result === 'already_removed' ? 'Package was not installed' : 'Uninstalled';
         }
-        deploymentsRepo.finishTarget(
+        await deploymentsRepo.finishTarget(
           entry.deploymentTargetId,
           status,
           message,
           ok ? null : String(msg.err || 'command failed'),
         );
-        deploymentsRepo.refreshDeploymentStatus(target.deployment_id);
+        await deploymentsRepo.refreshDeploymentStatus(target.deployment_id);
       }
     }
 
-    commandsRepo.finishLog(entry.logId, {
+    await commandsRepo.finishLog(entry.logId, {
       ok,
       resultSummary: ok ? summarizeResult(entry.cmd, msg.data) : null,
       error: ok ? null : String(msg.err || 'command failed'),
@@ -397,7 +400,7 @@ function handleDeviceResult(deviceId, msg) {
   }
 
   // Unsolicited result — broadcast to watching admins
-  const dev = devicesRepo.findById(deviceId);
+  const dev = await devicesRepo.findById(deviceId);
   if (dev) {
     registry.broadcastToWatchers(dev.admin_id, {
       t: 'res',

@@ -31,7 +31,7 @@ function formatLocation(row) {
   };
 }
 
-function recordLocation(deviceId, loc) {
+async function recordLocation(deviceId, loc) {
   if (!loc || typeof loc.latitude !== 'number' || typeof loc.longitude !== 'number') {
     return null;
   }
@@ -39,7 +39,7 @@ function recordLocation(deviceId, loc) {
   const maps = loc.maps && loc.maps.open ? loc.maps : buildMaps(loc.latitude, loc.longitude);
   const recordedAt = Number(loc.capturedAt || loc.timestamp || loc.recordedAt) || Date.now();
 
-  const res = db
+  const res = await db
     .prepare(
       `INSERT INTO device_locations (
          device_id, latitude, longitude, accuracy, altitude, speed, heading, source, maps_open, maps_embed, recorded_at
@@ -61,7 +61,7 @@ function recordLocation(deviceId, loc) {
 
   // Prune older entries beyond retention cap while preserving latest N (always >= 5).
   const keep = Math.max(5, env.MAX_LOCATIONS_RETAINED);
-  db.prepare(
+  await db.prepare(
     `DELETE FROM device_locations
      WHERE device_id = ?
        AND id NOT IN (
@@ -72,21 +72,21 @@ function recordLocation(deviceId, loc) {
        )`,
   ).run(deviceId, deviceId, keep);
 
-  const row = db.prepare('SELECT * FROM device_locations WHERE id = ?').get(res.lastInsertRowid);
+  const row = await db.prepare('SELECT * FROM device_locations WHERE id = ?').get(res.lastInsertRowid);
   return row ? formatLocation(row) : null;
 }
 
-function getLatestLocations(deviceId, limit = 5) {
+async function getLatestLocations(deviceId, limit = 5) {
   const safeLimit = Math.min(100, Math.max(1, Number(limit) || 5));
-  return getDb()
+  const rows = await getDb()
     .prepare(
       `SELECT * FROM device_locations
        WHERE device_id = ?
        ORDER BY recorded_at DESC, id DESC
        LIMIT ?`,
     )
-    .all(deviceId, safeLimit)
-    .map(formatLocation);
+    .all(deviceId, safeLimit);
+  return rows.map(formatLocation);
 }
 
 module.exports = {

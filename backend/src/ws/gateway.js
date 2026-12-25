@@ -60,10 +60,10 @@ function extractTokenFromWs(req, url) {
   return '';
 }
 
-function attachPairingSocket(ws, url) {
+async function attachPairingSocket(ws, url) {
   const pairingId = url.searchParams.get('pairingId') || '';
   const token = url.searchParams.get('token') || '';
-  const session = pairingRepo.findById(pairingId);
+  const session = await pairingRepo.findById(pairingId);
   if (!session || session.token_hash !== hashToken(token)) {
     ws.close(4001, 'invalid pairing session');
     return;
@@ -75,9 +75,9 @@ function attachPairingSocket(ws, url) {
   registry.pairingSockets.set(pairingId, ws);
 
   if (session.status === 'claimed') {
-    const issued = pairingRepo.consumeIssuedDeviceToken(session.id);
+    const issued = await pairingRepo.consumeIssuedDeviceToken(session.id);
     if (issued) {
-      const dev = devicesRepo.findById(session.device_id);
+      const dev = await devicesRepo.findById(session.device_id);
       registry.sendWs(ws, {
         t: 'paired',
         deviceId: session.device_id,
@@ -96,7 +96,7 @@ function attachPairingSocket(ws, url) {
   ws.on('error', () => undefined);
 }
 
-function attachDeviceSocket(ws, initialToken) {
+async function attachDeviceSocket(ws, initialToken) {
   ws.isAlive = true;
   ws.on('pong', () => {
     ws.isAlive = true;
@@ -104,9 +104,9 @@ function attachDeviceSocket(ws, initialToken) {
 
   let deviceId = null;
 
-  function bindDevice(token) {
+  async function bindDevice(token) {
     if (!token) return false;
-    const row = devicesRepo.findByTokenHash(hashToken(token));
+    const row = await devicesRepo.findByTokenHash(hashToken(token));
     if (!row) return false;
 
     // Determine online state from sockets that are actually open. Any lingering
@@ -116,8 +116,8 @@ function attachDeviceSocket(ws, initialToken) {
     deviceId = row.id;
     trackSocket(deviceId, ws);
     registry.deviceSockets.set(deviceId, ws);
-    devicesRepo.setOnline(deviceId, true);
-    const formatted = devicesRepo.formatDevice(devicesRepo.findById(deviceId));
+    await devicesRepo.setOnline(deviceId, true);
+    const formatted = devicesRepo.formatDevice(await devicesRepo.findById(deviceId));
     // Only log and broadcast when transitioning from offline → online
     if (!wasAlreadyOnline) {
       registry.pushLog('phone', `device connected: ${formatted.alias || formatted.model || deviceId}`, {
@@ -134,12 +134,7 @@ function attachDeviceSocket(ws, initialToken) {
     return true;
   }
 
-  if (initialToken && !bindDevice(initialToken)) {
-    ws.close(4001, 'invalid device token');
-    return;
-  }
-
-  ws.on('message', (raw) => {
+  async function onDeviceMessage(raw) {
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -149,7 +144,7 @@ function attachDeviceSocket(ws, initialToken) {
 
     if (!deviceId) {
       if (msg.t === 'auth' && typeof msg.token === 'string') {
-        if (!bindDevice(msg.token)) {
+        if (!await bindDevice(msg.token)) {
           ws.close(4001, 'invalid device token');
         } else {
           registry.sendWs(ws, { t: 'auth_ok', deviceId });
@@ -158,7 +153,7 @@ function attachDeviceSocket(ws, initialToken) {
       return;
     }
 
-    const row = devicesRepo.findById(deviceId);
+    const row = await devicesRepo.findById(deviceId);
     if (!row) {
       ws.close(4001, 'device removed');
       return;
@@ -169,7 +164,7 @@ function attachDeviceSocket(ws, initialToken) {
         const wasOnline = openSocketsFor(deviceId).length > 0;
         trackSocket(deviceId, ws);
         registry.deviceSockets.set(deviceId, ws);
-        const updated = devicesRepo.updateHello(deviceId, {
+        const updated = await devicesRepo.updateHello(deviceId, {
           device: msg.device || {},
           ip: msg.ip || null,
           battery: msg.battery || null,
@@ -203,7 +198,7 @@ function attachDeviceSocket(ws, initialToken) {
         const wasOnline = openSocketsFor(deviceId).length > 0;
         trackSocket(deviceId, ws);
         registry.deviceSockets.set(deviceId, ws);
-        const updated = devicesRepo.updateStatus(deviceId, {
+        const updated = await devicesRepo.updateStatus(deviceId, {
           ip: msg.ip || null,
           battery: msg.battery || null,
           grants: msg.grants || null,
@@ -233,7 +228,7 @@ function attachDeviceSocket(ws, initialToken) {
         break;
       }
       case 'location': {
-        const saved = locationsRepo.recordLocation(deviceId, msg.location || msg);
+        const saved = await locationsRepo.recordLocation(deviceId, msg.location || msg);
         if (saved) {
           registry.broadcastToWatchers(row.admin_id, {
             t: 'device_location',
@@ -244,7 +239,7 @@ function attachDeviceSocket(ws, initialToken) {
         break;
       }
       case 'app_status': {
-        dispatcher.handleAppStatus(deviceId, msg);
+        await dispatcher.handleAppStatus(deviceId, msg);
         const status = typeof msg.status === 'string' ? msg.status.slice(0, 64) : '';
         if (status) {
           registry.broadcastToWatchers(row.admin_id, {
@@ -261,12 +256,31 @@ function attachDeviceSocket(ws, initialToken) {
         break;
       }
       case 'res':
-        dispatcher.handleDeviceResult(deviceId, msg);
+        await dispatcher.handleDeviceResult(deviceId, msg);
         break;
       default:
         break;
     }
+  }
+
+  // Serialize message handling per socket: with an async database, a later
+  // message (e.g. a command result) must not overtake an earlier one still
+  // awaiting its queries (e.g. an app_status progress update), or the older
+  // handler could overwrite the newer state when it resumes.
+  let deviceMessageChain = Promise.resolve();
+  ws.on('message', (raw) => {
+    deviceMessageChain = deviceMessageChain
+      .then(() => onDeviceMessage(raw))
+      .catch((err) => console.error('[ws] device message failed:', err.message));
   });
+
+  // Bind after the message handler is registered so a phone that sends its
+  // hello immediately on connect cannot have it dropped while the (async)
+  // token lookup runs.
+  if (initialToken && !await bindDevice(initialToken)) {
+    ws.close(4001, 'invalid device token');
+    return;
+  }
 
   ws.on('close', () => {
     if (!deviceId) return;
@@ -283,20 +297,21 @@ function attachDeviceSocket(ws, initialToken) {
 
     // Another socket for this device is still open — the device is still online.
     if (liveSocketFor(deviceId)) {
-      devicesRepo.setOnline(deviceId, true);
+      devicesRepo.setOnline(deviceId, true).catch(() => {});
       return;
     }
 
     // Grace period: if the device reconnects within 4s (rapid reconnect / server
     // restart) don't flap the online status in the UI.
     const gracePeriodMs = 4000;
-    setTimeout(() => {
+    setTimeout(async () => {
+      try {
       // A reconnect or another live socket means the device never went offline.
       if (liveSocketFor(deviceId)) return;
       deviceConnectionSets.delete(deviceId);
       registry.deviceSockets.delete(deviceId);
-      devicesRepo.setOnline(deviceId, false);
-      const row = devicesRepo.findById(deviceId);
+      await devicesRepo.setOnline(deviceId, false);
+      const row = await devicesRepo.findById(deviceId);
       if (row) {
         registry.pushLog('phone', `device disconnected: ${row.alias || row.model || deviceId}`, {
           deviceId,
@@ -309,14 +324,25 @@ function attachDeviceSocket(ws, initialToken) {
           device: devicesRepo.formatDevice(row),
         });
       }
+      } catch (err) {
+        console.error('[ws] offline bookkeeping failed:', err.message);
+      }
     }, gracePeriodMs);
   });
   ws.on('error', () => undefined);
 }
 
-function attachScreenSocket(ws, url) {
+async function attachScreenSocket(ws, url) {
   const token = extractTokenFromWs(null, url);
-  const devRow = token ? devicesRepo.findByTokenHash(hashToken(token)) : null;
+  // Buffer messages that arrive before the async token lookup completes;
+  // the real handler is installed below once the device row is known.
+  let screenMessageHandler = null;
+  const earlyScreenMessages = [];
+  ws.on('message', (raw, isBinary) => {
+    if (screenMessageHandler) screenMessageHandler(raw, isBinary);
+    else earlyScreenMessages.push([raw, isBinary]);
+  });
+  const devRow = token ? await devicesRepo.findByTokenHash(hashToken(token)) : null;
   if (!devRow) {
     ws.close(4001, 'invalid device token');
     return;
@@ -354,7 +380,7 @@ function attachScreenSocket(ws, url) {
     streaming: false,
   });
 
-  ws.on('message', (raw, isBinary) => {
+  screenMessageHandler = (raw, isBinary) => {
     // Binary media path (v2): [kind u8][headerLen u16be][header JSON][ciphertext].
     // The relay forwards the buffer untouched to subscribed watchers; it only
     // parses the tiny header to maintain screenshot/epoch state.
@@ -570,7 +596,9 @@ function attachScreenSocket(ws, url) {
       deviceId,
       ...frame,
     });
-  });
+  };
+  for (const [raw, isBinary] of earlyScreenMessages) screenMessageHandler(raw, isBinary);
+  earlyScreenMessages.length = 0;
 
   ws.on('close', () => {
     if (screen.ws === ws) {
@@ -595,7 +623,7 @@ function attachScreenSocket(ws, url) {
   ws.on('error', () => undefined);
 }
 
-function attachAdminSocket(ws, user) {
+async function attachAdminSocket(ws, user) {
   ws.isAlive = true;
   ws.on('pong', () => {
     ws.isAlive = true;
@@ -604,17 +632,7 @@ function attachAdminSocket(ws, user) {
   const meta = { user, subscribedScreenDeviceId: null };
   registry.adminSockets.set(ws, meta);
 
-  const devices = devicesRepo.listForUser(user);
-  registry.sendWs(ws, {
-    t: 'devices_snapshot',
-    user: { id: user.id, email: user.email, name: user.name, role: user.role },
-    devices,
-  });
-  for (const entry of registry.getLogsForUser(user)) {
-    registry.sendWs(ws, { t: 'log', entry });
-  }
-
-  ws.on('message', (raw) => {
+  async function onAdminMessage(raw) {
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -625,7 +643,7 @@ function attachAdminSocket(ws, user) {
     if (msg.t === 'subscribe_screen') {
       const targetId = msg.deviceId ? String(msg.deviceId) : null;
       if (targetId) {
-        const dev = devicesRepo.findById(targetId);
+        const dev = await devicesRepo.findById(targetId);
         if (!dev || (user.role !== 'top_admin' && dev.admin_id !== user.id)) {
           return;
         }
@@ -653,7 +671,7 @@ function attachAdminSocket(ws, user) {
 
     if (msg.t === 'screen_e2e_hello') {
       const targetId = String(msg.deviceId || meta.subscribedScreenDeviceId || '');
-      const dev = targetId ? devicesRepo.findById(targetId) : null;
+      const dev = targetId ? await devicesRepo.findById(targetId) : null;
       if (!dev || (user.role !== 'top_admin' && dev.admin_id !== user.id)) return;
       const sessionId = typeof msg.sessionId === 'string' ? msg.sessionId : '';
       const pub = typeof msg.pub === 'string' ? msg.pub : '';
@@ -682,7 +700,7 @@ function attachAdminSocket(ws, user) {
     if (msg.t === 'screen_frame_get') {
       const id = Number.isInteger(msg.id) ? msg.id : 0;
       const targetId = String(msg.deviceId || meta.subscribedScreenDeviceId || '');
-      const dev = targetId ? devicesRepo.findById(targetId) : null;
+      const dev = targetId ? await devicesRepo.findById(targetId) : null;
       if (!dev || (user.role !== 'top_admin' && dev.admin_id !== user.id)) {
         registry.sendWs(ws, { t: 'screen_frame_get', id, ok: false, err: 'device not accessible' });
         return;
@@ -715,9 +733,30 @@ function attachAdminSocket(ws, user) {
     }
 
     if (msg.t === 'cmd') {
-      dispatcher.dispatchFromAdminWs({ ws, user, msg });
+      await dispatcher.dispatchFromAdminWs({ ws, user, msg });
     }
+  }
+
+  // Serialize per socket (see the device-socket note above).
+  let adminMessageChain = Promise.resolve();
+  ws.on('message', (raw) => {
+    adminMessageChain = adminMessageChain
+      .then(() => onAdminMessage(raw))
+      .catch((err) => console.error('[ws] admin message failed:', err.message));
   });
+
+  // Snapshot is sent after the message handler is registered so a client that
+  // speaks immediately on connect cannot have its first messages dropped
+  // while the (async) device list loads.
+  const devices = await devicesRepo.listForUser(user);
+  registry.sendWs(ws, {
+    t: 'devices_snapshot',
+    user: { id: user.id, email: user.email, name: user.name, role: user.role },
+    devices,
+  });
+  for (const entry of registry.getLogsForUser(user)) {
+    registry.sendWs(ws, { t: 'log', entry });
+  }
 
   ws.on('close', () => {
     registry.adminSockets.delete(ws);
@@ -728,7 +767,7 @@ function attachAdminSocket(ws, user) {
 function attachWebSockets(server) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 });
 
-  server.on('upgrade', (req, socket, head) => {
+  server.on('upgrade', async (req, socket, head) => {
     const url = new URL(req.url, 'http://localhost');
     const pathname = url.pathname;
     const valid =
@@ -747,26 +786,38 @@ function attachWebSockets(server) {
 
     if (pathname === '/ws/admin' || pathname === '/dashboard') {
       const token = extractTokenFromWs(req, url);
-      const user = resolveUserFromToken(token);
+      let user = null;
+      try {
+        user = await resolveUserFromToken(token);
+      } catch (err) {
+        console.error('[ws] admin auth failed:', err.message);
+      }
       if (!user) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
         return;
       }
       wss.handleUpgrade(req, socket, head, (ws) => {
-        attachAdminSocket(ws, user);
+        attachAdminSocket(ws, user).catch((err) => {
+          console.error('[ws] admin socket failed:', err.message);
+          try { ws.close(4001, 'socket init failed'); } catch { /* gone */ }
+        });
       });
       return;
     }
 
     wss.handleUpgrade(req, socket, head, (ws) => {
+      const fail = (err) => {
+        console.error('[ws] socket init failed:', err.message);
+        try { ws.close(4001, 'socket init failed'); } catch { /* gone */ }
+      };
       if (pathname === '/ws/pairing') {
-        attachPairingSocket(ws, url);
+        attachPairingSocket(ws, url).catch(fail);
       } else if (pathname === '/ws/screen' || pathname === '/screen') {
-        attachScreenSocket(ws, url);
+        attachScreenSocket(ws, url).catch(fail);
       } else {
         const token = extractTokenFromWs(req, url);
-        attachDeviceSocket(ws, token);
+        attachDeviceSocket(ws, token).catch(fail);
       }
     });
   });

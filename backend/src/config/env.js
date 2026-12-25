@@ -21,6 +21,10 @@ const DB_PATH = process.env.PHONELINK_DB_PATH
   ? path.resolve(process.env.PHONELINK_DB_PATH)
   : path.join(DEFAULT_DATA_DIR, 'phonelink.db');
 
+// When set (e.g. postgresql:///phonelink?host=/var/run/postgresql), the relay
+// uses PostgreSQL instead of the SQLite file at DB_PATH. Unset = SQLite (dev/tests).
+const DATABASE_URL = (process.env.PHONELINK_DATABASE_URL || '').trim();
+
 const DATA_DIR = DB_PATH === ':memory:' ? DEFAULT_DATA_DIR : path.dirname(DB_PATH);
 
 function ensureDir(dir) {
@@ -56,6 +60,7 @@ module.exports = {
   QR_HOST: (process.env.PHONELINK_QR_HOST || '').trim(),
   QR_PORT: Number(process.env.PHONELINK_QR_PORT) || Number(process.argv[2]) || Number(process.env.PHONELINK_PORT) || 7842,
   DB_PATH,
+  DATABASE_URL,
   DATA_DIR,
   JWT_SECRET: loadOrCreateSecret(),
   JWT_TTL_SECONDS: Number(process.env.PHONELINK_JWT_TTL) || 60 * 60 * 24 * 30,

@@ -68,7 +68,7 @@ function formatApiKey(row) {
   };
 }
 
-function createApiKey({ userId, name, scopes, expiresAt = null }) {
+async function createApiKey({ userId, name, scopes, expiresAt = null }) {
   const db = getDb();
   const now = Date.now();
   const cleanScopes = normalizeScopes(scopes) || [SCOPES.READ];
@@ -81,50 +81,51 @@ function createApiKey({ userId, name, scopes, expiresAt = null }) {
     const rawKey = `plk_${prefix}_${secret}`;
     const id = crypto.randomUUID();
     try {
-      db.prepare(
+      await db.prepare(
         `INSERT INTO api_keys (id, user_id, name, prefix, key_hash, scopes_json, expires_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(id, userId, name, prefix, hashToken(rawKey), JSON.stringify(cleanScopes), expiresAt || null, now);
-      const row = findById(id);
+      const row = await findById(id);
       return { apiKey: formatApiKey(row), key: rawKey };
     } catch (err) {
-      if (attempt === 7 || !String(err.message || '').includes('UNIQUE')) throw err;
+      const uniqueViolation = String(err.message || '').includes('UNIQUE') || err.code === '23505';
+      if (attempt === 7 || !uniqueViolation) throw err;
     }
   }
   throw new Error('could not generate a unique API key');
 }
 
-function findById(id) {
-  return getDb().prepare('SELECT * FROM api_keys WHERE id = ?').get(id) || null;
+async function findById(id) {
+  return await getDb().prepare('SELECT * FROM api_keys WHERE id = ?').get(id) || null;
 }
 
-function findByPrefix(prefix) {
-  return getDb().prepare('SELECT * FROM api_keys WHERE prefix = ?').get(prefix) || null;
+async function findByPrefix(prefix) {
+  return await getDb().prepare('SELECT * FROM api_keys WHERE prefix = ?').get(prefix) || null;
 }
 
-function listForUser(userId) {
-  return getDb()
-    .prepare('SELECT * FROM api_keys WHERE user_id = ? ORDER BY created_at DESC, rowid DESC')
-    .all(userId)
-    .map(formatApiKey);
+async function listForUser(userId) {
+  const rows = await getDb()
+    .prepare('SELECT * FROM api_keys WHERE user_id = ? ORDER BY created_at DESC, id DESC')
+    .all(userId);
+  return rows.map(formatApiKey);
 }
 
-function revokeApiKey(id, userId) {
-  const row = findById(id);
+async function revokeApiKey(id, userId) {
+  const row = await findById(id);
   if (!row || row.user_id !== userId) return null;
   if (!row.revoked_at) {
-    getDb().prepare('UPDATE api_keys SET revoked_at = ? WHERE id = ?').run(Date.now(), id);
+    await getDb().prepare('UPDATE api_keys SET revoked_at = ? WHERE id = ?').run(Date.now(), id);
   }
-  return formatApiKey(findById(id));
+  return formatApiKey(await findById(id));
 }
 
 const LAST_USED_THROTTLE_MS = 60 * 1000;
 
-function touchLastUsed(id, now = Date.now()) {
-  const row = findById(id);
+async function touchLastUsed(id, now = Date.now()) {
+  const row = await findById(id);
   if (!row) return;
   if (!row.last_used_at || now - row.last_used_at > LAST_USED_THROTTLE_MS) {
-    getDb().prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').run(now, id);
+    await getDb().prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').run(now, id);
   }
 }
 

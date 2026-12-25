@@ -24,7 +24,7 @@ async function handleApiKeyRoutes(req, res, urlPath) {
   if (!urlPath.startsWith('/api/api-keys')) return false;
 
   // Key management is JWT-session only — an API key can never mint other keys.
-  const user = requireJwt(req, res);
+  const user = await requireJwt(req, res);
   if (!user) return true;
 
   if (req.method === 'POST' && urlPath === '/api/api-keys') {
@@ -48,20 +48,20 @@ async function handleApiKeyRoutes(req, res, urlPath) {
       sendJson(res, 400, { error: 'expiresInDays must be a number of days, or 0/null for no expiry' });
       return true;
     }
-    const { apiKey, key } = apiKeysRepo.createApiKey({ userId: user.id, name, scopes, expiresAt });
+    const { apiKey, key } = await apiKeysRepo.createApiKey({ userId: user.id, name, scopes, expiresAt });
     // `key` is the plaintext secret and is returned exactly once, here.
     sendJson(res, 201, { apiKey, key });
     return true;
   }
 
   if (req.method === 'GET' && urlPath === '/api/api-keys') {
-    sendJson(res, 200, { apiKeys: apiKeysRepo.listForUser(user.id) });
+    sendJson(res, 200, { apiKeys: await apiKeysRepo.listForUser(user.id) });
     return true;
   }
 
   const keyMatch = urlPath.match(/^\/api\/api-keys\/([^/]+)$/);
   if (req.method === 'DELETE' && keyMatch) {
-    const apiKey = apiKeysRepo.revokeApiKey(decodeURIComponent(keyMatch[1]), user.id);
+    const apiKey = await apiKeysRepo.revokeApiKey(decodeURIComponent(keyMatch[1]), user.id);
     if (!apiKey) {
       sendJson(res, 404, { error: 'api key not found' });
       return true;

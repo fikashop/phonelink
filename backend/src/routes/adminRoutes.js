@@ -10,18 +10,16 @@ const policiesRepo = require('../db/repositories/policiesRepo');
 async function handleTopAdminRoutes(req, res, urlPath) {
   if (!urlPath.startsWith('/api/top-admin')) return false;
 
-  const user = requireTopAdmin(req, res);
+  const user = await requireTopAdmin(req, res);
   if (!user) return true;
 
   if (req.method === 'GET' && urlPath === '/api/top-admin/overview') {
-    const users = usersRepo.listAllWithDeviceCounts();
-    const devices = devicesRepo.listForUser(user);
+    const users = await usersRepo.listAllWithDeviceCounts();
+    const devices = await devicesRepo.listForUser(user);
     const onlineCount = devices.filter((d) => d.isOnline).length;
-    const recentAudit = commandsRepo.listGlobalAudit(25);
-    const { statSync } = require('fs');
-    const env = require('../config/env');
-    let dbSize = 0;
-    try { dbSize = statSync(env.DB_PATH).size; } catch { dbSize = 0; }
+    const recentAudit = await commandsRepo.listGlobalAudit(25);
+    const { databaseSizeBytes } = require('../db/database');
+    const dbSize = await databaseSizeBytes();
     sendJson(res, 200, {
       totalAdmins: users.length,
       totalDevices: devices.length,
@@ -35,14 +33,14 @@ async function handleTopAdminRoutes(req, res, urlPath) {
   }
 
   if (req.method === 'GET' && urlPath === '/api/top-admin/users') {
-    sendJson(res, 200, { users: usersRepo.listAllWithDeviceCounts() });
+    sendJson(res, 200, { users: await usersRepo.listAllWithDeviceCounts() });
     return true;
   }
 
   const userPatch = urlPath.match(/^\/api\/top-admin\/users\/([^/]+)$/);
   if (req.method === 'PATCH' && userPatch) {
     const targetId = decodeURIComponent(userPatch[1]);
-    const target = usersRepo.findById(targetId);
+    const target = await usersRepo.findById(targetId);
     if (!target) {
       sendJson(res, 404, { error: 'user not found' });
       return true;
@@ -52,17 +50,21 @@ async function handleTopAdminRoutes(req, res, urlPath) {
       return true;
     }
     const body = await parseJsonBody(req);
-    const updated = usersRepo.setActive(targetId, Boolean(body.isActive));
+    const updated = await usersRepo.setActive(targetId, Boolean(body.isActive));
     sendJson(res, 200, { user: usersRepo.sanitizeUser(updated) });
     return true;
   }
 
   if (req.method === 'GET' && urlPath === '/api/top-admin/devices') {
-    const devices = devicesRepo.listForUser(user).map((d) => ({
-      ...d,
-      lastLocations: locationsRepo.getLatestLocations(d.id, 5),
-      policy: policiesRepo.getByDevice(d.id),
-    }));
+    const deviceRows = await devicesRepo.listForUser(user);
+    const devices = [];
+    for (const d of deviceRows) {
+      devices.push({
+        ...d,
+        lastLocations: await locationsRepo.getLatestLocations(d.id, 5),
+        policy: await policiesRepo.getByDevice(d.id),
+      });
+    }
     sendJson(res, 200, { devices });
     return true;
   }
@@ -70,7 +72,7 @@ async function handleTopAdminRoutes(req, res, urlPath) {
   if (req.method === 'GET' && urlPath === '/api/top-admin/audit') {
     const url = new URL(req.url, 'http://localhost');
     const limit = Number(url.searchParams.get('limit')) || 100;
-    sendJson(res, 200, { audit: commandsRepo.listGlobalAudit(limit) });
+    sendJson(res, 200, { audit: await commandsRepo.listGlobalAudit(limit) });
     return true;
   }
 

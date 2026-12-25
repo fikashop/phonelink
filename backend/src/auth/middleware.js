@@ -52,10 +52,10 @@ function extractBearer(req) {
   return url.searchParams.get('token') || '';
 }
 
-function resolveUserFromToken(token) {
+async function resolveUserFromToken(token) {
   const claims = verifyJwt(token);
   if (!claims || !claims.sub) return null;
-  const user = usersRepo.findById(claims.sub);
+  const user = await usersRepo.findById(claims.sub);
   if (!user || !user.is_active) return null;
   // Tokens minted before the last password change are revoked.
   if (user.tokens_valid_after && claims.iat && claims.iat * 1000 < user.tokens_valid_after) return null;
@@ -72,32 +72,32 @@ function extractHeaderBearer(req) {
   return '';
 }
 
-function resolveApiKey(raw) {
+async function resolveApiKey(raw) {
   if (typeof raw !== 'string' || !raw.startsWith('plk_')) return null;
   const parts = raw.split('_');
   if (parts.length !== 3 || !parts[1] || !parts[2]) return null;
-  const row = apiKeysRepo.findByPrefix(parts[1]);
+  const row = await apiKeysRepo.findByPrefix(parts[1]);
   if (!row || row.revoked_at) return null;
   if (row.expires_at && row.expires_at <= Date.now()) return null;
   const expected = Buffer.from(row.key_hash);
   const actual = Buffer.from(hashToken(raw));
   if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return null;
-  const user = usersRepo.findById(row.user_id);
+  const user = await usersRepo.findById(row.user_id);
   if (!user || !user.is_active) return null;
-  apiKeysRepo.touchLastUsed(row.id);
+  await apiKeysRepo.touchLastUsed(row.id);
   return { user, apiKey: row, scopes: apiKeysRepo.parseScopes(row) };
 }
 
 // A principal is either a browser JWT session or a developer API key.
 // requireAuth (below) accepts both and returns the owning user row for
 // backwards compatibility; the full principal is stashed on req.principal.
-function resolvePrincipal(req) {
+async function resolvePrincipal(req) {
   const token = extractBearer(req);
-  const jwtUser = resolveUserFromToken(token);
+  const jwtUser = await resolveUserFromToken(token);
   if (jwtUser) {
     return { user: jwtUser, authType: 'jwt', apiKey: null, scopes: [] };
   }
-  const keyPrincipal = resolveApiKey(extractHeaderBearer(req));
+  const keyPrincipal = await resolveApiKey(extractHeaderBearer(req));
   if (keyPrincipal) {
     return { user: keyPrincipal.user, authType: 'api_key', apiKey: keyPrincipal.apiKey, scopes: keyPrincipal.scopes };
   }
@@ -115,8 +115,8 @@ function hasScope(req, scope) {
   return principal.scopes.includes(scope);
 }
 
-function requireAuth(req, res) {
-  const principal = resolvePrincipal(req);
+async function requireAuth(req, res) {
+  const principal = await resolvePrincipal(req);
   if (!principal) {
     sendJson(res, 401, { error: 'authentication required' });
     return null;
@@ -128,8 +128,8 @@ function requireAuth(req, res) {
 // Sensitive/account routes (key management, pairing, password change) are
 // JWT-session only: an API key must never mint/revoke keys or take over an
 // account, even though it acts as the user for device reads/commands.
-function requireJwt(req, res) {
-  const principal = resolvePrincipal(req);
+async function requireJwt(req, res) {
+  const principal = await resolvePrincipal(req);
   if (!principal) {
     sendJson(res, 401, { error: 'authentication required' });
     return null;
@@ -148,8 +148,8 @@ function requireScope(req, res, scope, message) {
   return false;
 }
 
-function requireTopAdmin(req, res) {
-  const user = requireJwt(req, res);
+async function requireTopAdmin(req, res) {
+  const user = await requireJwt(req, res);
   if (!user) return null;
   if (user.role !== 'top_admin') {
     sendJson(res, 403, { error: 'top admin privileges required' });

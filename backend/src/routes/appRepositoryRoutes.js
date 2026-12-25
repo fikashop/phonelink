@@ -126,8 +126,8 @@ async function handleUpload(req, res, user) {
       throw httpError(400, 'minSdk must be a whole number between 1 and 100');
     }
 
-    const existingApp = appsRepo.findAppByPackageForOwner(packageName, user.id);
-    if (existingApp && appsRepo.findVersionByAppAndCode(existingApp.id, versionCode)) {
+    const existingApp = await appsRepo.findAppByPackageForOwner(packageName, user.id);
+    if (existingApp && await appsRepo.findVersionByAppAndCode(existingApp.id, versionCode)) {
       throw httpError(409, `Version ${versionName} (${versionCode}) of ${packageName} already exists — uploaded versions are immutable, upload a higher versionCode`);
     }
 
@@ -142,12 +142,12 @@ async function handleUpload(req, res, user) {
         throw httpError(400, 'Select between 1 and 100 administrators to share this app with');
       }
       for (const targetId of sharedUserIds) {
-        if (!usersRepo.findById(targetId)) {
+        if (!await usersRepo.findById(targetId)) {
           throw httpError(400, `Unknown administrator: ${targetId}`);
         }
       }
     }
-    const app = appsRepo.upsertApp({ packageName, name: appName, userId: user.id, visibility, sharedUserIds });
+    const app = await appsRepo.upsertApp({ packageName, name: appName, userId: user.id, visibility, sharedUserIds });
 
     const blobDir = path.join(env.APK_DIR, 'apps');
     env.ensureDir(blobDir);
@@ -159,7 +159,7 @@ async function handleUpload(req, res, user) {
       fs.renameSync(tmpPath, blobPath);
     }
 
-    const version = appsRepo.createVersion({
+    const version = await appsRepo.createVersion({
       appId: app.id,
       versionCode,
       versionName,
@@ -183,30 +183,30 @@ function wsCleanup(filePath) {
   cleanup(filePath);
 }
 
-function authorizeDownload(req, app) {
+async function authorizeDownload(req, app) {
   const token = extractBearer(req);
   if (!token || !app) return false;
-  const jwtUser = resolveUserFromToken(token);
+  const jwtUser = await resolveUserFromToken(token);
   if (jwtUser) {
-    return appsRepo.canUserSeeApp(jwtUser, app);
+    return await appsRepo.canUserSeeApp(jwtUser, app);
   }
-  const device = devicesRepo.findByTokenHash(hashToken(token));
+  const device = await devicesRepo.findByTokenHash(hashToken(token));
   if (!device) return false;
   if (device.admin_id === app.owner_user_id) return true;
   if ((app.visibility || 'owner') === 'platform') return true;
-  if (appsRepo.listSharedUserIds(app.id).includes(device.admin_id)) return true;
+  if ((await appsRepo.listSharedUserIds(app.id)).includes(device.admin_id)) return true;
   // Top-Admin-owned apps (e.g. the PhoneLink client) stay downloadable by
   // paired devices; scoped deployment tokens remain the primary path.
-  const owner = usersRepo.findById(app.owner_user_id);
+  const owner = await usersRepo.findById(app.owner_user_id);
   return Boolean(owner && owner.role === 'top_admin');
 }
 
-function authorizeScopedDownload(req, versionId) {
+async function authorizeScopedDownload(req, versionId) {
   const token = new URL(req.url, 'http://localhost').searchParams.get('token') || '';
   if (!token) return false;
   const claims = verifyJwt(token);
   if (!claims || claims.scope !== 'app_download' || claims.versionId !== versionId) return false;
-  return Boolean(devicesRepo.findById(claims.sub));
+  return Boolean(await devicesRepo.findById(claims.sub));
 }
 
 function streamVersion(req, res, version) {
@@ -259,7 +259,7 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
     && !/^\/api\/devices\/[^/]+\/installed-apps$/.test(urlPath)) return false;
 
   if (req.method === 'POST' && urlPath === '/api/apps/upload') {
-    const user = requireJwt(req, res);
+    const user = await requireJwt(req, res);
     if (!user) return true;
     const uploadQuery = new URL(req.url, 'http://localhost').searchParams;
     const requestedVisibility = uploadQuery.get('visibility') || 'owner';
@@ -276,10 +276,10 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
   }
 
   if (req.method === 'GET' && urlPath === '/api/apps') {
-    const user = requireJwt(req, res);
+    const user = await requireJwt(req, res);
     if (!user) return true;
     sendJson(res, 200, {
-      apps: appsRepo.listAppsWithLatest(user),
+      apps: await appsRepo.listAppsWithLatest(user),
       storage: { usedBytes: apkDirBytes(), quotaBytes: env.APK_DIR_MAX_BYTES || 0 },
     });
     return true;
@@ -287,22 +287,22 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
 
   const versionsMatch = urlPath.match(/^\/api\/apps\/([^/]+)\/versions$/);
   if (req.method === 'GET' && versionsMatch) {
-    const user = requireJwt(req, res);
+    const user = await requireJwt(req, res);
     if (!user) return true;
-    const app = appsRepo.findAppById(decodeURIComponent(versionsMatch[1]));
-    if (!app || !appsRepo.canUserSeeApp(user, app)) {
+    const app = await appsRepo.findAppById(decodeURIComponent(versionsMatch[1]));
+    if (!app || !await appsRepo.canUserSeeApp(user, app)) {
       sendJson(res, 404, { error: 'application not found' });
       return true;
     }
-    sendJson(res, 200, { app: appsRepo.formatApp(app), versions: appsRepo.listVersions(app.id) });
+    sendJson(res, 200, { app: appsRepo.formatApp(app), versions: await appsRepo.listVersions(app.id) });
     return true;
   }
 
   const installedMatch = urlPath.match(/^\/api\/devices\/([^/]+)\/installed-apps$/);
   if (req.method === 'GET' && installedMatch) {
-    const user = requireJwt(req, res);
+    const user = await requireJwt(req, res);
     if (!user) return true;
-    const device = devicesRepo.findById(decodeURIComponent(installedMatch[1]));
+    const device = await devicesRepo.findById(decodeURIComponent(installedMatch[1]));
     if (!device) {
       sendJson(res, 404, { error: 'device not found' });
       return true;
@@ -311,7 +311,7 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
       sendJson(res, 403, { error: 'forbidden' });
       return true;
     }
-    const inventory = deviceAppsRepo.getInventory(device.id);
+    const inventory = await deviceAppsRepo.getInventory(device.id);
     sendJson(res, 200, {
       deviceId: device.id,
       available: Boolean(inventory),
@@ -323,13 +323,13 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
 
   const downloadMatch = urlPath.match(/^\/api\/app-versions\/([^/]+)\/download$/);
   if (req.method === 'GET' && downloadMatch) {
-    const version = appsRepo.findVersionById(decodeURIComponent(downloadMatch[1]));
+    const version = await appsRepo.findVersionById(decodeURIComponent(downloadMatch[1]));
     if (!version) {
       sendJson(res, 404, { error: 'application version not found' });
       return true;
     }
-    const app = appsRepo.findAppById(version.appId);
-    if (!authorizeScopedDownload(req, version.id) && !authorizeDownload(req, app)) {
+    const app = await appsRepo.findAppById(version.appId);
+    if (!await authorizeScopedDownload(req, version.id) && !await authorizeDownload(req, app)) {
       sendJson(res, 401, { error: 'authentication required' });
       return true;
     }

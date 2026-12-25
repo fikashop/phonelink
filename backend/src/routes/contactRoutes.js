@@ -48,7 +48,7 @@ async function handleContactRoutes(req, res, urlPath) {
     return true;
   }
 
-  const created = contactRepo.createMessage({
+  const created = await contactRepo.createMessage({
     name,
     email,
     subject: subject || null,

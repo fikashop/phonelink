@@ -36,8 +36,8 @@ function formatDevice(row) {
   };
 }
 
-function findById(id) {
-  const row = getDb()
+async function findById(id) {
+  const row = await getDb()
     .prepare(
       `SELECT d.*, u.email AS admin_email, u.name AS admin_name
        FROM devices d
@@ -48,11 +48,11 @@ function findById(id) {
   return row || null;
 }
 
-function findByTokenHash(tokenHash) {
-  return getDb().prepare('SELECT * FROM devices WHERE token_hash = ?').get(tokenHash) || null;
+async function findByTokenHash(tokenHash) {
+  return await getDb().prepare('SELECT * FROM devices WHERE token_hash = ?').get(tokenHash) || null;
 }
 
-function listForUser(user) {
+async function listForUser(user) {
   const db = getDb();
   const baseQuery = `
     SELECT d.*, u.email AS admin_email, u.name AS admin_name
@@ -61,8 +61,8 @@ function listForUser(user) {
   `;
   const rows =
     user.role === 'top_admin'
-      ? db.prepare(`${baseQuery} ORDER BY d.is_online DESC, d.last_seen_at DESC, d.paired_at DESC`).all()
-      : db
+      ? await db.prepare(`${baseQuery} ORDER BY d.is_online DESC, d.last_seen_at DESC, d.paired_at DESC`).all()
+      : await db
           .prepare(
             `${baseQuery} WHERE d.admin_id = ? ORDER BY d.is_online DESC, d.last_seen_at DESC, d.paired_at DESC`,
           )
@@ -70,12 +70,12 @@ function listForUser(user) {
   return rows.map(formatDevice);
 }
 
-function upsertPairedDevice({ id, adminId, alias, meta = {}, tokenHash }) {
+async function upsertPairedDevice({ id, adminId, alias, meta = {}, tokenHash }) {
   const db = getDb();
   const now = Date.now();
-  const existing = findById(id);
+  const existing = await findById(id);
   if (existing) {
-    db.prepare(
+    await db.prepare(
       `UPDATE devices
        SET admin_id = ?,
            alias = COALESCE(?, alias),
@@ -102,7 +102,7 @@ function upsertPairedDevice({ id, adminId, alias, meta = {}, tokenHash }) {
       id,
     );
   } else {
-    db.prepare(
+    await db.prepare(
       `INSERT INTO devices (
          id, admin_id, alias, name, model, brand, os, os_version, sdk, token_hash, paired_at
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -120,13 +120,13 @@ function upsertPairedDevice({ id, adminId, alias, meta = {}, tokenHash }) {
       now,
     );
   }
-  return findById(id);
+  return await findById(id);
 }
 
-function updateHello(id, { device = {}, ip = null, battery = null, grants = null, network = null }) {
+async function updateHello(id, { device = {}, ip = null, battery = null, grants = null, network = null }) {
   const db = getDb();
   const now = Date.now();
-  db.prepare(
+  await db.prepare(
     `UPDATE devices
      SET name = COALESCE(?, name),
          model = COALESCE(?, model),
@@ -155,12 +155,12 @@ function updateHello(id, { device = {}, ip = null, battery = null, grants = null
     now,
     id,
   );
-  return findById(id);
+  return await findById(id);
 }
 
-function updateStatus(id, { ip = null, battery = null, grants = null, network = null }) {
+async function updateStatus(id, { ip = null, battery = null, grants = null, network = null }) {
   const now = Date.now();
-  getDb()
+  await getDb()
     .prepare(
       `UPDATE devices
        SET ip = COALESCE(?, ip),
@@ -179,35 +179,35 @@ function updateStatus(id, { ip = null, battery = null, grants = null, network = 
       now,
       id,
     );
-  return findById(id);
+  return await findById(id);
 }
 
-function updateSystem(id, system) {
-  getDb()
+async function updateSystem(id, system) {
+  await getDb()
     .prepare('UPDATE devices SET system_json = ?, last_seen_at = ? WHERE id = ?')
     .run(JSON.stringify(system), Date.now(), id);
 }
 
-function setOnline(id, isOnline) {
-  getDb()
+async function setOnline(id, isOnline) {
+  await getDb()
     .prepare('UPDATE devices SET is_online = ?, last_seen_at = ? WHERE id = ?')
     .run(isOnline ? 1 : 0, Date.now(), id);
 }
 
-function updateDeviceAdmin(id, { alias, adminId }) {
+async function updateDeviceAdmin(id, { alias, adminId }) {
   const db = getDb();
   if (alias !== undefined && adminId !== undefined) {
-    db.prepare('UPDATE devices SET alias = ?, admin_id = ? WHERE id = ?').run(alias, adminId, id);
+    await db.prepare('UPDATE devices SET alias = ?, admin_id = ? WHERE id = ?').run(alias, adminId, id);
   } else if (alias !== undefined) {
-    db.prepare('UPDATE devices SET alias = ? WHERE id = ?').run(alias, id);
+    await db.prepare('UPDATE devices SET alias = ? WHERE id = ?').run(alias, id);
   } else if (adminId !== undefined) {
-    db.prepare('UPDATE devices SET admin_id = ? WHERE id = ?').run(adminId, id);
+    await db.prepare('UPDATE devices SET admin_id = ? WHERE id = ?').run(adminId, id);
   }
-  return findById(id);
+  return await findById(id);
 }
 
-function removeDevice(id) {
-  const info = getDb().prepare('DELETE FROM devices WHERE id = ?').run(id);
+async function removeDevice(id) {
+  const info = await getDb().prepare('DELETE FROM devices WHERE id = ?').run(id);
   return info.changes > 0;
 }
 

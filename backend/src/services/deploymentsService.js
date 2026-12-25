@@ -52,13 +52,13 @@ async function dispatchTarget(targetRaw, deploymentRaw, actor, baseUrl) {
 async function dispatchTargetInner(targetRaw, deploymentRaw, actor, baseUrl) {
   const targetId = targetRaw.id;
   try {
-    const device = devicesRepo.findById(targetRaw.device_id);
+    const device = await devicesRepo.findById(targetRaw.device_id);
     if (!device) throw httpError(404, 'device not found');
 
     const isInstall = deploymentRaw.action !== 'uninstall';
     let args;
     if (isInstall) {
-      const version = appsRepo.findVersionById(deploymentRaw.app_version_id);
+      const version = await appsRepo.findVersionById(deploymentRaw.app_version_id);
       if (!version) throw httpError(404, 'application version not found');
       const downloadToken = signJwt(
         { sub: targetRaw.device_id, scope: 'app_download', versionId: version.id },
@@ -79,7 +79,7 @@ async function dispatchTargetInner(targetRaw, deploymentRaw, actor, baseUrl) {
       args = { packageName: deploymentRaw.package_name };
     }
 
-    deploymentsRepo.updateTargetProgress(targetId, { status: 'pending', message: 'Dispatching…', progress: 0 });
+    await deploymentsRepo.updateTargetProgress(targetId, { status: 'pending', message: 'Dispatching…', progress: 0 });
     await sendRawCommand({
       deviceId: targetRaw.device_id,
       actor,
@@ -87,16 +87,16 @@ async function dispatchTargetInner(targetRaw, deploymentRaw, actor, baseUrl) {
       args,
       timeoutMs: isInstall ? 600000 : 300000,
       deploymentTargetId: targetId,
-      onCommandSent: (commandId) => deploymentsRepo.markDispatchStarted(targetId, commandId),
+      onCommandSent: (commandId) => { deploymentsRepo.markDispatchStarted(targetId, commandId).catch(() => {}); },
     });
     // Completion is recorded by the dispatcher side-effect (handleDeviceResult)
     // before the command promise resolves.
   } catch (err) {
-    const fresh = deploymentsRepo.findTargetRaw(targetId);
+    const fresh = await deploymentsRepo.findTargetRaw(targetId);
     const terminal = ['installed', 'uninstalled', 'failed', 'cancelled'].includes(fresh?.status);
     if (fresh && !terminal) {
-      deploymentsRepo.finishTarget(targetId, 'failed', '', err.message || 'dispatch failed');
-      deploymentsRepo.refreshDeploymentStatus(deploymentRaw.id);
+      await deploymentsRepo.finishTarget(targetId, 'failed', '', err.message || 'dispatch failed');
+      await deploymentsRepo.refreshDeploymentStatus(deploymentRaw.id);
     }
   }
 }
@@ -117,18 +117,18 @@ async function createDeployment({ actor, body, baseUrl }) {
   if (action !== 'uninstall') {
     const versionId = body.appVersionId || body.versionId;
     if (!versionId) throw httpError(400, 'appVersionId is required for install/update deployments');
-    version = appsRepo.findVersionById(versionId);
+    version = await appsRepo.findVersionById(versionId);
     if (!version) throw httpError(404, 'application version not found');
-    app = appsRepo.findAppById(version.appId);
+    app = await appsRepo.findAppById(version.appId);
     if (!app) throw httpError(404, 'application not found');
-    if (!appsRepo.canUserSeeApp(actor, app)) {
+    if (!await appsRepo.canUserSeeApp(actor, app)) {
       throw httpError(403, 'application is not available to your account');
     }
     packageName = app.package_name;
   } else if (body.appId) {
-    app = appsRepo.findAppById(body.appId);
+    app = await appsRepo.findAppById(body.appId);
     if (!app) throw httpError(404, 'application not found');
-    if (!appsRepo.canUserSeeApp(actor, app)) {
+    if (!await appsRepo.canUserSeeApp(actor, app)) {
       throw httpError(403, 'application is not available to your account');
     }
     packageName = app.package_name;
@@ -147,7 +147,7 @@ async function createDeployment({ actor, body, baseUrl }) {
   if (deviceIds.length > 500) throw httpError(400, 'deviceIds is limited to 500 devices per deployment');
 
   for (const deviceId of deviceIds) {
-    const device = devicesRepo.findById(deviceId);
+    const device = await devicesRepo.findById(deviceId);
     if (!device) throw httpError(404, `device not found: ${deviceId}`);
     if (!canAccessDevice(actor, device)) throw httpError(403, `device not accessible: ${deviceId}`);
   }
@@ -165,7 +165,7 @@ async function createDeployment({ actor, body, baseUrl }) {
     // Past/now timestamps fall through to immediate dispatch.
   }
 
-  const deployment = deploymentsRepo.createDeployment({
+  const deployment = await deploymentsRepo.createDeployment({
     appId: app?.id || null,
     appVersionId: version?.id || null,
     packageName,
@@ -174,44 +174,44 @@ async function createDeployment({ actor, body, baseUrl }) {
     scheduledAt,
     baseUrl: baseUrl || null,
   });
-  const targets = deploymentsRepo.createTargets(deployment.id, deviceIds);
+  const targets = await deploymentsRepo.createTargets(deployment.id, deviceIds);
   if (!scheduledAt) {
     for (const target of targets) {
       fireTarget(target, deployment, actor, baseUrl);
     }
   }
-  return deploymentsRepo.getDeployment(deployment.id);
+  return await deploymentsRepo.getDeployment(deployment.id);
 }
 
-function getDeploymentForUser(actor, id) {
-  const raw = deploymentsRepo.findDeploymentRaw(id);
+async function getDeploymentForUser(actor, id) {
+  const raw = await deploymentsRepo.findDeploymentRaw(id);
   if (!raw) throw httpError(404, 'deployment not found');
   assertDeploymentAccess(actor, raw);
-  return deploymentsRepo.getDeployment(id);
+  return await deploymentsRepo.getDeployment(id);
 }
 
-function listDeploymentsForUser(user) {
-  return deploymentsRepo.listDeploymentsForUser(user);
+async function listDeploymentsForUser(user) {
+  return await deploymentsRepo.listDeploymentsForUser(user);
 }
 
-function cancelDeployment(actor, id) {
-  const raw = deploymentsRepo.findDeploymentRaw(id);
+async function cancelDeployment(actor, id) {
+  const raw = await deploymentsRepo.findDeploymentRaw(id);
   if (!raw) throw httpError(404, 'deployment not found');
   assertDeploymentAccess(actor, raw);
-  deploymentsRepo.cancelPendingTargets(id);
-  return deploymentsRepo.refreshDeploymentStatus(id);
+  await deploymentsRepo.cancelPendingTargets(id);
+  return await deploymentsRepo.refreshDeploymentStatus(id);
 }
 
 async function retryFailed(actor, id, baseUrl) {
-  const raw = deploymentsRepo.findDeploymentRaw(id);
+  const raw = await deploymentsRepo.findDeploymentRaw(id);
   if (!raw) throw httpError(404, 'deployment not found');
   assertDeploymentAccess(actor, raw);
-  const failed = deploymentsRepo.listTargetRows(id).filter((t) => t.status === 'failed');
+  const failed = (await deploymentsRepo.listTargetRows(id)).filter((t) => t.status === 'failed');
   for (const target of failed) {
-    deploymentsRepo.resetTargetForRetry(target.id);
-    fireTarget(deploymentsRepo.findTargetRaw(target.id), raw, actor, baseUrl);
+    await deploymentsRepo.resetTargetForRetry(target.id);
+    fireTarget(await deploymentsRepo.findTargetRaw(target.id), raw, actor, baseUrl);
   }
-  return deploymentsRepo.refreshDeploymentStatus(id);
+  return await deploymentsRepo.refreshDeploymentStatus(id);
 }
 
 // ── Scheduler: due scheduled deployments + orphan blob sweep ────────────
@@ -220,17 +220,17 @@ let sweepRunning = false;
 
 async function runSchedulerTick() {
   try {
-    const expired = deploymentsRepo.expireStaleTargets(Date.now() - 20 * 60 * 1000);
+    const expired = await deploymentsRepo.expireStaleTargets(Date.now() - 20 * 60 * 1000);
     if (expired > 0) console.log(`[deployments] expired ${expired} stale active target(s)`);
-    const due = deploymentsRepo.claimDueDeployments(Date.now());
+    const due = await deploymentsRepo.claimDueDeployments(Date.now());
     for (const dep of due) {
-      const actor = dep.created_by ? usersRepo.findById(dep.created_by) : null;
-      const targets = deploymentsRepo.listTargetRows(dep.id).filter((t) => t.status === 'pending');
+      const actor = dep.created_by ? await usersRepo.findById(dep.created_by) : null;
+      const targets = (await deploymentsRepo.listTargetRows(dep.id)).filter((t) => t.status === 'pending');
       if (!actor) {
         for (const t of targets) {
-          deploymentsRepo.finishTarget(t.id, 'failed', '', 'Deployment creator account no longer exists');
+          await deploymentsRepo.finishTarget(t.id, 'failed', '', 'Deployment creator account no longer exists');
         }
-        deploymentsRepo.refreshDeploymentStatus(dep.id);
+        await deploymentsRepo.refreshDeploymentStatus(dep.id);
         continue;
       }
       for (const t of targets) {
@@ -244,7 +244,7 @@ async function runSchedulerTick() {
   if (!sweepRunning) {
     sweepRunning = true;
     try {
-      const removed = apkService.cleanupOrphanBlobs(appsRepo.listVersionShas());
+      const removed = apkService.cleanupOrphanBlobs(await appsRepo.listVersionShas());
       if (removed > 0) console.log(`[deployments] cleaned up ${removed} orphan APK blob(s)`);
     } catch (err) {
       console.error('[deployments] orphan cleanup failed:', err.message);
