@@ -47,6 +47,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         { href: '/console/enroll', label: 'Enrollment', icon: '＋' },
         { href: '/console/policies', label: 'Policies & Compliance', icon: '⛨' },
         { href: '/console/apps', label: 'Apps', icon: '▦' },
+        { href: '/console/deployments', label: 'Deployments', icon: '⤓' },
         { href: '/console/content', label: 'Content & Files', icon: '▥' },
       ],
     },
@@ -56,6 +57,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         { href: '/console/location', label: 'Location', icon: '◎' },
         { href: '/console/reports', label: 'Reports', icon: '☰' },
         { href: '/console/audit', label: 'Audit Log', icon: '≣' },
+        { href: '/console/apk-hangar', label: 'APK Hangar', icon: '✈' },
       ],
     },
     {

@@ -1048,6 +1048,12 @@ object DeviceOperations {
 
     try {
       onStatus("verifying", "Verifying APK integrity", 100, packageName)
+      val archiveInfo = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+        ?: throw IllegalStateException("Downloaded file is not a parseable APK package")
+      if (archiveInfo.packageName != packageName) {
+        throw IllegalStateException("APK package mismatch: expected $packageName, got ${archiveInfo.packageName}")
+      }
+      onStatus("installing", "Verified ${archiveInfo.packageName} ${archiveInfo.versionName ?: ""}".trim(), null, packageName)
       val installer = context.packageManager.packageInstaller
       val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1065,6 +1071,11 @@ object DeviceOperations {
         override fun onReceive(rctx: Context, intent: Intent) {
           val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
           val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
+          if (status != PackageInstaller.STATUS_SUCCESS && status != PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            val extrasDump = intent.extras?.keySet()?.joinToString(", ") { k -> "$k=${intent.extras?.get(k)}" } ?: ""
+            android.util.Log.w("PhoneLinkBg", "install callback status=$status message=$message extras=$extrasDump")
+            callbackMessage = listOf(message, extrasDump).filter { it.isNotEmpty() }.joinToString(" | ")
+          }
           if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             onStatus("awaiting_user_confirmation", "Waiting for user confirmation", null, packageName)
             @Suppress("DEPRECATION")
@@ -1085,7 +1096,7 @@ object DeviceOperations {
             }
           } else {
             callbackStatus = status
-            callbackMessage = message
+            callbackMessage = message.ifEmpty { callbackMessage }
             latch.countDown()
           }
         }
@@ -1109,9 +1120,12 @@ object DeviceOperations {
         }
         onStatus("installing", "Installing APK", null, packageName)
         val callbackIntent = Intent(action).setPackage(context.packageName)
+        // MUST be mutable: PackageInstaller fills status extras into the
+        // callback intent; an immutable PendingIntent fails the commit
+        // with a generic STATUS_FAILURE and an empty message.
         val pending = PendingIntent.getBroadcast(
           context, sessionId, callbackIntent,
-          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
         )
         session.commit(pending.intentSender)
       } catch (e: Exception) {
@@ -1183,7 +1197,7 @@ object DeviceOperations {
         @Suppress("DEPRECATION")
         val uninstallPending = PendingIntent.getBroadcast(
           context, packageName.hashCode(), Intent(action).setPackage(context.packageName),
-          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
         )
         installer.uninstall(packageName, uninstallPending.intentSender)
         val done = latch.await(3, TimeUnit.MINUTES)
