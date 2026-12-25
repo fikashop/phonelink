@@ -72,6 +72,16 @@ const opts = {
   email: process.env.PHONELINK_EMAIL || '',
   password: process.env.PHONELINK_PASSWORD || '',
   deviceId: process.env.PHONELINK_DEVICE_ID || '',
+  push: {
+    name: '',
+    packageName: '',
+    versionName: '',
+    versionCode: '',
+    minSdk: '',
+    notes: '',
+    target: 'owner',
+    shareWith: '',
+  },
 };
 const commandArgs = [];
 let explicitHost = null;
@@ -90,6 +100,23 @@ for (let i = 0; i < argv.length; i += 1) {
   else if (a === '--device' || a === '-d') opts.deviceId = argv[++i] ?? opts.deviceId;
   else if (a === '--tls') opts.tls = true;
   else if (a === '--json') opts.json = true;
+  else if (a.startsWith('--name=')) opts.push.name = a.slice('--name='.length);
+  else if (a === '--name') opts.push.name = argv[++i] ?? opts.push.name;
+  else if (a.startsWith('--package=')) opts.push.packageName = a.slice('--package='.length);
+  else if (a === '--package') opts.push.packageName = argv[++i] ?? opts.push.packageName;
+  else if (a.startsWith('--version-name=')) opts.push.versionName = a.slice('--version-name='.length);
+  else if (a === '--version-name') opts.push.versionName = argv[++i] ?? opts.push.versionName;
+  else if (a.startsWith('--version-code=')) opts.push.versionCode = a.slice('--version-code='.length);
+  else if (a === '--version-code') opts.push.versionCode = argv[++i] ?? opts.push.versionCode;
+  else if (a.startsWith('--min-sdk=')) opts.push.minSdk = a.slice('--min-sdk='.length);
+  else if (a === '--min-sdk') opts.push.minSdk = argv[++i] ?? opts.push.minSdk;
+  else if (a.startsWith('--notes=')) opts.push.notes = a.slice('--notes='.length);
+  else if (a === '--notes' || a === '--release-notes') opts.push.notes = argv[++i] ?? opts.push.notes;
+  else if (a.startsWith('--target=')) opts.push.target = a.slice('--target='.length);
+  else if (a === '--target' || a === '--visibility') opts.push.target = argv[++i] ?? opts.push.target;
+  else if (a.startsWith('--visibility=')) opts.push.target = a.slice('--visibility='.length);
+  else if (a.startsWith('--share-with=')) opts.push.shareWith = a.slice('--share-with='.length);
+  else if (a === '--share-with') opts.push.shareWith = argv[++i] ?? opts.push.shareWith;
   else if (a === '--help' || a === '-h') {
     printHelp();
     process.exit(0);
@@ -193,6 +220,69 @@ function httpRequest(method, pathname, body = null, token = opts.token) {
     req.on('error', reject);
     if (payload) req.write(payload);
     req.end();
+  });
+}
+
+function httpUpload(pathname, filePath, params = {}) {
+  return new Promise((resolve, reject) => {
+    const mod = opts.tls ? https : http;
+    let stat;
+    try {
+      stat = fs.statSync(filePath);
+    } catch {
+      reject(new Error(`file not found: ${filePath}`));
+      return;
+    }
+    if (!stat.isFile()) {
+      reject(new Error(`not a file: ${filePath}`));
+      return;
+    }
+    const qs = new URLSearchParams(
+      Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')),
+    ).toString();
+    const headers = { 'Content-Type': 'application/octet-stream', 'Content-Length': stat.size };
+    if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+
+    const req = mod.request(
+      { host: opts.host, port: opts.port, path: `${pathname}${qs ? `?${qs}` : ''}`, method: 'POST', headers },
+      (res) => {
+        let data = '';
+        res.on('data', (c) => (data += c));
+        res.on('end', () => {
+          if (!opts.json) process.stderr.write('\n');
+          let parsed = {};
+          try {
+            parsed = data ? JSON.parse(data) : {};
+          } catch {
+            parsed = { raw: data };
+          }
+          if (res.statusCode >= 400) {
+            const err = new Error(parsed.error || `HTTP ${res.statusCode}`);
+            err.statusCode = res.statusCode;
+            reject(err);
+          } else {
+            resolve(parsed);
+          }
+        });
+      },
+    );
+    req.on('error', reject);
+
+    const stream = fs.createReadStream(filePath);
+    let sent = 0;
+    let lastPct = -1;
+    stream.on('data', (chunk) => {
+      sent += chunk.length;
+      if (!opts.json && stat.size > 0) {
+        const pct = Math.floor((sent / stat.size) * 100);
+        if (pct !== lastPct && pct % 5 === 0) {
+          lastPct = pct;
+          process.stderr.write(`\rpushing ${path.basename(filePath)}… ${pct}%`);
+        }
+      }
+    });
+    stream.on('error', reject);
+    stream.pipe(req);
   });
 }
 
@@ -515,7 +605,7 @@ const handlers = {
     if (!email || !password) throw new Error('usage: login <email> <password>');
     const res = await httpRequest('POST', '/api/auth/login', { email, password }, '');
     opts.token = res.token;
-    saveSession({ token: res.token, email: res.user.email, host: opts.host, port: opts.port, tls: opts.tls });
+    saveSession({ token: res.token, email: res.user.email, role: res.user.role, host: opts.host, port: opts.port, tls: opts.tls });
     ok(`logged in as ${res.user.email} (${res.user.role})`);
   },
 
@@ -1155,6 +1245,81 @@ const handlers = {
     ok(`opened ${url}`);
   },
 
+  async push(args) {
+    const file = args[0];
+    if (!file) {
+      throw new Error('usage: push <file.apk> [--name N] [--package P] [--version-name V] [--version-code N] [--min-sdk N] [--notes T] [--target owner|platform|shared] [--share-with <emails|ids>]');
+    }
+    const filePath = path.resolve(file);
+    let stat;
+    try {
+      stat = fs.statSync(filePath);
+    } catch {
+      throw new Error(`file not found: ${file}`);
+    }
+    if (!stat.isFile()) throw new Error(`not a file: ${file}`);
+    if (!opts.token) throw new Error('not logged in — run "phonelink login <email> <password>" first');
+
+    let me = {};
+    try {
+      me = await httpRequest('GET', '/api/auth/me');
+    } catch (e) {
+      if (e.statusCode === 401) throw new Error('session expired — run "phonelink login <email> <password>" again');
+      throw e;
+    }
+    const isTopAdmin = me.role === 'top_admin';
+    const target = String(opts.push.target || 'owner').toLowerCase();
+    if (!['owner', 'platform', 'shared'].includes(target)) {
+      throw new Error(`--target must be owner, platform or shared (got "${target}")`);
+    }
+    if (target !== 'owner' && !isTopAdmin) {
+      throw new Error('only the Top Admin can publish platform-wide or to selected administrators (--target platform|shared)');
+    }
+
+    let shareUserIds = '';
+    if (target === 'shared') {
+      const wanted = opts.push.shareWith.split(',').map((s) => s.trim()).filter(Boolean);
+      if (!wanted.length) throw new Error('--target shared requires --share-with <email|userId,...>');
+      const { users } = await httpRequest('GET', '/api/top-admin/users');
+      const byEmail = new Map((users || []).map((u) => [String(u.email).toLowerCase(), u.id]));
+      const ids = new Set((users || []).map((u) => u.id));
+      const resolved = [];
+      const unknown = [];
+      for (const w of wanted) {
+        if (ids.has(w)) resolved.push(w);
+        else if (byEmail.has(w.toLowerCase())) resolved.push(byEmail.get(w.toLowerCase()));
+        else unknown.push(w);
+      }
+      if (unknown.length) throw new Error(`unknown administrator(s): ${unknown.join(', ')}`);
+      shareUserIds = [...new Set(resolved)].join(',');
+    }
+
+    const params = {
+      name: opts.push.name || undefined,
+      packageName: opts.push.packageName || undefined,
+      versionName: opts.push.versionName || undefined,
+      versionCode: opts.push.versionCode || undefined,
+      minSdk: opts.push.minSdk || undefined,
+      releaseNotes: opts.push.notes || undefined,
+      visibility: target !== 'owner' ? target : undefined,
+      userIds: shareUserIds || undefined,
+    };
+    if (!opts.json) {
+      console.log(`pushing ${path.basename(filePath)} (${formatSize(stat.size)}) to ${opts.host}:${opts.port} as ${me.email || 'signed-in user'}…`);
+    }
+    let res;
+    try {
+      res = await httpUpload('/api/apps/upload', filePath, params);
+    } catch (e) {
+      if (e.statusCode === 401) throw new Error('session expired — run "phonelink login <email> <password>" again');
+      if (e.statusCode === 409) throw new Error(`${e.message} — bump the version code and retry`);
+      throw e;
+    }
+    const app = res.app || {};
+    const version = res.version || {};
+    ok(`pushed ${app.name || 'application'} (${app.packageName || ''}) ${version.versionName || ''} (${version.versionCode ?? ''}) — sha256 ${String(version.sha256 || '').slice(0, 12)}…, target: ${app.visibility || 'owner'}`);
+  },
+
   async 'open-app'(args) {
     const packageName = args[0];
     if (!packageName) throw new Error('usage: open-app <packageName>  (requires PhoneLink agent 2.2.1+)');
@@ -1404,6 +1569,7 @@ function printHelp() {
     policy <status|accessibility [on|off]|restrictions [on|off]|provision|audit|complexity <none|low|medium|high>|min-length <1-16>|unenroll <token>>   (alias: dpc)
     accessibility [status|on|off]
     wake, ring, stop, vibrate, vibrate-stop, mute, unmute, volume <0-100>, vol+ [steps], vol- [steps], clip [text], toast <msg>, open <url>, open-app <packageName> (agent 2.2.1+)
+    push <file.apk> [--name N] [--package P] [--version-name V] [--version-code N] [--min-sdk N] [--notes T] [--target owner|platform|shared] [--share-with <emails|ids>]   upload APK to your app library
     storage-grant
     screen <open|start|stop|status|screenshot|resolution|fps|quality>
     tap <x> <y>, swipe <x1> <y1> <x2> <y2>, scroll <x> <y> [up|down|left|right], type <text>, search <text>, key <name|code>

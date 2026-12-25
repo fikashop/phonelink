@@ -1100,6 +1100,22 @@ async function main() {
     r = await cli(['--device', claim1.body.device.id, 'open-app', 'com.example.capture']);
     check('cli open-app opens package on device', r.status === 0 && /opened com\.example\.capture/.test(r.stdout), r.stderr);
 
+    const pushPath = `/tmp/phonelink-push-${process.pid}.apk`;
+    fs.writeFileSync(pushPath, fakeApk);
+    r = await cli(['push', pushPath, '--package', 'com.example.clipush', '--version-name', '9.9', '--version-code', '99', '--name', 'CLI Push App']);
+    check('cli push uploads APK to library', r.status === 0 && /pushed CLI Push App/.test(r.stdout), `${r.stdout} ${r.stderr}`);
+    r = await cli(['push', pushPath, '--package', 'com.example.clipush', '--version-name', '9.9', '--version-code', '99']);
+    check('cli push duplicate version fails cleanly', r.status !== 0 && /already exists/.test(r.stderr), `${r.stdout} ${r.stderr}`);
+    r = await cli(['push', pushPath, '--package', 'com.example.clipush', '--version-name', '9.10', '--version-code', '100', '--target', 'platform']);
+    check('cli push --target platform publishes platform-wide', r.status === 0 && /target: platform/.test(r.stdout), `${r.stdout} ${r.stderr}`);
+    const admin1Relogin = await api('POST', '/api/auth/login', { email: 'admin1@example.com', password: 'Admin1New123!' });
+    const cliPushLib = await api('GET', '/api/apps', null, admin1Relogin.body?.token);
+    check('cli-pushed platform app visible to other admins', (cliPushLib.body?.apps || []).some(
+      (a) => a.packageName === 'com.example.clipush' && a.visibility === 'platform'));
+    r = await cli(['push', pushPath, '--package', 'com.example.clipush2', '--version-code', '1', '--target', 'bogus']);
+    check('cli push rejects invalid --target', r.status !== 0 && /--target must be/.test(r.stderr), `${r.stdout} ${r.stderr}`);
+    fs.rmSync(pushPath, { force: true });
+
     r = await cli(['--device', claim1.body.device.id, 'unlock', '1234']);
     check('cli unlock enters the lock PIN', r.status === 0 && /screen unlocked/.test(r.stdout), r.stderr);
 
