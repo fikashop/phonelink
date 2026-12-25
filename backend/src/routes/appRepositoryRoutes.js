@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { sendJson, requireJwt, requireTopAdmin, resolveUserFromToken, extractBearer, canAccessDevice } = require('../auth/middleware');
-const { hashToken } = require('../auth/jwt');
+const { hashToken, verifyJwt } = require('../auth/jwt');
 const env = require('../config/env');
 const appsRepo = require('../db/repositories/appsRepo');
 const deviceAppsRepo = require('../db/repositories/deviceAppsRepo');
@@ -175,6 +175,14 @@ function authorizeDownload(req) {
   return Boolean(devicesRepo.findByTokenHash(hashToken(token)));
 }
 
+function authorizeScopedDownload(req, versionId) {
+  const token = new URL(req.url, 'http://localhost').searchParams.get('token') || '';
+  if (!token) return false;
+  const claims = verifyJwt(token);
+  if (!claims || claims.scope !== 'app_download' || claims.versionId !== versionId) return false;
+  return Boolean(devicesRepo.findById(claims.sub));
+}
+
 function streamVersion(req, res, version) {
   const filePath = path.join(env.APK_DIR, 'apps', `${version.sha256}.apk`);
   let stat;
@@ -279,7 +287,7 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
 
   const downloadMatch = urlPath.match(/^\/api\/app-versions\/([^/]+)\/download$/);
   if (req.method === 'GET' && downloadMatch) {
-    if (!authorizeDownload(req)) {
+    if (!authorizeScopedDownload(req, decodeURIComponent(downloadMatch[1])) && !authorizeDownload(req)) {
       sendJson(res, 401, { error: 'authentication required' });
       return true;
     }

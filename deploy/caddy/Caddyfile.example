@@ -36,10 +36,8 @@ phonelink.fikashop.app {
 
     encode gzip zstd
 
-    # ---- API entry page (exact /api only; /api/* stays on the relay) ----
-    handle /api {
-        reverse_proxy 127.0.0.1:4173
-    }
+    # NOTE: bare /api intentionally falls through to Next.js (404 there);
+    # the former API-entry page was removed. Backend API lives under /api/* below.
 
     # ---- HTTP API (proxied to the Node relay on 127.0.0.1:7842) ----
     handle /api/* {
@@ -53,7 +51,8 @@ phonelink.fikashop.app {
         }
     }
 
-    # ---- Device Owner provisioning APK download ----
+    # ---- Device Owner provisioning APK download (backend handler disabled
+    # ---- until provisioning revives; requests 404 until then) ----
     handle /download/* {
         reverse_proxy 127.0.0.1:7842 {
             transport http {

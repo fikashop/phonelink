@@ -65,6 +65,8 @@ function connectWs(pathname) {
   });
 }
 
+let lastAppInstallUrl = '';
+
 function attachFakePhone(ws, name) {
   ws.send(JSON.stringify({
     t: 'hello',
@@ -160,6 +162,7 @@ function attachFakePhone(ws, name) {
         break;
       case 'app_install': {
         const installPkg = msg.args?.packageName || '';
+        lastAppInstallUrl = msg.args?.url || '';
         ws.send(JSON.stringify({ t: 'app_status', id: msg.id, cmd: msg.cmd, status: 'downloading', progress: 50, packageName: installPkg }));
         ws.send(JSON.stringify({ t: 'app_status', id: msg.id, cmd: msg.cmd, status: 'installing', packageName: installPkg }));
         reply(true, { result: 'installed', packageName: installPkg, versionCode: msg.args?.versionCode || 0 });
@@ -998,6 +1001,25 @@ async function main() {
       if (recoveredStatus === 'failed') break;
     }
     check('stale active targets expire after restart gap', stuckDep.status === 201 && recoveredStatus === 'failed');
+
+    // 10i. Scoped download tokens + session revocation on password change
+    const scopedUrl = new URL(lastAppInstallUrl);
+    const scopedToken = scopedUrl.searchParams.get('token') || '';
+    check('deployment issued a scoped download token', Boolean(scopedToken));
+    const scopedDownload = await rawDownload(`${scopedUrl.pathname}?token=${encodeURIComponent(scopedToken)}`, '');
+    check('scoped download token authorizes without a session', scopedDownload.status === 200
+      && scopedDownload.body.equals(fakeApk));
+    const v8Upload = await uploadApk(topToken, { packageName: 'com.example.capture', versionName: '1.3.0', versionCode: '8', minSdk: '26', name: 'Capture App' }, duplicatePayload);
+    const crossVersion = await rawDownload(`/api/app-versions/${encodeURIComponent(v8Upload.body?.version?.id || '')}/download?token=${encodeURIComponent(scopedToken)}`, '');
+    check('scoped token is bound to its version', v8Upload.status === 201 && crossVersion.status === 401);
+    const relogin = await api('POST', '/api/auth/login', { email: 'admin1@example.com', password: 'Password123' });
+    const preChangeToken = relogin.body?.token;
+    const meBefore = await api('GET', '/api/auth/me', null, preChangeToken);
+    const changePw = await api('POST', '/api/auth/change-password', { currentPassword: 'Password123', newPassword: 'Admin1New123!' }, preChangeToken);
+    const meAfter = await api('GET', '/api/auth/me', null, preChangeToken);
+    const reloginNew = await api('POST', '/api/auth/login', { email: 'admin1@example.com', password: 'Admin1New123!' });
+    check('password change revokes prior sessions', meBefore.status === 200 && changePw.status === 200
+      && meAfter.status === 401 && reloginNew.status === 200);
 
     // 11. CLI tests
     const cli = (args) => new Promise((resolve) => {

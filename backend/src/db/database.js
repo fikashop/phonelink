@@ -242,6 +242,11 @@ function getDb() {
   if (!deploymentColumns.some((column) => column.name === 'base_url')) {
     db.exec('ALTER TABLE deployments ADD COLUMN base_url TEXT');
   }
+  const userColumns = db.prepare('PRAGMA table_info(users)').all();
+  if (!userColumns.some((column) => column.name === 'tokens_valid_after')) {
+    db.exec('ALTER TABLE users ADD COLUMN tokens_valid_after INTEGER');
+  }
+  db.exec('PRAGMA foreign_keys = ON');
   // Reset transient online flags on startup; live sockets mark devices online as they connect.
   db.exec('UPDATE devices SET is_online = 0');
   dbInstance = db;

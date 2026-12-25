@@ -45,11 +45,7 @@ export default function MarketingFooter() {
 
         <nav className="mkt-footer-col" aria-label="Company">
           <h3>Company</h3>
-          <Link href="/company/about">About</Link>
-          <Link href="/company/contact">Contact</Link>
           <Link href="/request-demo">Book a walkthrough</Link>
-          <Link href="/privacy">Privacy Policy</Link>
-          <Link href="/terms">Terms of Service</Link>
           <Link href="/console">Login</Link>
         </nav>
       </div>
@@ -57,8 +53,6 @@ export default function MarketingFooter() {
       <div className="mkt-wrap mkt-footer-bottom">
         <span>© {year} PhoneLink. All rights reserved.</span>
         <span className="mkt-footer-bottom-links">
-          <Link href="/privacy">Privacy</Link>
-          <Link href="/terms">Terms</Link>
           <Link href="/console">Console login</Link>
         </span>
       </div>

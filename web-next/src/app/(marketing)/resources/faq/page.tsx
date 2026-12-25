@@ -30,7 +30,7 @@ export default function FaqPage() {
           ))}
           <p className="mkt-section-footnote">
             Still have a question?{' '}
-            <Link href="/company/contact" className="mkt-text-link">Contact us <PortalIcon name="arrow-right" /></Link>
+            <Link href="/request-demo" className="mkt-text-link">Book a walkthrough <PortalIcon name="arrow-right" /></Link>
           </p>
         </div>
       </section>

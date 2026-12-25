@@ -509,11 +509,7 @@ export const MARKETING_ROUTES: string[] = [
   '/resources',
   '/resources/guides',
   '/resources/faq',
-  '/company/about',
-  '/company/contact',
   '/request-demo',
-  '/privacy',
-  '/terms',
 ];
 
 export interface GuideCard {

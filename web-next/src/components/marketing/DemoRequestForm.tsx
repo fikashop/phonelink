@@ -193,10 +193,7 @@ export default function DemoRequestForm() {
           type="checkbox" checked={consent} required
           onChange={(e) => setConsent(e.target.checked)}
         />
-        <span>
-          I agree to be contacted about PhoneLink and have read the{' '}
-          <Link href="/privacy">Privacy Policy</Link>.
-        </span>
+        <span>I agree to be contacted about PhoneLink.</span>
       </label>
 
       {status === 'error' && error ? (

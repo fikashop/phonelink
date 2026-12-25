@@ -7,6 +7,7 @@ const usersRepo = require('../db/repositories/usersRepo');
 const apkService = require('./apkService');
 const { sendRawCommand } = require('./commandDispatcher');
 const { canAccessDevice } = require('../auth/middleware');
+const { signJwt } = require('../auth/jwt');
 
 function httpError(statusCode, message) {
   return Object.assign(new Error(message), { statusCode });
@@ -18,7 +19,37 @@ function assertDeploymentAccess(user, deploymentRaw) {
   }
 }
 
+const MAX_CONCURRENT_DISPATCHES = 5;
+let activeDispatches = 0;
+const dispatchWaiters = [];
+
+function acquireDispatchSlot() {
+  return new Promise((resolve) => {
+    if (activeDispatches < MAX_CONCURRENT_DISPATCHES) {
+      activeDispatches += 1;
+      resolve();
+    } else {
+      dispatchWaiters.push(() => { activeDispatches += 1; resolve(); });
+    }
+  });
+}
+
+function releaseDispatchSlot() {
+  activeDispatches = Math.max(0, activeDispatches - 1);
+  const next = dispatchWaiters.shift();
+  if (next) next();
+}
+
 async function dispatchTarget(targetRaw, deploymentRaw, actor, baseUrl) {
+  await acquireDispatchSlot();
+  try {
+    await dispatchTargetInner(targetRaw, deploymentRaw, actor, baseUrl);
+  } finally {
+    releaseDispatchSlot();
+  }
+}
+
+async function dispatchTargetInner(targetRaw, deploymentRaw, actor, baseUrl) {
   const targetId = targetRaw.id;
   try {
     const device = devicesRepo.findById(targetRaw.device_id);
@@ -29,10 +60,14 @@ async function dispatchTarget(targetRaw, deploymentRaw, actor, baseUrl) {
     if (isInstall) {
       const version = appsRepo.findVersionById(deploymentRaw.app_version_id);
       if (!version) throw httpError(404, 'application version not found');
+      const downloadToken = signJwt(
+        { sub: targetRaw.device_id, scope: 'app_download', versionId: version.id },
+        6 * 3600,
+      );
       args = {
         packageName: deploymentRaw.package_name,
         versionId: version.id,
-        url: `${baseUrl || deploymentRaw.base_url || ''}/api/app-versions/${version.id}/download`,
+        url: `${baseUrl || deploymentRaw.base_url || ''}/api/app-versions/${version.id}/download?token=${encodeURIComponent(downloadToken)}`,
         sha256: version.sha256,
         signerSha256: version.signerSha256 || '',
         versionCode: version.versionCode,

@@ -42,7 +42,8 @@ function updateLastLogin(id) {
 }
 
 function updatePassword(id, passwordHash) {
-  getDb().prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, id);
+  getDb().prepare('UPDATE users SET password_hash = ?, tokens_valid_after = ? WHERE id = ?')
+    .run(passwordHash, Date.now(), id);
 }
 
 function setActive(id, isActive) {
@@ -53,8 +54,9 @@ function setActive(id, isActive) {
 function promoteToTopAdmin(id, passwordHash) {
   const db = getDb();
   if (passwordHash) {
-    db.prepare(`UPDATE users SET role = 'top_admin', is_active = 1, password_hash = ? WHERE id = ?`).run(
+    db.prepare(`UPDATE users SET role = 'top_admin', is_active = 1, password_hash = ?, tokens_valid_after = ? WHERE id = ?`).run(
       passwordHash,
+      Date.now(),
       id,
     );
   } else {

@@ -57,6 +57,8 @@ function resolveUserFromToken(token) {
   if (!claims || !claims.sub) return null;
   const user = usersRepo.findById(claims.sub);
   if (!user || !user.is_active) return null;
+  // Tokens minted before the last password change are revoked.
+  if (user.tokens_valid_after && claims.iat && claims.iat * 1000 < user.tokens_valid_after) return null;
   return user;
 }
 
