@@ -184,6 +184,25 @@ Brings an installed app to the foreground via its launcher intent (direct
 launch — no browser or app chooser involved). Requires PhoneLink agent
 2.2.1+ on the device; older agents return `unknown command: open_app`.
 
+## Screen sharing
+
+```bash
+phonelink screen open               # start sharing + open the selected device's mirror page in your browser
+phonelink screen start              # start sharing without opening a browser window
+phonelink screen status             # is sharing running? stream stats
+phonelink screen screenshot ./shot.jpg   # save the latest frame to a local file
+phonelink screen resolution 1080    # set capture width in px
+phonelink screen fps 12             # set frames per second
+phonelink screen quality high       # low | medium | high (or 20-95)
+phonelink screen stop               # stop sharing
+```
+
+`screen open` uses the active device and opens
+`<relay>/console/devices/<device-id>/mirror`. When the relay and web console
+run on different ports (plain-HTTP LAN dev), pass `--web-port <port>` (or set
+`PHONELINK_WEB_PORT`) so the URL reaches the console. Screenshots can contain
+sensitive on-screen data — store saved shots accordingly.
+
 ## Logout
 
 ```bash

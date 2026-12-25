@@ -72,6 +72,7 @@ const opts = {
   email: process.env.PHONELINK_EMAIL || '',
   password: process.env.PHONELINK_PASSWORD || '',
   deviceId: process.env.PHONELINK_DEVICE_ID || '',
+  webPort: Number(process.env.PHONELINK_WEB_PORT) || 0,
   push: {
     name: '',
     packageName: '',
@@ -98,6 +99,8 @@ for (let i = 0; i < argv.length; i += 1) {
   else if (a === '--email') opts.email = argv[++i] ?? opts.email;
   else if (a === '--password') opts.password = argv[++i] ?? opts.password;
   else if (a === '--device' || a === '-d') opts.deviceId = argv[++i] ?? opts.deviceId;
+  else if (a.startsWith('--web-port=')) opts.webPort = Number(a.slice('--web-port='.length)) || opts.webPort;
+  else if (a === '--web-port') opts.webPort = Number(argv[++i]) || opts.webPort;
   else if (a === '--tls') opts.tls = true;
   else if (a === '--json') opts.json = true;
   else if (a.startsWith('--name=')) opts.push.name = a.slice('--name='.length);
@@ -1496,8 +1499,17 @@ const handlers = {
 const ALIASES = { quit: 'exit', ll: 'ls', dir: 'ls', clipboard: 'clip', curl: 'cat', 'find-phone': 'ring', find: 'ring', pair: 'claim', dpc: 'policy', access: 'accessibility', vib: 'vibrate', unfreeze: 'unlock-password', openapp: 'open-app' };
 
 function openScreenWindow() {
+  const deviceId = state.activeDeviceId;
+  if (!deviceId) {
+    console.log('select a device first: phonelink use <device-id>');
+    return;
+  }
   const proto = opts.tls ? 'https' : 'http';
-  const url = `${proto}://${opts.host}:${opts.port}/#screen`;
+  // Production serves web + API on one origin (443); plain-HTTP dev relays
+  // serve the console on 4173 while the relay itself is on 7842.
+  const webPort = opts.webPort || (opts.tls ? opts.port : (opts.port === DEFAULT_PORT ? 4173 : opts.port));
+  const url = `${proto}://${opts.host}:${webPort}/console/devices/${encodeURIComponent(deviceId)}/mirror`;
+  console.log(`opening screen mirror: ${url}`);
   const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
   const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
   try {
@@ -1550,6 +1562,7 @@ function printHelp() {
   Flags:
     --host <host>   relay host (or --host=<host>); overrides env/session
     --port <port> / -p   relay port (or --port=<port>); default ${DEFAULT_SECURE_PORT} (production host) / ${DEFAULT_PORT} (custom --host)
+    --web-port <port>   web console port for "screen open" (default: relay port over TLS, 4173 for plain-HTTP relays)
     --tls           use HTTPS/WSS (saved with the login session)
     --token <jwt>   auth token (overrides saved session)
     --email <e> / --password <p>   login credentials

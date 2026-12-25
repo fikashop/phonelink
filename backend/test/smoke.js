@@ -174,6 +174,9 @@ function attachFakePhone(ws, name) {
       case 'app_uninstall':
         reply(true, { result: 'uninstalled', packageName: msg.args?.packageName || '' });
         break;
+      case 'screen_start':
+        reply(true, { running: true, width: 720, fps: 8, quality: 70 });
+        break;
       case 'screen_status':
         reply(true, { running: true, width: 360, height: 640, screenWidth: 1080, screenHeight: 2400, fps: 8, quality: 70, accessibility: true });
         break;
@@ -1125,6 +1128,17 @@ async function main() {
     const shotPath = `/tmp/phonelink-shot-${process.pid}.jpg`;
     r = await cli(['--device', claim1.body.device.id, 'screen', 'screenshot', shotPath]);
     check('cli screen screenshot saves cached frame', r.status === 0 && fs.readFileSync(shotPath).equals(jpeg), r.stderr);
+
+    const stubBin = `/tmp/phonelink-stubbin-${process.pid}`;
+    fs.mkdirSync(stubBin, { recursive: true });
+    fs.writeFileSync(path.join(stubBin, 'xdg-open'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const prevPath = process.env.PATH;
+    process.env.PATH = `${stubBin}:${prevPath}`;
+    r = await cli(['--device', claim1.body.device.id, 'screen', 'open']);
+    process.env.PATH = prevPath;
+    check('cli screen open targets the device mirror page', r.status === 0
+      && r.stdout.includes(`/console/devices/${claim1.body.device.id}/mirror`), `${r.stdout} ${r.stderr}`);
+    fs.rmSync(stubBin, { recursive: true, force: true });
     fs.rmSync(shotPath, { force: true });
 
     // 12. No hardcoded host: session reuse, --host= form, env vars, flag precedence
