@@ -146,6 +146,44 @@ phonelink ring             # alias for vibrate
 phonelink stop             # alias for vibrate-stop
 ```
 
+## Publish an app (push)
+
+Point `push` at a local APK file and it uploads it to your PhoneLink App
+Library (streamed, with progress) — like `git push`, but for apps. The server
+reads package name, version, and minimum SDK from the APK when SDK tools are
+available; override any of them with flags when it cannot.
+
+```bash
+phonelink push ./app-release.apk
+phonelink push ~/Downloads/checkers.apk --notes "Friday build"
+
+# Top Admin only: wider publish targets (default is your own account only)
+phonelink push ./app.apk --target platform
+phonelink push ./app.apk --target shared --share-with wiz@example.com,other@example.com
+```
+
+- Default target is **your account only**: the app lands in your library,
+  invisible to other administrators.
+- `--target platform` makes it visible to every administrator on the server;
+  `--target shared` limits it to the listed accounts (emails or user IDs).
+  Both wider targets require the Top Admin role (enforced server-side too).
+- Re-pushing an existing versionCode for the same package fails with a
+  duplicate-version error — bump the version code and retry. Versions are
+  immutable: an uploaded APK can never be overwritten.
+- Afterwards, deploy it from the console (**Fleet → Deployments**) or `apps`
+  flows. Requires agent 2.2.1+ on devices for installations.
+
+## Open an app
+
+```bash
+phonelink open-app com.whatsapp
+phonelink open-app com.android.settings
+```
+
+Brings an installed app to the foreground via its launcher intent (direct
+launch — no browser or app chooser involved). Requires PhoneLink agent
+2.2.1+ on the device; older agents return `unknown command: open_app`.
+
 ## Logout
 
 ```bash
@@ -165,6 +203,12 @@ Logout clears the saved session. After logging out, every command requires authe
 | `--email <e>` / `--password <p>` | Login credentials |
 | `--device <id>` / `-d` | Active device id |
 | `--json` | Machine-readable output |
+| `--name <name>` | `push` only: display name override |
+| `--package <pkg>` | `push` only: package name override |
+| `--version-name <v>` / `--version-code <n>` / `--min-sdk <n>` | `push` only: version metadata overrides |
+| `--notes <text>` | `push` only: release notes |
+| `--target <owner\|platform\|shared>` | `push` only: publish target (default `owner`; `platform`/`shared` need Top Admin) |
+| `--share-with <emails\|ids>` | `push` only: accounts to share with when `--target shared` |
 | `--help` / `-h` | Show help |
 
 Credentials and relay address can also be set via env vars: `PHONELINK_TOKEN`, `PHONELINK_EMAIL`, `PHONELINK_PASSWORD`, `PHONELINK_DEVICE_ID`, `PHONELINK_SESSION_FILE`, `PHONELINK_HOST`, `PHONELINK_PORT`.

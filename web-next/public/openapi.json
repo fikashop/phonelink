@@ -23,6 +23,12 @@
     },
     {
       "name": "Device Commands"
+    },
+    {
+      "name": "App Repository"
+    },
+    {
+      "name": "Deployments"
     }
   ],
   "components": {
@@ -31,7 +37,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "PhoneLink API key",
-        "description": "Create a key in the authenticated PhoneLink console under Settings → Developer API Keys. Use the key in the Authorization header; never put it in a URL."
+        "description": "Create a key in the authenticated PhoneLink console under Settings \u2192 Developer API Keys. Use the key in the Authorization header; never put it in a URL."
       }
     },
     "parameters": {
@@ -80,7 +86,7 @@
             "minimum": 2000,
             "maximum": 120000,
             "default": 30000,
-            "description": "How long the relay waits for the device response. The server clamps values to 2,000–120,000 ms."
+            "description": "How long the relay waits for the device response. The server clamps values to 2,000\u2013120,000 ms."
           },
           "confirmPassword": {
             "type": "string",
@@ -385,6 +391,398 @@
             "description": "Base64-encoded cached legacy frame."
           }
         }
+      },
+      "AppVersion": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "versionCode": {
+            "type": "integer"
+          },
+          "versionName": {
+            "type": "string"
+          },
+          "minSdk": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Hex SHA-256 of the APK blob; also the storage file name."
+          },
+          "signerSha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hex SHA-256 of the signing certificate, when the server can read it."
+          },
+          "sizeBytes": {
+            "type": "integer"
+          },
+          "releaseNotes": {
+            "type": "string"
+          },
+          "uploadedByEmail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Epoch milliseconds."
+          }
+        }
+      },
+      "App": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ownerUserId": {
+            "type": "string"
+          },
+          "ownerEmail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "platform",
+              "shared"
+            ],
+            "description": "owner = only the publishing account (default); platform = every administrator; shared = owner plus selected administrators."
+          },
+          "sharedUserIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "latestVersion": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AppVersion"
+              }
+            ],
+            "nullable": true
+          },
+          "versionCount": {
+            "type": "integer"
+          }
+        }
+      },
+      "InstalledApp": {
+        "type": "object",
+        "properties": {
+          "packageName": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "versionName": {
+            "type": "string"
+          },
+          "versionCode": {
+            "type": "integer"
+          },
+          "system": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "firstInstallTime": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastUpdateTime": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "DeploymentTarget": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "deploymentId": {
+            "type": "string"
+          },
+          "deviceId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "downloading",
+              "verifying",
+              "installing",
+              "awaiting_user_confirmation",
+              "uninstalling",
+              "installed",
+              "uninstalled",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "progress": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "0-100 while downloading; otherwise null."
+          },
+          "message": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commandId": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "startedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "finishedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Deployment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "appId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appVersionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "install",
+              "update",
+              "uninstall"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "completed_with_failures",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "scheduledAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Epoch ms when a scheduled deployment becomes due; null once dispatched."
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "active": {
+                "type": "integer"
+              },
+              "installed": {
+                "type": "integer"
+              },
+              "uninstalled": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "cancelled": {
+                "type": "integer"
+              }
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeploymentTarget"
+            }
+          }
+        }
+      },
+      "DeploymentCreate": {
+        "type": "object",
+        "required": [
+          "action",
+          "deviceIds"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "install",
+              "update",
+              "uninstall"
+            ]
+          },
+          "appVersionId": {
+            "type": "string",
+            "description": "Required for install/update. Must be an app visible to the caller."
+          },
+          "appId": {
+            "type": "string",
+            "description": "For uninstall: the library app whose package should be removed."
+          },
+          "packageName": {
+            "type": "string",
+            "description": "Alternative for uninstall when no library app is selected."
+          },
+          "deviceIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Target devices (max 500). Every device must belong to the caller."
+          },
+          "scheduledAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional ISO date-time (epoch milliseconds also accepted). Future times dispatch via the server scheduler (3s tick); past times dispatch immediately. Max 366 days ahead."
+          }
+        }
+      },
+      "ContactMessageRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "message"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 140
+          },
+          "message": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 64,
+            "default": "enterprise-site"
+          },
+          "website": {
+            "type": "string",
+            "description": "Honeypot field: leave empty. Filled values are silently accepted and discarded."
+          }
+        }
       }
     }
   },
@@ -668,7 +1066,7 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Maximum locations returned. Defaults to 5; the repository clamps the requested value to 1–200.",
+            "description": "Maximum locations returned. Defaults to 5; the repository clamps the requested value to 1\u2013200.",
             "schema": {
               "type": "integer",
               "default": 5,
@@ -775,7 +1173,7 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Maximum entries returned. Defaults to 50; the repository clamps the requested value to 1–200.",
+            "description": "Maximum entries returned. Defaults to 50; the repository clamps the requested value to 1\u2013200.",
             "schema": {
               "type": "integer",
               "default": 50,
@@ -1109,6 +1507,895 @@
         },
         "x-phonelink-category": "Device Commands"
       }
+    },
+    "/api/apps": {
+      "get": {
+        "operationId": "listApps",
+        "tags": [
+          "App Repository"
+        ],
+        "summary": "List applications visible to the caller",
+        "description": "Returns the caller's library: apps they own, platform-wide apps, and apps shared with them. Top Admins see every app on the server. Requires an account session JWT (web console / CLI login). API keys are rejected.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-phonelink-category": "App Repository",
+        "responses": {
+          "200": {
+            "description": "Application library with each app's latest version and storage usage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "apps": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/App"
+                      }
+                    },
+                    "storage": {
+                      "type": "object",
+                      "properties": {
+                        "usedBytes": {
+                          "type": "integer"
+                        },
+                        "quotaBytes": {
+                          "type": "integer",
+                          "description": "0 means unlimited."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API keys cannot use repository endpoints; sign in with an account session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/upload": {
+      "post": {
+        "operationId": "uploadApk",
+        "tags": [
+          "App Repository"
+        ],
+        "summary": "Upload an APK as a new immutable version",
+        "description": "Streams an APK to the server, extracts package/version metadata when SDK tools are available (fall back to the query overrides), verifies SHA-256, and stores the blob immutably by hash. Re-uploading an existing versionCode for the same owner+package returns 409. Requires an account session JWT (web console / CLI login). API keys are rejected. Only a Top Admin may set visibility to platform or shared; shared requires userIds.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-phonelink-category": "App Repository",
+        "parameters": [
+          {
+            "name": "packageName",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Override the package name read from the APK."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Display name override."
+          },
+          {
+            "name": "versionName",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionCode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "minSdk",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "releaseNotes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "visibility",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "owner",
+                "platform",
+                "shared"
+              ],
+              "default": "owner"
+            },
+            "description": "Publish target. platform/shared require the Top Admin role."
+          },
+          {
+            "name": "userIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated administrator user IDs; required when visibility=shared."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Version stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "app": {
+                      "$ref": "#/components/schemas/App"
+                    },
+                    "version": {
+                      "$ref": "#/components/schemas/AppVersion"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty/non-APK file, unreadable package/version without overrides, invalid visibility or share list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key used, or platform/shared publishing attempted by a non-Top-Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "That versionCode already exists for this owner and package; versions are immutable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "APK exceeds the per-upload limit or the server storage quota.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{appId}/versions": {
+      "parameters": [
+        {
+          "name": "appId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Application id"
+        }
+      ],
+      "get": {
+        "operationId": "listAppVersions",
+        "tags": [
+          "App Repository"
+        ],
+        "summary": "List all versions of an application",
+        "description": "Newest versionCode first. Requires an account session JWT (web console / CLI login). API keys are rejected.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-phonelink-category": "App Repository",
+        "responses": {
+          "200": {
+            "description": "Application with its full version history.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "app": {
+                      "$ref": "#/components/schemas/App"
+                    },
+                    "versions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AppVersion"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Application not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/app-versions/{versionId}/download": {
+      "parameters": [
+        {
+          "name": "versionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Application version id"
+        }
+      ],
+      "get": {
+        "operationId": "downloadAppVersion",
+        "tags": [
+          "App Repository"
+        ],
+        "summary": "Download an APK version",
+        "description": "Streams the stored APK (Range requests supported, 206 partial content). Authorized by: an account JWT that can see the app, a paired device token for an eligible device, or a short-lived deployment-scoped download token issued in the app_install command URL.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-phonelink-category": "App Repository",
+        "responses": {
+          "200": {
+            "description": "APK file. X-Checksum-Sha256 carries the expected digest.",
+            "headers": {
+              "X-Checksum-Sha256": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/vnd.android.package-archive": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Version or APK file not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/devices/{deviceId}/installed-apps": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DeviceId"
+        }
+      ],
+      "get": {
+        "operationId": "listInstalledApps",
+        "tags": [
+          "App Repository"
+        ],
+        "summary": "Get a device's reported installed applications",
+        "description": "Returns the device's cached inventory from its last app_inventory report (refresh it with the app_inventory command). Requires an account session JWT (web console / CLI login). API keys are rejected.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-phonelink-category": "App Repository",
+        "responses": {
+          "200": {
+            "description": "Cached inventory (available=false until the device first reports).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deviceId": {
+                      "type": "string"
+                    },
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "apps": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/InstalledApp"
+                      }
+                    },
+                    "reportedAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device belongs to another administrator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Device not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/deployments": {
+      "get": {
+        "operationId": "listDeployments",
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "List deployments",
+        "description": "Top Admins see all deployments; other administrators see only their own. Requires an account session JWT (web console / CLI login). API keys are rejected.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-phonelink-category": "Deployments",
+        "responses": {
+          "200": {
+            "description": "Recent deployments with target counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deployments": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Deployment"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createDeployment",
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "Create an application deployment",
+        "description": "Creates a deployment and dispatches app_install/app_uninstall to each target device (immediately, or at scheduledAt). Every device must belong to the caller, and the app must be visible to the caller. Progress streams to console watchers as app_status WebSocket events and is persisted per target.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-phonelink-category": "Deployments",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeploymentCreate"
+              },
+              "example": {
+                "action": "install",
+                "appVersionId": "<versionId>",
+                "deviceIds": [
+                  "<deviceId>"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Deployment created (targets may still be dispatching).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deployment": {
+                      "$ref": "#/components/schemas/Deployment"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid action, missing version/app, empty deviceIds, or invalid scheduledAt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A target device or the app is not available to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Application version, application, or a target device not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/deployments/{deploymentId}": {
+      "parameters": [
+        {
+          "name": "deploymentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Deployment id"
+        }
+      ],
+      "get": {
+        "operationId": "getDeployment",
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "Get a deployment with per-device targets",
+        "description": "Requires an account session JWT (web console / CLI login). API keys are rejected.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-phonelink-category": "Deployments",
+        "responses": {
+          "200": {
+            "description": "Deployment with target statuses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deployment": {
+                      "$ref": "#/components/schemas/Deployment"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Deployment belongs to another administrator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deployment not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/deployments/{deploymentId}/cancel": {
+      "parameters": [
+        {
+          "name": "deploymentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Deployment id"
+        }
+      ],
+      "post": {
+        "operationId": "cancelDeployment",
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "Cancel pending targets of a deployment",
+        "description": "Also clears any future schedule. Targets already dispatched to devices are not force-stopped.",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-phonelink-category": "Deployments",
+        "responses": {
+          "200": {
+            "description": "Updated deployment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deployment": {
+                      "$ref": "#/components/schemas/Deployment"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Deployment belongs to another administrator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deployment not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/deployments/{deploymentId}/retry-failed": {
+      "parameters": [
+        {
+          "name": "deploymentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Deployment id"
+        }
+      ],
+      "post": {
+        "operationId": "retryFailedDeployment",
+        "tags": [
+          "Deployments"
+        ],
+        "summary": "Retry failed targets of a deployment",
+        "description": "Resets failed targets to pending and re-dispatches them. Installs are idempotent (already-up-to-date devices succeed immediately).",
+        "security": [
+          {
+            "BearerKey": []
+          }
+        ],
+        "x-phonelink-category": "Deployments",
+        "responses": {
+          "200": {
+            "description": "Updated deployment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deployment": {
+                      "$ref": "#/components/schemas/Deployment"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Deployment belongs to another administrator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deployment not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contact": {
+      "post": {
+        "operationId": "submitContactMessage",
+        "tags": [
+          "Getting Started"
+        ],
+        "summary": "Submit a contact / demo-request message",
+        "description": "Public endpoint used by the marketing site forms. No credential required. Rate-limited per IP; the website field is a honeypot (filled values are silently accepted and discarded).",
+        "security": [],
+        "x-phonelink-category": "Getting Started",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactMessageRequest"
+              },
+              "example": {
+                "name": "Jane Evaluator",
+                "email": "jane@example.com",
+                "subject": "Enterprise evaluation",
+                "message": "We would like to evaluate PhoneLink for our field devices."
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Message stored (or honeypot discard).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (name/email/message).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many recent submissions from this IP.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "x-phonelink-auth": {
@@ -1123,7 +2410,8 @@
         "description": "Run commands allowed to API keys. This scope also includes devices:read."
       }
     ],
-    "keyManagement": "Create and revoke keys in the authenticated web console at Settings → Developer API Keys. Key management is not available using an API key."
+    "keyManagement": "Create and revoke keys in the authenticated web console at Settings \u2192 Developer API Keys. Key management is not available using an API key.",
+    "accountOnlyEndpoints": "App Repository (/api/apps*, /api/app-versions/*, /api/devices/{id}/installed-apps) and Deployments (/api/deployments*) require an account JWT session and are rejected for API keys. app_install and app_uninstall are likewise blocked for API keys; app_inventory and open_app follow the devices:command scope."
   },
   "x-phonelink-rateLimits": {
     "commandsPerMinuteDefault": 120,
@@ -1157,7 +2445,9 @@
       "dpc_set_uninstall_blocked",
       "dpc_unenroll",
       "dpc_set_password_complexity",
-      "dpc_set_min_password_length"
+      "dpc_set_min_password_length",
+      "app_install",
+      "app_uninstall"
     ],
     "dpcReadOnlyCommandsAllowed": [
       "dpc_status",
@@ -1427,7 +2717,7 @@
         },
         {
           "name": "audio_volume",
-          "summary": "Set media volume from 0–100 (or 0.0–1.0).",
+          "summary": "Set media volume from 0\u2013100 (or 0.0\u20131.0).",
           "args": [
             {
               "name": "volume",
@@ -1985,6 +3275,92 @@
               "type": "integer",
               "required": false,
               "default": 6
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Applications",
+      "description": "App Repository commands for agent 2.2.0+. Installs stream app_status progress events over the device socket; Device Owner devices install silently, others require on-device user confirmation.",
+      "commands": [
+        {
+          "name": "app_inventory",
+          "summary": "Report installed applications (cached server-side per device).",
+          "args": []
+        },
+        {
+          "name": "app_install",
+          "summary": "Download, verify (SHA-256, package, signer), and install an APK via PackageInstaller (blocked for API keys).",
+          "args": [
+            {
+              "name": "packageName",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "url",
+              "type": "string",
+              "required": true,
+              "description": "APK download URL, usually the deployment-scoped /api/app-versions/{id}/download?token=\u2026 URL."
+            },
+            {
+              "name": "sha256",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "signerSha256",
+              "type": "string",
+              "required": false,
+              "description": "Expected signer certificate SHA-256 (hex). When the package is already installed its signer must match."
+            },
+            {
+              "name": "versionCode",
+              "type": "integer",
+              "required": false
+            },
+            {
+              "name": "versionName",
+              "type": "string",
+              "required": false
+            },
+            {
+              "name": "minSdk",
+              "type": "integer",
+              "required": false
+            },
+            {
+              "name": "sizeBytes",
+              "type": "integer",
+              "required": false
+            },
+            {
+              "name": "versionId",
+              "type": "string",
+              "required": false
+            }
+          ]
+        },
+        {
+          "name": "app_uninstall",
+          "summary": "Uninstall a package (silent for Device Owner; system confirmation otherwise). Blocked for API keys.",
+          "args": [
+            {
+              "name": "packageName",
+              "type": "string",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "open_app",
+          "summary": "Bring an installed app to the foreground via its launcher intent (agent 2.2.1+).",
+          "args": [
+            {
+              "name": "packageName",
+              "type": "string",
+              "required": true
             }
           ]
         }
