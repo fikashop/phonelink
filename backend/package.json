@@ -1,6 +1,6 @@
 {
   "name": "phonelink-cli",
-  "version": "2.5.7",
+  "version": "2.6.0",
   "description": "PhoneLink v2 CLI — command your managed Android devices from the terminal",
   "main": "server.js",
   "bin": {

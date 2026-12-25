@@ -1097,6 +1097,9 @@ async function main() {
     r = await cli(['--device', claim1.body.device.id, 'ping']);
     check('cli ping device 1', r.status === 0 && /round trip/.test(r.stdout), r.stderr);
 
+    r = await cli(['--device', claim1.body.device.id, 'open-app', 'com.example.capture']);
+    check('cli open-app opens package on device', r.status === 0 && /opened com\.example\.capture/.test(r.stdout), r.stderr);
+
     r = await cli(['--device', claim1.body.device.id, 'unlock', '1234']);
     check('cli unlock enters the lock PIN', r.status === 0 && /screen unlocked/.test(r.stdout), r.stderr);
 

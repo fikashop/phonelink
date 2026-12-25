@@ -1155,6 +1155,13 @@ const handlers = {
     ok(`opened ${url}`);
   },
 
+  async 'open-app'(args) {
+    const packageName = args[0];
+    if (!packageName) throw new Error('usage: open-app <packageName>  (requires PhoneLink agent 2.2.1+)');
+    const result = await cmd('open_app', { packageName });
+    ok(`opened ${result?.packageName || packageName}${result?.activity ? ` (${result.activity})` : ''}`);
+  },
+
   async ls(args) {
     const target = resolvePath(args[0] || '.');
     const data = await cmd('fs_list', { path: target }, 20000);
@@ -1321,7 +1328,7 @@ const handlers = {
   },
 };
 
-const ALIASES = { quit: 'exit', ll: 'ls', dir: 'ls', clipboard: 'clip', curl: 'cat', 'find-phone': 'ring', find: 'ring', pair: 'claim', dpc: 'policy', access: 'accessibility', vib: 'vibrate', unfreeze: 'unlock-password' };
+const ALIASES = { quit: 'exit', ll: 'ls', dir: 'ls', clipboard: 'clip', curl: 'cat', 'find-phone': 'ring', find: 'ring', pair: 'claim', dpc: 'policy', access: 'accessibility', vib: 'vibrate', unfreeze: 'unlock-password', openapp: 'open-app' };
 
 function openScreenWindow() {
   const proto = opts.tls ? 'https' : 'http';
@@ -1396,7 +1403,7 @@ function printHelp() {
     lock, unlock <pin>, shutdown, restart, set-pin <pin>, lock-password [pin], unlock-password, password-rules <minLen> [numeric|alphanumeric], wipe <adminPw>
     policy <status|accessibility [on|off]|restrictions [on|off]|provision|audit|complexity <none|low|medium|high>|min-length <1-16>|unenroll <token>>   (alias: dpc)
     accessibility [status|on|off]
-    wake, ring, stop, vibrate, vibrate-stop, mute, unmute, volume <0-100>, vol+ [steps], vol- [steps], clip [text], toast <msg>, open <url>
+    wake, ring, stop, vibrate, vibrate-stop, mute, unmute, volume <0-100>, vol+ [steps], vol- [steps], clip [text], toast <msg>, open <url>, open-app <packageName> (agent 2.2.1+)
     storage-grant
     screen <open|start|stop|status|screenshot|resolution|fps|quality>
     tap <x> <y>, swipe <x1> <y1> <x2> <y2>, scroll <x> <y> [up|down|left|right], type <text>, search <text>, key <name|code>
