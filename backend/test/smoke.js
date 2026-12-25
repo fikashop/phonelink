@@ -147,6 +147,27 @@ function attachFakePhone(ws, name) {
           source: 'live',
         });
         break;
+      case 'app_inventory':
+        reply(true, {
+          apps: [
+            { packageName: 'com.example.capture', label: 'Capture App', versionName: '1.2.0', versionCode: 7, system: false, enabled: true, firstInstallTime: 1730000000000, lastUpdateTime: 1730000000000 },
+            { packageName: 'com.android.settings', label: 'Settings', versionName: '15', versionCode: 35, system: true, enabled: true, firstInstallTime: 1730000000000, lastUpdateTime: 1730000000000 },
+          ],
+          count: 2,
+          reportedAt: Date.now(),
+          deviceOwner: true,
+        });
+        break;
+      case 'app_install': {
+        const installPkg = msg.args?.packageName || '';
+        ws.send(JSON.stringify({ t: 'app_status', id: msg.id, cmd: msg.cmd, status: 'downloading', progress: 50, packageName: installPkg }));
+        ws.send(JSON.stringify({ t: 'app_status', id: msg.id, cmd: msg.cmd, status: 'installing', packageName: installPkg }));
+        reply(true, { result: 'installed', packageName: installPkg, versionCode: msg.args?.versionCode || 0 });
+        break;
+      }
+      case 'app_uninstall':
+        reply(true, { result: 'uninstalled', packageName: msg.args?.packageName || '' });
+        break;
       case 'screen_status':
         reply(true, { running: true, width: 360, height: 640, screenWidth: 1080, screenHeight: 2400, fps: 8, quality: 70, accessibility: true });
         break;
@@ -188,6 +209,7 @@ async function main() {
       ...process.env,
       PHONELINK_DB_PATH: TEST_DB,
       PHONELINK_TOP_ADMIN_PASSWORD: TOP_ADMIN_PASS,
+      PHONELINK_APK_DIR_MAX_BYTES: '4096',
       PHONELINK_WEB_PROXY: `http://127.0.0.1:${webStubPort}`,
     },
   });
@@ -718,6 +740,264 @@ async function main() {
       website: 'https://spam.example',
     });
     check('contact honeypot silently accepted without id', contactHoneypot.status === 201 && contactHoneypot.body?.id === null);
+
+    // 10d. App repository (Phase 1): top-admin upload, library, download
+    const crcTable = (() => {
+      const table = new Int32Array(256);
+      for (let n = 0; n < 256; n += 1) {
+        let c = n;
+        for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        table[n] = c;
+      }
+      return table;
+    })();
+    const crc32 = (buf) => {
+      let c = 0xffffffff;
+      for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const storedZip = (entries) => {
+      const chunks = [];
+      const central = [];
+      let offset = 0;
+      for (const entry of entries) {
+        const nameBuf = Buffer.from(entry.name, 'utf8');
+        const crc = crc32(entry.data);
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt16LE(0, 8);
+        lh.writeUInt32LE(crc, 14);
+        lh.writeUInt32LE(entry.data.length, 18);
+        lh.writeUInt32LE(entry.data.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+        chunks.push(lh, nameBuf, entry.data);
+        const ch = Buffer.alloc(46);
+        ch.writeUInt32LE(0x02014b50, 0);
+        ch.writeUInt16LE(20, 4);
+        ch.writeUInt16LE(20, 6);
+        ch.writeUInt32LE(crc, 16);
+        ch.writeUInt32LE(entry.data.length, 20);
+        ch.writeUInt32LE(entry.data.length, 24);
+        ch.writeUInt16LE(nameBuf.length, 28);
+        ch.writeUInt32LE(offset, 42);
+        central.push(ch, nameBuf);
+        offset += 30 + nameBuf.length + entry.data.length;
+      }
+      const cd = Buffer.concat(central);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(entries.length, 8);
+      eocd.writeUInt16LE(entries.length, 10);
+      eocd.writeUInt32LE(cd.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...chunks, cd, eocd]);
+    };
+    const fakeApk = storedZip([
+      { name: 'AndroidManifest.xml', data: Buffer.from('<manifest package="com.example.capture"/>') },
+      { name: 'classes.dex', data: Buffer.from('dex\n035\0fake') },
+    ]);
+    const fakeSha = nodeCrypto.createHash('sha256').update(fakeApk).digest('hex');
+    const uploadApk = (token, params, body = fakeApk) => new Promise((resolve, reject) => {
+      const qs = new URLSearchParams(params).toString();
+      const headers = { 'Content-Type': 'application/octet-stream', 'Content-Length': body.length };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const req = http.request({ host: '127.0.0.1', port: PORT, path: `/api/apps/upload?${qs}`, method: 'POST', headers }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          try { resolve({ status: res.statusCode, body: JSON.parse(text) }); }
+          catch { resolve({ status: res.statusCode, body: text }); }
+        });
+      });
+      req.on('error', reject);
+      req.write(body);
+      req.end();
+    });
+    const rawDownload = (pathname, token, headers = {}) => new Promise((resolve, reject) => {
+      const h = { ...headers };
+      if (token) h.Authorization = `Bearer ${token}`;
+      const req = http.request({ host: '127.0.0.1', port: PORT, path: pathname, method: 'GET', headers: h }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    const appQs = { packageName: 'com.example.capture', versionName: '1.2.0', versionCode: '7', minSdk: '26', name: 'Capture App' };
+    const regularUpload = await uploadApk(admin1Token, appQs);
+    check('regular admin cannot upload APKs (top admin only)', regularUpload.status === 403);
+    const anonUpload = await uploadApk('', appQs);
+    check('anonymous upload rejected', anonUpload.status === 401);
+    const topUpload = await uploadApk(topToken, appQs);
+    check('top admin uploads APK version', topUpload.status === 201
+      && topUpload.body?.app?.packageName === 'com.example.capture'
+      && topUpload.body?.version?.versionCode === 7
+      && topUpload.body?.version?.sha256 === fakeSha
+      && topUpload.body?.version?.sizeBytes === fakeApk.length);
+    const duplicatePayload = storedZip([
+      { name: 'AndroidManifest.xml', data: Buffer.from('<manifest package="com.example.capture"/>') },
+      { name: 'classes.dex', data: Buffer.from('dex\n035\0fake') },
+      { name: 'README.txt', data: Buffer.from('different bytes, same versionCode') },
+    ]);
+    const duplicateUpload = await uploadApk(topToken, appQs, duplicatePayload);
+    check('duplicate versionCode rejected (versions immutable)', duplicateUpload.status === 409);
+    const libList = await api('GET', '/api/apps', null, admin1Token);
+    check('any admin can browse the app library', libList.status === 200
+      && (libList.body?.apps || []).some((a) => a.packageName === 'com.example.capture' && a.latestVersion?.versionCode === 7));
+    const uploadedVersionId = topUpload.body?.version?.id;
+    const versionList = await api('GET', `/api/apps/${encodeURIComponent(topUpload.body?.app?.id || '')}/versions`, null, admin1Token);
+    check('app version history lists the upload', versionList.status === 200 && (versionList.body?.versions || []).length === 1);
+    const fullDownload = await rawDownload(`/api/app-versions/${encodeURIComponent(uploadedVersionId || '')}/download`, admin1Token);
+    check('APK download returns exact bytes with checksum header', fullDownload.status === 200
+      && fullDownload.body.equals(fakeApk)
+      && fullDownload.headers['x-checksum-sha256'] === fakeSha);
+    const anonDownload = await rawDownload(`/api/app-versions/${encodeURIComponent(uploadedVersionId || '')}/download`, '');
+    check('APK download requires authentication', anonDownload.status === 401);
+    const rangeDownload = await rawDownload(`/api/app-versions/${encodeURIComponent(uploadedVersionId || '')}/download`, admin1Token, { Range: 'bytes=0-3' });
+    check('APK download supports Range requests', rangeDownload.status === 206
+      && rangeDownload.body.equals(fakeApk.subarray(0, 4))
+      && String(rangeDownload.headers['content-range'] || '').startsWith('bytes 0-3/'));
+
+    // 10e. App agent commands (Phase 2): inventory cache + install progress
+    const inventoryRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'app_inventory', timeoutMs: 10000 }, admin1Token);
+    check('app_inventory returns installed apps', inventoryRes.status === 200 && inventoryRes.body?.ok === true
+      && Array.isArray(inventoryRes.body?.data?.apps)
+      && inventoryRes.body.data.apps.some((a) => a.packageName === 'com.example.capture' && a.versionCode === 7));
+    const installRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, {
+      cmd: 'app_install',
+      args: { packageName: 'com.example.capture', versionId: uploadedVersionId, sha256: fakeSha, versionCode: 7 },
+      timeoutMs: 10000,
+    }, admin1Token);
+    check('app_install completes with agent result', installRes.status === 200 && installRes.body?.data?.result === 'installed');
+    await wait(300);
+    check('admin watchers receive app_status progress', admin1Msgs.some((m) => m.t === 'app_status' && m.cmd === 'app_install' && m.status === 'downloading' && m.deviceId === claim1.body.device.id));
+    const uninstallRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, {
+      cmd: 'app_uninstall',
+      args: { packageName: 'com.example.capture' },
+      timeoutMs: 10000,
+    }, admin1Token);
+    check('app_uninstall completes with agent result', uninstallRes.status === 200 && uninstallRes.body?.data?.result === 'uninstalled');
+    const cachedInventory = await api('GET', `/api/devices/${claim1.body.device.id}/installed-apps`, null, admin1Token);
+    check('installed-apps cache persisted from inventory', cachedInventory.status === 200
+      && cachedInventory.body?.available === true
+      && (cachedInventory.body?.apps || []).some((a) => a.packageName === 'com.example.capture')
+      && typeof cachedInventory.body?.reportedAt === 'number');
+    const foreignInventory = await api('GET', `/api/devices/${claim1.body.device.id}/installed-apps`, null, admin2Token);
+    check('installed-apps cache is tenant-scoped', foreignInventory.status === 403);
+
+    // 10f. Deployment engine (Phase 3): create, dispatch, status rollup
+    const foreignDep = await api('POST', '/api/deployments', {
+      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id],
+    }, admin2Token);
+    check('deployment to another admin device forbidden', foreignDep.status === 403);
+    const depCreate = await api('POST', '/api/deployments', {
+      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id, claim2.body.device.id],
+    }, admin1Token);
+    check('deployment created for owned devices', depCreate.status === 201 && depCreate.body?.deployment?.counts?.total === 2);
+    const depId = depCreate.body?.deployment?.id;
+    await wait(700);
+    const depDetail = await api('GET', `/api/deployments/${encodeURIComponent(depId || '')}`, null, admin1Token);
+    check('deployment targets installed via agent', depDetail.body?.deployment?.status === 'completed'
+      && (depDetail.body?.deployment?.targets || []).every((t) => t.status === 'installed'));
+    const depBadVersion = await api('POST', '/api/deployments', {
+      action: 'install', appVersionId: '00000000-0000-0000-0000-000000000000', deviceIds: [claim1.body.device.id],
+    }, admin1Token);
+    check('deployment with unknown version rejected', depBadVersion.status === 404);
+    const uninstDep = await api('POST', '/api/deployments', {
+      action: 'uninstall', appId: topUpload.body.app.id, deviceIds: [claim1.body.device.id],
+    }, admin1Token);
+    const uninstId = uninstDep.body?.deployment?.id;
+    await wait(700);
+    const uninstDetail = await api('GET', `/api/deployments/${encodeURIComponent(uninstId || '')}`, null, admin1Token);
+    check('uninstall deployment completes', uninstDep.status === 201
+      && uninstDetail.body?.deployment?.status === 'completed'
+      && uninstDetail.body?.deployment?.targets?.[0]?.status === 'uninstalled');
+    const depListForeign = await api('GET', '/api/deployments', null, admin2Token);
+    check('deployment list is creator-scoped', depListForeign.status === 200
+      && !(depListForeign.body?.deployments || []).some((d) => d.id === depId));
+    const depRetry = await api('POST', `/api/deployments/${encodeURIComponent(depId || '')}/retry-failed`, {}, admin1Token);
+    check('retry-failed on completed deployment is a no-op', depRetry.status === 200 && depRetry.body?.deployment?.status === 'completed');
+
+    // 10g. Scheduling + storage quota + orphan sweep (Phase 5)
+    const badSchedule = await api('POST', '/api/deployments', {
+      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id], scheduledAt: 'not-a-date',
+    }, admin1Token);
+    check('invalid scheduledAt rejected', badSchedule.status === 400);
+    const schedDep = await api('POST', '/api/deployments', {
+      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id],
+      scheduledAt: new Date(Date.now() + 60000).toISOString(),
+    }, admin1Token);
+    check('scheduled deployment created pending', schedDep.status === 201
+      && schedDep.body?.deployment?.status === 'pending'
+      && typeof schedDep.body?.deployment?.scheduledAt === 'number');
+    await wait(600);
+    const schedId = schedDep.body?.deployment?.id;
+    const schedDetail = await api('GET', `/api/deployments/${encodeURIComponent(schedId || '')}`, null, admin1Token);
+    check('scheduled deployment not dispatched early', schedDetail.body?.deployment?.targets?.[0]?.status === 'pending'
+      && schedDetail.body?.deployment?.targets?.[0]?.attempts === 0);
+    const schedCancel = await api('POST', `/api/deployments/${encodeURIComponent(schedId || '')}/cancel`, {}, admin1Token);
+    check('scheduled deployment can be cancelled', schedCancel.status === 200 && schedCancel.body?.deployment?.status === 'cancelled');
+    const dueDep = await api('POST', '/api/deployments', {
+      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id],
+      scheduledAt: new Date(Date.now() + 1200).toISOString(),
+    }, admin1Token);
+    const dueId = dueDep.body?.deployment?.id;
+    let dueStatus = '';
+    for (let i = 0; i < 24; i += 1) {
+      await wait(500);
+      const d = await api('GET', `/api/deployments/${encodeURIComponent(dueId || '')}`, null, admin1Token);
+      dueStatus = d.body?.deployment?.status || '';
+      if (dueStatus === 'completed') break;
+    }
+    check('scheduled deployment dispatches when due', dueDep.status === 201 && dueStatus === 'completed');
+    const libStorage = await api('GET', '/api/apps', null, admin1Token);
+    check('library reports storage usage + quota', libStorage.body?.storage?.quotaBytes === 4096
+      && libStorage.body?.storage?.usedBytes >= fakeApk.length);
+    const quotaUpload = await uploadApk(topToken, { packageName: 'com.example.huge', versionCode: '1' }, Buffer.alloc(8192, 0x61));
+    check('upload beyond storage quota rejected', quotaUpload.status === 413);
+    const orphanDir = path.join(path.dirname(TEST_DB), 'apk', 'apps');
+    fs.mkdirSync(orphanDir, { recursive: true });
+    const orphanPath = path.join(orphanDir, `${'0'.repeat(64)}.apk`);
+    fs.writeFileSync(orphanPath, Buffer.from('orphan'));
+    let orphanGone = false;
+    for (let i = 0; i < 16; i += 1) {
+      await wait(500);
+      if (!fs.existsSync(orphanPath)) { orphanGone = true; break; }
+    }
+    check('orphan APK blobs swept by scheduler', orphanGone);
+
+    // 10h. Recovery sweep: restart-stranded active targets expire
+    const stuckDep = await api('POST', '/api/deployments', {
+      action: 'install', appVersionId: uploadedVersionId, deviceIds: [claim1.body.device.id],
+      scheduledAt: new Date(Date.now() + 60000).toISOString(),
+    }, admin1Token);
+    const stuckId = stuckDep.body?.deployment?.id;
+    if (stuckId) {
+      const { DatabaseSync } = require('node:sqlite');
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          const db = new DatabaseSync(TEST_DB);
+          db.prepare('UPDATE deployments SET scheduled_at = NULL WHERE id = ?').run(stuckId);
+          db.prepare("UPDATE deployment_targets SET status = 'installing', updated_at = ? WHERE deployment_id = ?")
+            .run(Date.now() - 21 * 60000, stuckId);
+          db.close();
+          break;
+        } catch {
+          await wait(300);
+        }
+      }
+    }
+    let recoveredStatus = '';
+    for (let i = 0; i < 16; i += 1) {
+      await wait(500);
+      const d = await api('GET', `/api/deployments/${encodeURIComponent(stuckId || '')}`, null, admin1Token);
+      recoveredStatus = d.body?.deployment?.status || '';
+      if (recoveredStatus === 'failed') break;
+    }
+    check('stale active targets expire after restart gap', stuckDep.status === 201 && recoveredStatus === 'failed');
 
     // 11. CLI tests
     const cli = (args) => new Promise((resolve) => {

@@ -243,6 +243,23 @@ function attachDeviceSocket(ws, initialToken) {
         }
         break;
       }
+      case 'app_status': {
+        dispatcher.handleAppStatus(deviceId, msg);
+        const status = typeof msg.status === 'string' ? msg.status.slice(0, 64) : '';
+        if (status) {
+          registry.broadcastToWatchers(row.admin_id, {
+            t: 'app_status',
+            deviceId,
+            id: Number.isInteger(msg.id) ? msg.id : null,
+            cmd: typeof msg.cmd === 'string' ? msg.cmd.slice(0, 64) : 'app_install',
+            status,
+            message: typeof msg.message === 'string' ? msg.message.slice(0, 500) : '',
+            progress: Number.isFinite(Number(msg.progress)) ? Number(msg.progress) : null,
+            packageName: typeof msg.packageName === 'string' ? msg.packageName.slice(0, 255) : '',
+          });
+        }
+        break;
+      }
       case 'res':
         dispatcher.handleDeviceResult(deviceId, msg);
         break;

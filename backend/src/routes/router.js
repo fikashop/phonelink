@@ -15,6 +15,8 @@ const { handleDeviceRoutes } = require('./deviceRoutes');
 const { handleApiKeyRoutes } = require('./apiKeyRoutes');
 const { handleTopAdminRoutes } = require('./adminRoutes');
 const { handleContactRoutes } = require('./contactRoutes');
+const { handleAppRepositoryRoutes } = require('./appRepositoryRoutes');
+const { handleAppDeploymentsRoutes } = require('./appDeploymentsRoutes');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -198,6 +200,8 @@ async function handleHttpRequest(req, res) {
 
   try {
     if (await handleContactRoutes(req, res, urlPath)) return;
+    if (await handleAppRepositoryRoutes(req, res, urlPath)) return;
+    if (await handleAppDeploymentsRoutes(req, res, urlPath)) return;
     if (await handleAuthRoutes(req, res, urlPath)) return;
     if (await handlePairingRoutes(req, res, urlPath)) return;
     // if (await handleProvisioningRoutes(req, res, urlPath)) return; // disabled: Device Owner QR provisioning deferred to future release

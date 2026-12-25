@@ -25,6 +25,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.math.min
 
 /**
@@ -379,6 +380,20 @@ class PhoneLinkForegroundService : Service() {
     }
   }
 
+  private fun sendAppStatus(
+    ws: WebSocket, id: Int, cmd: String, status: String, message: String, progress: Int?, packageName: String
+  ) {
+    val payload = JSONObject()
+      .put("t", "app_status")
+      .put("id", id)
+      .put("cmd", cmd)
+      .put("status", status)
+      .put("message", message)
+      .put("packageName", packageName)
+    if (progress != null) payload.put("progress", progress)
+    ws.send(payload.toString())
+  }
+
   private fun handleMessage(ws: WebSocket, raw: String) {
     val msg = try {
       JSONObject(raw)
@@ -399,6 +414,48 @@ class PhoneLinkForegroundService : Service() {
     val id = msg.optInt("id", 0)
     val cmd = msg.optString("cmd")
     val args = msg.optJSONObject("args") ?: JSONObject()
+
+    // App installs/uninstalls are long-running (download + system callback):
+    // run them off the OkHttp reader thread and stream app_status progress.
+    if (cmd == "app_install" || cmd == "app_uninstall") {
+      val deviceToken = getSharedPreferences(DeviceOperations.PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(DeviceOperations.KEY_DEVICE_TOKEN, "").orEmpty()
+      thread {
+        try {
+          val data = if (cmd == "app_install") {
+            DeviceOperations.appInstall(this, args, deviceToken) { status, message, progress, pkg ->
+              sendAppStatus(ws, id, cmd, status, message, progress, pkg)
+            }
+          } else {
+            DeviceOperations.appUninstall(this, args) { status, message, progress, pkg ->
+              sendAppStatus(ws, id, cmd, status, message, progress, pkg)
+            }
+          }
+          ws.send(
+            JSONObject()
+              .put("t", "res")
+              .put("id", id)
+              .put("cmd", cmd)
+              .put("ok", true)
+              .put("data", DeviceOperations.toJson(data))
+              .toString()
+          )
+        } catch (e: Exception) {
+          Log.w("PhoneLinkBg", "command $cmd failed", e)
+          sendAppStatus(ws, id, cmd, "failed", e.message ?: "command failed", null, args.optString("packageName"))
+          ws.send(
+            JSONObject()
+              .put("t", "res")
+              .put("id", id)
+              .put("cmd", cmd)
+              .put("ok", false)
+              .put("err", e.message ?: "command failed")
+              .toString()
+          )
+        }
+      }
+      return
+    }
 
     try {
       val data = executeCommand(cmd, args)
@@ -678,6 +735,8 @@ class PhoneLinkForegroundService : Service() {
     "dpc_audit_logs" -> mapOf("logs" to DeviceOperations.getAuditLog(this))
     "dpc_set_password_complexity" -> DeviceOperations.dpcController(this).setPasswordComplexity(args.optInt("complexity", 2))
     "dpc_set_min_password_length" -> DeviceOperations.dpcController(this).setMinimumPasswordLength(args.optInt("length", 6))
+    "app_inventory" -> DeviceOperations.appInventory(this)
+    "app_install", "app_uninstall" -> throw IllegalStateException("$cmd is handled asynchronously")
     else -> throw IllegalArgumentException("unknown command: $cmd")
   }
 

@@ -147,6 +147,74 @@ CREATE TABLE IF NOT EXISTS contact_messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_contact_created ON contact_messages(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS apps (
+  id TEXT PRIMARY KEY,
+  package_name TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_versions (
+  id TEXT PRIMARY KEY,
+  app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+  version_code INTEGER NOT NULL,
+  version_name TEXT NOT NULL DEFAULT '',
+  min_sdk INTEGER,
+  file_name TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  signer_sha256 TEXT,
+  size_bytes INTEGER NOT NULL,
+  release_notes TEXT NOT NULL DEFAULT '',
+  uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE(app_id, version_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_versions_app ON app_versions(app_id, version_code DESC);
+CREATE INDEX IF NOT EXISTS idx_app_versions_sha ON app_versions(sha256);
+
+CREATE TABLE IF NOT EXISTS device_app_inventory (
+  device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  apps_json TEXT NOT NULL,
+  reported_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS deployments (
+  id TEXT PRIMARY KEY,
+  app_id TEXT REFERENCES apps(id) ON DELETE SET NULL,
+  app_version_id TEXT REFERENCES app_versions(id) ON DELETE SET NULL,
+  package_name TEXT NOT NULL,
+  action TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  scheduled_at INTEGER,
+  base_url TEXT,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS deployment_targets (
+  id TEXT PRIMARY KEY,
+  deployment_id TEXT NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  progress INTEGER,
+  message TEXT NOT NULL DEFAULT '',
+  error TEXT,
+  command_id INTEGER,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER,
+  finished_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_deployments_creator ON deployments(created_by, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_deployment_targets_deployment ON deployment_targets(deployment_id);
+CREATE INDEX IF NOT EXISTS idx_deployment_targets_command ON deployment_targets(device_id, command_id);
 `;
 
 function getDb() {
@@ -166,6 +234,13 @@ function getDb() {
   }
   if (!commandLogColumns.some((column) => column.name === 'api_key_id')) {
     db.exec('ALTER TABLE command_logs ADD COLUMN api_key_id TEXT');
+  }
+  const deploymentColumns = db.prepare('PRAGMA table_info(deployments)').all();
+  if (!deploymentColumns.some((column) => column.name === 'scheduled_at')) {
+    db.exec('ALTER TABLE deployments ADD COLUMN scheduled_at INTEGER');
+  }
+  if (!deploymentColumns.some((column) => column.name === 'base_url')) {
+    db.exec('ALTER TABLE deployments ADD COLUMN base_url TEXT');
   }
   // Reset transient online flags on startup; live sockets mark devices online as they connect.
   db.exec('UPDATE devices SET is_online = 0');

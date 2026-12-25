@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   title: 'Contact',
   description:
     'Contact PhoneLink: request a demo for sales conversations, or use the documentation and developer resources for technical questions.',
+  robots: { index: false, follow: true },
 };
 
 export default function ContactPage() {

@@ -5,6 +5,8 @@ const devicesRepo = require('../db/repositories/devicesRepo');
 const locationsRepo = require('../db/repositories/locationsRepo');
 const commandsRepo = require('../db/repositories/commandsRepo');
 const policiesRepo = require('../db/repositories/policiesRepo');
+const deviceAppsRepo = require('../db/repositories/deviceAppsRepo');
+const deploymentsRepo = require('../db/repositories/deploymentsRepo');
 const registry = require('./deviceRegistry');
 
 // Map<cmdId, { resolve, reject, timer, logId, deviceId, adminId, actor, cmd, args, adminWs, clientCmdId }>
@@ -35,6 +37,8 @@ const API_KEY_BLOCKED_CMDS = new Set([
   'fs_delete',
   'fs_rename',
   'fs_mkdir',
+  'app_install',
+  'app_uninstall',
   'fs_read',
   'fs_chunk',
 ]);
@@ -157,10 +161,12 @@ function handleCommandSideEffects({ deviceId, actor, cmd, args, data }) {
     devicesRepo.updateStatus(deviceId, { grants: data });
   } else if (cmd === 'system' || cmd === 'systemInfo') {
     devicesRepo.updateSystem(deviceId, data);
+  } else if (cmd === 'app_inventory' && data && Array.isArray(data.apps)) {
+    deviceAppsRepo.upsertInventory(deviceId, data.apps);
   }
 }
 
-function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, confirmPassword = null, timeoutMs = 30000, apiKeyId = null }) {
+function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, confirmPassword = null, timeoutMs = 30000, apiKeyId = null, deploymentTargetId = null, onCommandSent = null }) {
   const { cmd, args } = resolveCmd(rawCmd, rawArgs);
   return new Promise((resolve, reject) => {
     const dev = devicesRepo.findById(deviceId);
@@ -204,6 +210,13 @@ function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, conf
     const timer = setTimeout(() => {
       pendingCommands.delete(id);
       commandsRepo.finishLog(logId, { ok: false, error: `${cmd} timed out` });
+      if (deploymentTargetId) {
+        const target = deploymentsRepo.findTargetRaw(deploymentTargetId);
+        if (target) {
+          deploymentsRepo.finishTarget(deploymentTargetId, 'failed', 'Timed out waiting for the device', `${cmd} timed out`);
+          deploymentsRepo.refreshDeploymentStatus(target.deployment_id);
+        }
+      }
       reject(Object.assign(new Error(`${cmd} timed out`), { statusCode: 504 }));
     }, timeoutMs);
 
@@ -219,9 +232,13 @@ function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}, conf
       args,
       adminWs: null,
       clientCmdId: null,
+      deploymentTargetId,
     });
 
     registry.sendWs(deviceWs, { t: 'cmd', id, cmd, args });
+    if (onCommandSent) {
+      try { onCommandSent(id); } catch { /* bookkeeping only */ }
+    }
   });
 }
 
@@ -288,6 +305,29 @@ function dispatchFromAdminWs({ ws, user, msg }) {
   registry.sendWs(deviceWs, { t: 'cmd', id, cmd, args });
 }
 
+const APP_STATUS_VALUES = new Set([
+  'pending', 'downloading', 'verifying', 'installing',
+  'awaiting_user_confirmation', 'uninstalling',
+]);
+
+function handleAppStatus(deviceId, msg) {
+  const status = typeof msg.status === 'string' ? msg.status : '';
+  if (!APP_STATUS_VALUES.has(status)) return;
+  const entry = Number.isInteger(msg.id) ? pendingCommands.get(msg.id) : null;
+  const targetId = entry?.deploymentTargetId
+    || deploymentsRepo.findTargetByCommand(deviceId, msg.id)?.id
+    || null;
+  if (!targetId) return;
+  const target = deploymentsRepo.findTargetRaw(targetId);
+  if (!target || target.status === 'cancelled') return;
+  deploymentsRepo.updateTargetProgress(targetId, {
+    status,
+    message: typeof msg.message === 'string' ? msg.message : '',
+    progress: Number.isFinite(Number(msg.progress)) && msg.progress != null ? Number(msg.progress) : null,
+  });
+  deploymentsRepo.refreshDeploymentStatus(target.deployment_id);
+}
+
 function handleDeviceResult(deviceId, msg) {
   const entry = pendingCommands.get(msg.id);
   const ok = Boolean(msg.ok);
@@ -304,6 +344,28 @@ function handleDeviceResult(deviceId, msg) {
         args: entry.args,
         data: msg.data,
       });
+    }
+
+    if (entry.deploymentTargetId) {
+      const target = deploymentsRepo.findTargetRaw(entry.deploymentTargetId);
+      if (target) {
+        let status = 'failed';
+        let message = '';
+        if (ok && entry.cmd === 'app_install') {
+          status = 'installed';
+          message = msg.data?.result === 'already_up_to_date' ? 'Already up to date' : 'Installed';
+        } else if (ok && entry.cmd === 'app_uninstall') {
+          status = 'uninstalled';
+          message = msg.data?.result === 'already_removed' ? 'Package was not installed' : 'Uninstalled';
+        }
+        deploymentsRepo.finishTarget(
+          entry.deploymentTargetId,
+          status,
+          message,
+          ok ? null : String(msg.err || 'command failed'),
+        );
+        deploymentsRepo.refreshDeploymentStatus(target.deployment_id);
+      }
     }
 
     commandsRepo.finishLog(entry.logId, {
@@ -353,6 +415,7 @@ module.exports = {
   sendRawCommand,
   dispatchFromAdminWs,
   handleDeviceResult,
+  handleAppStatus,
   resolveCmd,
   isBlockedForApiKey,
   API_KEY_BLOCKED_CMDS,

@@ -73,10 +73,14 @@ function readApkBadging(apkPath) {
         /package: name='([^']*)' versionCode='([^']*)' versionName='([^']*)'/
       );
       if (match) {
+        const sdk = output.match(/sdkVersion:'([^']*)'/);
+        const label = output.match(/application-label[^:]*:'([^']*)'/);
         return {
           packageName: match[1],
           versionCode: Number(match[2]) || 0,
           versionName: match[3] || '',
+          minSdk: sdk ? Number(sdk[1]) || null : null,
+          label: label ? label[1] : '',
         };
       }
     } catch {
@@ -91,17 +95,21 @@ function readApkBadging(apkPath) {
         /package: name='([^']*)' versionCode='([^']*)' versionName='([^']*)'/
       );
       if (match) {
+        const sdk = output.match(/sdkVersion:'([^']*)'/);
+        const label = output.match(/application-label[^:]*:'([^']*)'/);
         return {
           packageName: match[1],
           versionCode: Number(match[2]) || 0,
           versionName: match[3] || '',
+          minSdk: sdk ? Number(sdk[1]) || null : null,
+          label: label ? label[1] : '',
         };
       }
     } catch {
       // ignore
     }
   }
-  return { packageName: null, versionCode: 0, versionName: '' };
+  return { packageName: null, versionCode: 0, versionName: '', minSdk: null, label: '' };
 }
 
 function sha256Base64Url(filePath) {
@@ -112,6 +120,19 @@ function sha256Base64Url(filePath) {
 
 /** base64url of the signing certificate SHA-256, as Android provisioning expects. */
 const checksumCache = new Map();
+
+/** Signer certificate SHA-256 (hex) for any APK, bypassing client-specific overrides. */
+function signerDigestFor(apkPath) {
+  const apksigner = findSdkTool('apksigner');
+  if (!apksigner) return null;
+  try {
+    const output = runTool(apksigner, ['verify', '--print-certs', apkPath]);
+    const match = output.match(/certificate SHA-256 digest:\s*([0-9a-fA-F]{64})/);
+    return match ? match[1].toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
 
 /** SHA-256 + signer checksum for a file, cached by size and mtime. */
 function checksumsFor(apkPath) {
@@ -146,6 +167,34 @@ function signatureChecksum(apkPath) {
     // signature checksum is optional for the QR
   }
   return null;
+}
+
+/** Deletes unreferenced APK blobs and stale (>1h) upload temp files. */
+function cleanupOrphanBlobs(referencedSha256) {
+  let removed = 0;
+  const blobDir = path.join(env.APK_DIR, 'apps');
+  try {
+    for (const name of fs.readdirSync(blobDir)) {
+      if (!/^[a-f0-9]{64}\.apk$/.test(name)) continue;
+      if (!referencedSha256.has(name.slice(0, 64))) {
+        try { fs.unlinkSync(path.join(blobDir, name)); removed += 1; } catch { /* ignore */ }
+      }
+    }
+  } catch { /* no apps dir yet */ }
+  try {
+    const now = Date.now();
+    for (const name of fs.readdirSync(env.APK_DIR)) {
+      if (!name.startsWith('.upload-') || !name.endsWith('.tmp')) continue;
+      try {
+        const stat = fs.statSync(path.join(env.APK_DIR, name));
+        if (now - stat.mtimeMs > 3600_000) {
+          fs.unlinkSync(path.join(env.APK_DIR, name));
+          removed += 1;
+        }
+      } catch { /* ignore */ }
+    }
+  } catch { /* ignore */ }
+  return removed;
 }
 
 function latestPath() {
@@ -279,5 +328,8 @@ module.exports = {
   readLatest,
   checksumsFor,
   signatureChecksum,
+  signerDigestFor,
+  cleanupOrphanBlobs,
+  readApkBadging,
   base64url,
 };

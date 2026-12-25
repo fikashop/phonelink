@@ -35,6 +35,12 @@ cd web-next && npm ci && npm run build && cd ..
 > If the VPS has ≤2 GB RAM, add swap before the web build:
 > `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`
 
+> **APK metadata parsing (optional):** App Repository uploads read package,
+> version, and signer from the APK via Android SDK `aapt2`/`apksigner` when
+> present (`command -v aapt2`). Without them, uploads still work — the uploader
+> supplies package name and version code in the console form instead. The web
+> build itself never needs the Android SDK.
+
 ## 3. Configure (.env at project root)
 
 ```bash
@@ -120,8 +126,11 @@ QR** in the web console and confirm ONLINE + mirror/commands.
 
 - **Updates:** `git pull`, rebuild `web-next` if it changed,
   `pm2 restart phonelink phonelink-web`, reload Caddy only if its file changed.
-- **Backups:** nightly SQLite-safe copy, e.g.
-  `sqlite3 <db-path> ".backup ~/backups/phonelink-$(date +%F).db"` (keep 7, copy off-server).
+- **Backups:** nightly SQLite-safe copy **plus the APK repository blobs** — both
+  together, or version downloads 404 after a restore:
+  `sqlite3 <db-path> ".backup ~/backups/phonelink-$(date +%F).db"` and
+  `tar czf ~/backups/phonelink-apks-$(date +%F).tar.gz -C <data-dir> apk`
+  (keep 7, copy off-server; `<data-dir>` is `PHONELINK_APK_DIR`, default: alongside the DB).
 - **Logs:** `pm2 logs`; `/var/log/caddy/phonelink.access.log` (redacted).
 - **SSH:** key-only auth + fail2ban recommended.
 

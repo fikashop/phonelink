@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   title: 'About',
   description:
     'PhoneLink provides Android device administration through a relay server, browser console, mobile admin app, CLI, and a documented API.',
+  robots: { index: false, follow: true },
 };
 
 export default function AboutPage() {

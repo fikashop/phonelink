@@ -4,14 +4,18 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -42,8 +46,11 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
 import java.net.Inet4Address
+import java.net.URL
 import java.net.NetworkInterface
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -875,6 +882,349 @@ object DeviceOperations {
   private fun deleteRecursive(f: File): Boolean {
     if (f.isDirectory) f.listFiles()?.forEach { deleteRecursive(it) }
     return f.delete()
+  }
+
+  // ============ Application Repository (install / uninstall / inventory) ============
+
+  fun appInventory(context: Context): Map<String, Any?> {
+    val pm = context.packageManager
+    @Suppress("DEPRECATION")
+    val packages = pm.getInstalledPackages(0)
+    val apps = packages.map { pkg ->
+      val info = pkg.applicationInfo
+      mapOf<String, Any?>(
+        "packageName" to pkg.packageName,
+        "label" to (info?.let { pm.getApplicationLabel(it).toString() } ?: pkg.packageName),
+        "versionName" to (pkg.versionName ?: ""),
+        "versionCode" to (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkg.longVersionCode else pkg.versionCode.toLong()),
+        "system" to (((info?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) != 0),
+        "enabled" to (info?.enabled ?: true),
+        "firstInstallTime" to pkg.firstInstallTime,
+        "lastUpdateTime" to pkg.lastUpdateTime
+      )
+    }.sortedBy { (it["label"] as String).lowercase() }
+    return mapOf(
+      "apps" to apps,
+      "count" to apps.size,
+      "reportedAt" to System.currentTimeMillis(),
+      "deviceOwner" to isDeviceOwner(context)
+    )
+  }
+
+  private fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+  private fun installedSignerSha256(context: Context, packageName: String): String? {
+    try {
+      val pm = context.packageManager
+      val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val pi = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        pi.signingInfo?.signingCertificateHistory ?: pi.signingInfo?.apkContentsSigners
+      } else {
+        @Suppress("DEPRECATION")
+        pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES).signatures
+      }
+      val cert = signatures?.firstOrNull()?.toByteArray() ?: return null
+      return sha256Hex(cert)
+    } catch (_: Exception) {
+      return null
+    }
+  }
+
+  private fun installedVersionCode(context: Context, packageName: String): Long? {
+    return try {
+      val pi = context.packageManager.getPackageInfo(packageName, 0)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode else pi.versionCode.toLong()
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun downloadApk(
+    context: Context,
+    url: String,
+    token: String,
+    expectedSha256: String,
+    expectedSize: Long,
+    onProgress: (Int) -> Unit
+  ): File {
+    val dir = File(context.cacheDir, "apps")
+    dir.mkdirs()
+    val out = File(dir, "install-${System.currentTimeMillis()}.apk")
+    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+      connectTimeout = 30_000
+      readTimeout = 120_000
+      instanceFollowRedirects = true
+      if (token.isNotEmpty()) setRequestProperty("Authorization", "Bearer $token")
+    }
+    try {
+      val code = conn.responseCode
+      if (code !in 200..299) throw IllegalStateException("APK download failed: HTTP $code")
+      val total = conn.contentLengthLong
+      val digest = MessageDigest.getInstance("SHA-256")
+      var downloaded = 0L
+      conn.inputStream.use { input ->
+        out.outputStream().use { output ->
+          val buf = ByteArray(64 * 1024)
+          while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            output.write(buf, 0, n)
+            digest.update(buf, 0, n)
+            downloaded += n
+            if (total > 0) onProgress(((downloaded * 100) / total).toInt().coerceIn(0, 100))
+          }
+        }
+      }
+      if (expectedSize > 0 && downloaded != expectedSize) {
+        out.delete()
+        throw IllegalStateException("APK size mismatch: got $downloaded bytes, expected $expectedSize")
+      }
+      if (expectedSha256.isNotEmpty()) {
+        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        if (!actual.equals(expectedSha256.lowercase())) {
+          out.delete()
+          throw IllegalStateException("APK SHA-256 verification failed")
+        }
+      }
+      return out
+    } catch (e: Exception) {
+      out.delete()
+      throw e
+    } finally {
+      conn.disconnect()
+    }
+  }
+
+  fun appInstall(
+    context: Context,
+    args: JSONObject,
+    deviceToken: String,
+    onStatus: (status: String, message: String, progress: Int?, packageName: String) -> Unit
+  ): Map<String, Any?> {
+    val packageName = args.optString("packageName").trim()
+    require(packageName.isNotEmpty()) { "packageName is required" }
+    require(packageName != context.packageName) { "Refusing to replace the PhoneLink agent itself" }
+    val url = args.optString("url").trim()
+    require(url.isNotEmpty()) { "url is required" }
+    val expectedSha256 = args.optString("sha256").trim()
+    val expectedSize = args.optLong("sizeBytes", 0L)
+    val expectedVersionCode = args.optLong("versionCode", 0L)
+    val minSdk = args.optInt("minSdk", 0)
+    val expectedSigner = args.optString("signerSha256").trim()
+
+    if (minSdk > 0 && Build.VERSION.SDK_INT < minSdk) {
+      throw IllegalStateException("Device Android API ${Build.VERSION.SDK_INT} is below the APK minimum SDK $minSdk")
+    }
+
+    val installedVersion = installedVersionCode(context, packageName)
+    if (installedVersion != null && expectedVersionCode > 0 && installedVersion >= expectedVersionCode) {
+      onStatus("already_up_to_date", "Installed version is already current", 100, packageName)
+      return mapOf(
+        "result" to "already_up_to_date",
+        "packageName" to packageName,
+        "installedVersionCode" to installedVersion,
+        "versionCode" to expectedVersionCode
+      )
+    }
+    if (installedVersion != null && expectedSigner.isNotEmpty()) {
+      val actualSigner = installedSignerSha256(context, packageName)
+      if (actualSigner == null || !actualSigner.equals(expectedSigner, ignoreCase = true)) {
+        throw IllegalStateException("APK signer does not match the installed application signer")
+      }
+    }
+
+    if (expectedSize > 0) {
+      val available = StatFs(context.cacheDir.path).availableBytes
+      if (available < expectedSize * 3 / 2) {
+        throw IllegalStateException("Insufficient storage: $available bytes available, APK needs $expectedSize bytes")
+      }
+    }
+
+    onStatus("downloading", "Downloading APK", 0, packageName)
+    val apkFile = downloadApk(context, url, deviceToken, expectedSha256, expectedSize) { pct ->
+      onStatus("downloading", "Downloading APK", pct, packageName)
+    }
+
+    try {
+      onStatus("verifying", "Verifying APK integrity", 100, packageName)
+      val installer = context.packageManager.packageInstaller
+      val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        params.setAppPackageName(packageName)
+        if (isDeviceOwner(context)) {
+          params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+      }
+      val sessionId = installer.createSession(params)
+      val latch = CountDownLatch(1)
+      var callbackStatus = PackageInstaller.STATUS_FAILURE
+      var callbackMessage = ""
+      val action = "expo.modules.phonelink.APP_INSTALL_RESULT.$sessionId"
+      val receiver = object : BroadcastReceiver() {
+        override fun onReceive(rctx: Context, intent: Intent) {
+          val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+          val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
+          if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            onStatus("awaiting_user_confirmation", "Waiting for user confirmation", null, packageName)
+            @Suppress("DEPRECATION")
+            val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+            if (confirm != null) {
+              confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              try {
+                rctx.startActivity(confirm)
+              } catch (e: Exception) {
+                callbackStatus = PackageInstaller.STATUS_FAILURE
+                callbackMessage = "Could not launch the system install confirmation: ${e.message}"
+                latch.countDown()
+              }
+            } else {
+              callbackStatus = PackageInstaller.STATUS_FAILURE
+              callbackMessage = "System install confirmation intent unavailable"
+              latch.countDown()
+            }
+          } else {
+            callbackStatus = status
+            callbackMessage = message
+            latch.countDown()
+          }
+        }
+      }
+      val filter = IntentFilter(action)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      } else {
+        @Suppress("DEPRECATION")
+        context.registerReceiver(receiver, filter)
+      }
+
+      val session = installer.openSession(sessionId)
+      try {
+        val out = session.openWrite("base.apk", 0, apkFile.length())
+        try {
+          apkFile.inputStream().use { it.copyTo(out) }
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) session.fsync(out)
+        } finally {
+          out.close()
+        }
+        onStatus("installing", "Installing APK", null, packageName)
+        val callbackIntent = Intent(action).setPackage(context.packageName)
+        val pending = PendingIntent.getBroadcast(
+          context, sessionId, callbackIntent,
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        session.commit(pending.intentSender)
+      } catch (e: Exception) {
+        try { session.abandon() } catch (_: Exception) { }
+        throw e
+      } finally {
+        try { session.close() } catch (_: Exception) { }
+      }
+
+      val done = latch.await(10, TimeUnit.MINUTES)
+      try { context.unregisterReceiver(receiver) } catch (_: Exception) { }
+      if (!done) throw IllegalStateException("Installation timed out awaiting the system callback")
+
+      return when (callbackStatus) {
+        PackageInstaller.STATUS_SUCCESS -> {
+          onStatus("installed", "Installation succeeded", 100, packageName)
+          mapOf(
+            "result" to "installed",
+            "packageName" to packageName,
+            "versionCode" to expectedVersionCode,
+            "deviceOwner" to isDeviceOwner(context)
+          )
+        }
+        else -> throw IllegalStateException("Install failed ($callbackStatus): $callbackMessage")
+      }
+    } finally {
+      apkFile.delete()
+    }
+  }
+
+  fun appUninstall(
+    context: Context,
+    args: JSONObject,
+    onStatus: (status: String, message: String, progress: Int?, packageName: String) -> Unit
+  ): Map<String, Any?> {
+    val packageName = args.optString("packageName").trim()
+    require(packageName.isNotEmpty()) { "packageName is required" }
+    require(packageName != context.packageName) { "Refusing to uninstall the PhoneLink agent itself" }
+
+    if (installedVersionCode(context, packageName) == null) {
+      onStatus("already_removed", "Package is not installed", 100, packageName)
+      return mapOf("result" to "already_removed", "packageName" to packageName)
+    }
+
+    onStatus("uninstalling", "Uninstalling application", null, packageName)
+
+    // Device Owner path: silent uninstall via PackageInstaller callback.
+    if (isDeviceOwner(context)) {
+      val installer = context.packageManager.packageInstaller
+      val latch = CountDownLatch(1)
+      var callbackStatus = PackageInstaller.STATUS_FAILURE
+      var callbackMessage = ""
+      val action = "expo.modules.phonelink.APP_UNINSTALL_RESULT.$packageName"
+      val receiver = object : BroadcastReceiver() {
+        override fun onReceive(rctx: Context, intent: Intent) {
+          callbackStatus = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+          callbackMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
+          latch.countDown()
+        }
+      }
+      val filter = IntentFilter(action)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      } else {
+        @Suppress("DEPRECATION")
+        context.registerReceiver(receiver, filter)
+      }
+      try {
+        @Suppress("DEPRECATION")
+        val uninstallPending = PendingIntent.getBroadcast(
+          context, packageName.hashCode(), Intent(action).setPackage(context.packageName),
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        installer.uninstall(packageName, uninstallPending.intentSender)
+        val done = latch.await(3, TimeUnit.MINUTES)
+        if (!done) throw IllegalStateException("Uninstall timed out awaiting the system callback")
+      } finally {
+        try { context.unregisterReceiver(receiver) } catch (_: Exception) { }
+      }
+      if (callbackStatus == PackageInstaller.STATUS_SUCCESS) {
+        onStatus("uninstalled", "Uninstall succeeded", 100, packageName)
+        return mapOf("result" to "uninstalled", "packageName" to packageName, "deviceOwner" to true)
+      }
+      throw IllegalStateException("Uninstall failed ($callbackStatus): $callbackMessage")
+    }
+
+    // Non-Device-Owner path: system confirmation dialog, then watch for the
+    // package-removed broadcast to learn the outcome.
+    val latch = CountDownLatch(1)
+    val receiver = object : BroadcastReceiver() {
+      override fun onReceive(rctx: Context, intent: Intent) {
+        if (intent.data?.schemeSpecificPart == packageName) latch.countDown()
+      }
+    }
+    val filter = IntentFilter(Intent.ACTION_PACKAGE_REMOVED).apply { addDataScheme("package") }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    } else {
+      @Suppress("DEPRECATION")
+      context.registerReceiver(receiver, filter)
+    }
+    try {
+      onStatus("awaiting_user_confirmation", "Waiting for user confirmation", null, packageName)
+      val deleteIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(deleteIntent)
+      val done = latch.await(3, TimeUnit.MINUTES)
+      if (!done) throw IllegalStateException("Uninstall was not confirmed within 3 minutes")
+    } finally {
+      try { context.unregisterReceiver(receiver) } catch (_: Exception) { }
+    }
+    onStatus("uninstalled", "Uninstall succeeded", 100, packageName)
+    return mapOf("result" to "uninstalled", "packageName" to packageName, "deviceOwner" to false)
   }
 
   // ============ Device Owner (DPC) Integration ============

@@ -6,7 +6,12 @@ const BASE = (process.env.NEXT_PUBLIC_SITE_URL || 'https://phonelink.fikashop.ap
 export default function sitemap(): MetadataRoute.Sitemap {
   const now = new Date();
   const paths = Array.from(
-    new Set([...MARKETING_ROUTES.filter((p) => p !== '/privacy' && p !== '/terms'), '/docs']),
+    new Set([
+      ...MARKETING_ROUTES.filter(
+        (p) => !['/privacy', '/terms', '/company/about', '/company/contact'].includes(p),
+      ),
+      '/docs',
+    ]),
   );
   return paths.map((path) => ({
     url: `${BASE}${path === '/' ? '' : path}` || BASE,

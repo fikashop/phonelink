@@ -66,6 +66,8 @@ module.exports = {
   APK_PATH: path.resolve(process.env.PHONELINK_APK_PATH || path.join(ROOT_DIR, '..', 'mobile', 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk')),
   APK_DIR: path.resolve(process.env.PHONELINK_APK_DIR || path.join(DATA_DIR, 'apk')),
   APK_KEEP: Number(process.env.PHONELINK_APK_KEEP) || 3,
+  MAX_APK_BYTES: Number(process.env.PHONELINK_MAX_APK_BYTES) || 512 * 1024 * 1024,
+  APK_DIR_MAX_BYTES: Number(process.env.PHONELINK_APK_DIR_MAX_BYTES) || 0,
   APK_URL: (process.env.PHONELINK_APK_URL || '').trim(),
   APK_SIGNATURE_CHECKSUM: (process.env.PHONELINK_APK_SIGNATURE_CHECKSUM || '').trim(),
   APKSIGNER_PATH: (process.env.PHONELINK_APKSIGNER_PATH || '').trim(),

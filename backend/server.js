@@ -6,10 +6,16 @@ const { getDb, closeDb } = require('./src/db/database');
 const { seedTopAdmin } = require('./src/services/topAdminSeed');
 const { handleHttpRequest, lanIps } = require('./src/routes/router');
 const { attachWebSockets } = require('./src/ws/gateway');
+const deploymentsService = require('./src/services/deploymentsService');
 
 // Initialize SQLite schema and ensure stevengiki201@gmail.com Top Admin exists
 getDb();
 seedTopAdmin();
+try {
+  deploymentsService.startScheduler();
+} catch (err) {
+  console.error('[deployments] scheduler failed to start:', err.message);
+}
 
 const server = http.createServer((req, res) => {
   handleHttpRequest(req, res).catch((err) => {
