@@ -566,6 +566,7 @@ class PhoneLinkForegroundService : Service() {
     "clipboard_get" -> DeviceOperations.clipboardGet(this)
     "clipboard_set" -> DeviceOperations.clipboardSet(this, args.optString("text", ""))
     "open_url" -> DeviceOperations.openUrl(this, args.optString("url", ""))
+    "open_app" -> DeviceOperations.openApp(this, args.optString("packageName", ""))
     "fs_list" -> DeviceOperations.fsList(args.optString("path", ""))
     "fs_stat" -> DeviceOperations.fsStat(args.optString("path", ""))
     "fs_read" -> DeviceOperations.fsRead(args.optString("path", ""), args.optInt("maxBytes", 512 * 1024))

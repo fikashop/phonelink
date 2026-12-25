@@ -744,6 +744,23 @@ object DeviceOperations {
     return mapOf("result" to "set", "length" to text.length)
   }
 
+  fun openApp(context: Context, packageNameRaw: String): Map<String, Any?> {
+    val packageName = packageNameRaw.trim()
+    require(packageName.isNotEmpty()) { "packageName is required" }
+    val pm = context.packageManager
+    val launchIntent = pm.getLaunchIntentForPackage(packageName)
+      ?: Intent(Intent.ACTION_MAIN)
+        .setPackage(packageName)
+        .addCategory(Intent.CATEGORY_LAUNCHER)
+        .let { intent ->
+          if (pm.queryIntentActivities(intent, 0).isEmpty()) null else intent
+        }
+      ?: throw IllegalStateException("App has no launcher activity: $packageName")
+    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    context.startActivity(launchIntent)
+    return mapOf("result" to "opened", "packageName" to packageName, "activity" to (launchIntent.component?.className ?: ""))
+  }
+
   fun openUrl(context: Context, url: String): Map<String, Any?> {
     if (!Regex("^(https?|mailto|geo|tel):/?/?", RegexOption.IGNORE_CASE).containsMatchIn(url)) {
       throw IllegalArgumentException("Unsupported URL scheme")

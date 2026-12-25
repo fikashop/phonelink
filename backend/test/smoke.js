@@ -168,6 +168,9 @@ function attachFakePhone(ws, name) {
         reply(true, { result: 'installed', packageName: installPkg, versionCode: msg.args?.versionCode || 0 });
         break;
       }
+      case 'open_app':
+        reply(true, { result: 'opened', packageName: msg.args?.packageName || '' });
+        break;
       case 'app_uninstall':
         reply(true, { result: 'uninstalled', packageName: msg.args?.packageName || '' });
         break;
