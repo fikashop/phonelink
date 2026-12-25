@@ -624,19 +624,40 @@ class ScreenCaptureService : Service() {
     return out
   }
 
+  /**
+   * Exact hash over every visible pixel byte (row-stride aware; buffer
+   * padding excluded). Any single-pixel change flips the hash — the previous
+   * ~1,024-byte strided sample could miss small changes entirely (touch
+   * ripples, carets, small badges) and leave the mirror looking frozen.
+   * Processed in 4-byte chunks so the cost stays a few ms at 720p, far
+   * cheaper than the JPEG encode a skip saves.
+   */
   private fun frameHash(plane: android.media.Image.Plane, width: Int, height: Int): Long {
     val buf = plane.buffer.duplicate()
     buf.rewind()
     var hash = -3750763034362895579L // FNV offset basis
     hash = hash xor (width.toLong() shl 32 or height.toLong())
-    val total = buf.remaining()
-    if (total <= 0) return hash
-    val step = maxOf(1, total / 1024)
-    var i = 0
-    while (i < total) {
-      hash = hash xor (buf.get(i).toLong() and 0xFF)
-      hash *= 1099511628211L // FNV prime
-      i += step
+    val pixelStride = plane.pixelStride
+    if (pixelStride <= 0 || plane.rowStride <= 0) return hash
+    val rowBytes = width * pixelStride
+    val limit = buf.remaining()
+    var rowStart = 0
+    var row = 0
+    while (row < height && rowStart + rowBytes <= limit) {
+      val rowEnd = rowStart + rowBytes
+      var i = rowStart
+      while (i + 4 <= rowEnd) {
+        hash = hash xor (buf.getInt(i).toLong() and 0xFFFF_FFFFL)
+        hash *= 1099511628211L // FNV prime
+        i += 4
+      }
+      while (i < rowEnd) {
+        hash = hash xor (buf.get(i).toLong() and 0xFF)
+        hash *= 1099511628211L
+        i += 1
+      }
+      rowStart += plane.rowStride
+      row += 1
     }
     return hash
   }
@@ -788,7 +809,9 @@ class ScreenCaptureService : Service() {
       val height = captureHeight
       if (width <= 0 || height <= 0) return
 
-      // Duplicate-frame skip: unchanged screens (clock/idle) cost ~nothing.
+      // Duplicate-frame skip: with the exact hash above, a match means the
+      // picture is truly unchanged, so the viewer already shows it correctly.
+      // Unchanged screens still re-send once per second as a keepalive.
       val hash = frameHash(plane, width, height)
       if (hash == lastSentHash && now - lastSentAtMs < 1000L) {
         statDupSkipped++
@@ -818,9 +841,13 @@ class ScreenCaptureService : Service() {
       if (cropped !== bitmap) cropped.recycle()
       // Note: reusableBitmap is kept for the next frame (recycled in cleanup).
 
-      lastSentHash = hash
-      lastSentAtMs = now
-      sendFrame(reusableOutput.toByteArray(), width, height)
+      // Only record the hash as sent once the frame was actually queued.
+      // Recording it unconditionally (as before) swallowed frames dropped
+      // by the queue guard, leaving the viewer on a stale picture.
+      if (sendFrame(reusableOutput.toByteArray(), width, height)) {
+        lastSentHash = hash
+        lastSentAtMs = now
+      }
     } catch (_: Exception) {
       // Skip a bad frame rather than killing the capture session.
     } finally {
@@ -828,13 +855,16 @@ class ScreenCaptureService : Service() {
     }
   }
 
-  private fun sendFrame(bytes: ByteArray, width: Int, height: Int) {
-    val current = socket ?: return
-    if (current.queueSize() > MAX_QUEUED_BYTES) { statFramesDropped++; return }
+  // Returns true only when the frame was actually queued for sending, so
+  // callers can avoid marking a dropped frame as delivered.
+  private fun sendFrame(bytes: ByteArray, width: Int, height: Int): Boolean {
+    val current = socket ?: return false
+    if (current.queueSize() > MAX_QUEUED_BYTES) { statFramesDropped++; return false }
     val key = e2eKey
     val sid = e2eSessionId
     if (key != null && sid != null) {
       val seq = frameSequence++
+      var accepted = false
       try {
         val enc = ScreenCrypto.encrypt(key, ScreenCrypto.aad("frame", sid, seq), bytes)
         if (e2eBinary) {
@@ -847,8 +877,8 @@ class ScreenCaptureService : Service() {
             .put("at", System.currentTimeMillis())
             .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
           val packet = binaryPacket(1, header, enc.data)
-          current.send(packet.toByteString())
-          statBytesSent += packet.size
+          accepted = current.send(packet.toByteString())
+          if (accepted) statBytesSent += packet.size
         } else {
           val payload = JSONObject()
             .put("t", "frame_enc")
@@ -861,15 +891,15 @@ class ScreenCaptureService : Service() {
             .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
             .put("data", Base64.encodeToString(enc.data, Base64.NO_WRAP))
             .toString()
-          statBytesSent += payload.length
-          current.send(payload)
+          accepted = current.send(payload)
+          if (accepted) statBytesSent += payload.length
         }
-        statFramesSent++
+        if (accepted) statFramesSent++
       } catch (_: Exception) {
         // In E2E mode a failed encryption drops the frame; never plaintext.
       }
       updateAdaptive(current.queueSize())
-      return
+      return accepted
     }
     val payload = JSONObject()
       .put("t", "frame")
@@ -878,10 +908,13 @@ class ScreenCaptureService : Service() {
       .put("at", System.currentTimeMillis())
       .put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
       .toString()
-    statBytesSent += payload.length
-    statFramesSent++
-    current.send(payload)
+    val accepted = current.send(payload)
+    if (accepted) {
+      statBytesSent += payload.length
+      statFramesSent++
+    }
     updateAdaptive(current.queueSize())
+    return accepted
   }
 
   private fun openSocket() {
