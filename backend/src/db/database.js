@@ -153,11 +153,20 @@ CREATE TABLE IF NOT EXISTS apps (
   package_name TEXT NOT NULL,
   name TEXT NOT NULL,
   owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  visibility TEXT NOT NULL DEFAULT 'owner',
   created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   UNIQUE(owner_user_id, package_name)
 );
+
+CREATE TABLE IF NOT EXISTS app_shares (
+  app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (app_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_shares_user ON app_shares(user_id);
 
 CREATE TABLE IF NOT EXISTS app_versions (
   id TEXT PRIMARY KEY,
@@ -260,6 +269,7 @@ function getDb() {
         package_name TEXT NOT NULL,
         name TEXT NOT NULL,
         owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        visibility TEXT NOT NULL DEFAULT 'owner',
         created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
@@ -281,6 +291,10 @@ function getDb() {
     db.exec('PRAGMA foreign_keys = ON');
   }
   db.exec('PRAGMA foreign_keys = ON');
+  const rebuiltAppColumns = db.prepare('PRAGMA table_info(apps)').all();
+  if (rebuiltAppColumns.length && !rebuiltAppColumns.some((column) => column.name === 'visibility')) {
+    db.exec("ALTER TABLE apps ADD COLUMN visibility TEXT NOT NULL DEFAULT 'owner'");
+  }
   // Reset transient online flags on startup; live sockets mark devices online as they connect.
   db.exec('UPDATE devices SET is_online = 0');
   dbInstance = db;

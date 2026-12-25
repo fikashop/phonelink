@@ -25,6 +25,7 @@ interface AppEntry {
   packageName: string;
   name: string;
   ownerEmail: string | null;
+  visibility: string;
   latestVersion: AppVersion | null;
   versionCount: number;
   createdAt: number;
@@ -148,6 +149,15 @@ export default function AppsPage() {
                     <td>
                       <strong>{app.name}</strong>
                       <div className="small dim">{app.packageName}</div>
+                      {app.visibility === 'platform' ? (
+                        <span style={{ display: 'inline-block', marginTop: 4, padding: '1px 8px', borderRadius: 999, fontSize: 10, fontWeight: 700, background: 'rgba(61,139,255,.18)', color: '#3d8bff' }}>
+                          Platform
+                        </span>
+                      ) : app.visibility === 'shared' ? (
+                        <span style={{ display: 'inline-block', marginTop: 4, padding: '1px 8px', borderRadius: 999, fontSize: 10, fontWeight: 700, background: 'rgba(245,166,35,.16)', color: '#f5a623' }}>
+                          Shared
+                        </span>
+                      ) : null}
                     </td>
                     {isTopAdmin ? <td className="small">{app.ownerEmail || '--'}</td> : null}
                     <td>{app.latestVersion ? `${app.latestVersion.versionName} (${app.latestVersion.versionCode})` : '--'}</td>

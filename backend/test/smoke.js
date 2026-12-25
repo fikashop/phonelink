@@ -875,6 +875,46 @@ async function main() {
       && rangeDownload.body.equals(fakeApk.subarray(0, 4))
       && String(rangeDownload.headers['content-range'] || '').startsWith('bytes 0-3/'));
 
+    // 10d2. Publish targets: platform-wide + selected administrators
+    const admin2Id = reg2.body?.user?.id;
+    const sneakyUpload = await uploadApk(admin1Token, {
+      packageName: 'com.example.sneaky', versionName: '1.0.0', versionCode: '1', visibility: 'platform',
+    });
+    check('regular admin cannot publish platform-wide', sneakyUpload.status === 403);
+    const platformUpload = await uploadApk(topToken, {
+      packageName: 'com.example.platform', versionName: '1.0.0', versionCode: '1', visibility: 'platform', name: 'Platform App',
+    });
+    check('top admin publishes platform-wide app', platformUpload.status === 201
+      && platformUpload.body?.app?.visibility === 'platform');
+    const platformVersionId = platformUpload.body?.version?.id;
+    const admin1Lib = await api('GET', '/api/apps', null, admin1Token);
+    check('platform app visible to other admins', (admin1Lib.body?.apps || []).some(
+      (a) => a.packageName === 'com.example.platform' && a.visibility === 'platform'));
+    const platformVersions = await api('GET', `/api/apps/${encodeURIComponent(platformUpload.body?.app?.id || '')}/versions`, null, admin2Token);
+    check('platform app versions readable by other admins', platformVersions.status === 200 && (platformVersions.body?.versions || []).length === 1);
+    const platformDownload = await rawDownload(`/api/app-versions/${encodeURIComponent(platformVersionId || '')}/download`, admin1Token);
+    check('platform app downloadable by other admins', platformDownload.status === 200 && platformDownload.body.equals(fakeApk));
+    const sharedUpload = await uploadApk(topToken, {
+      packageName: 'com.example.shared', versionName: '1.0.0', versionCode: '1',
+      visibility: 'shared', userIds: admin2Id, name: 'Shared App',
+    });
+    check('top admin publishes shared app', sharedUpload.status === 201
+      && sharedUpload.body?.app?.visibility === 'shared'
+      && (sharedUpload.body?.app?.sharedUserIds || []).includes(admin2Id));
+    const admin2Lib = await api('GET', '/api/apps', null, admin2Token);
+    check('shared app visible to selected admin', (admin2Lib.body?.apps || []).some((a) => a.packageName === 'com.example.shared'));
+    const admin1LibAfterShared = await api('GET', '/api/apps', null, admin1Token);
+    check('shared app hidden from unselected admins', !(admin1LibAfterShared.body?.apps || []).some((a) => a.packageName === 'com.example.shared'));
+    const sharedVersionsForeign = await api('GET', `/api/apps/${encodeURIComponent(sharedUpload.body?.app?.id || '')}/versions`, null, admin1Token);
+    check('shared app versions hidden from unselected admins', sharedVersionsForeign.status === 404);
+    const platformDep = await api('POST', '/api/deployments', {
+      action: 'install', appVersionId: platformVersionId, deviceIds: [claim1.body.device.id],
+    }, admin1Token);
+    await wait(700);
+    const platformDepDetail = await api('GET', `/api/deployments/${encodeURIComponent(platformDep.body?.deployment?.id || '')}`, null, admin1Token);
+    check('regular admin can deploy platform app to own device', platformDep.status === 201
+      && platformDepDetail.body?.deployment?.status === 'completed');
+
     // 10e. App agent commands (Phase 2): inventory cache + install progress
     const inventoryRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'app_inventory', timeoutMs: 10000 }, admin1Token);
     check('app_inventory returns installed apps', inventoryRes.status === 200 && inventoryRes.body?.ok === true

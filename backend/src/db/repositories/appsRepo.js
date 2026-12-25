@@ -11,6 +11,8 @@ function formatApp(row) {
     name: row.name,
     ownerUserId: row.owner_user_id || null,
     ownerEmail: row.owner_email || null,
+    visibility: row.visibility || 'owner',
+    sharedUserIds: row.shared_user_ids ? String(row.shared_user_ids).split(',').filter(Boolean) : [],
     createdBy: row.created_by || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -41,12 +43,39 @@ const VERSION_SELECT = `
   LEFT JOIN users u ON u.id = v.uploaded_by
 `;
 
+const APP_SELECT = `
+  SELECT a.*, u.email AS owner_email, GROUP_CONCAT(s.user_id) AS shared_user_ids
+  FROM apps a
+  LEFT JOIN users u ON u.id = a.owner_user_id
+  LEFT JOIN app_shares s ON s.app_id = a.id
+`;
+
 function findAppById(id) {
-  return getDb().prepare(`
-    SELECT a.*, u.email AS owner_email
-    FROM apps a LEFT JOIN users u ON u.id = a.owner_user_id
-    WHERE a.id = ?
-  `).get(id) || null;
+  return getDb().prepare(`${APP_SELECT} WHERE a.id = ? GROUP BY a.id`).get(id) || null;
+}
+
+function listSharedUserIds(appId) {
+  return getDb().prepare('SELECT user_id FROM app_shares WHERE app_id = ?').all(appId)
+    .map((r) => r.user_id);
+}
+
+function setAppShares(appId, userIds) {
+  const db = getDb();
+  db.prepare('DELETE FROM app_shares WHERE app_id = ?').run(appId);
+  const insert = db.prepare('INSERT OR IGNORE INTO app_shares (app_id, user_id) VALUES (?, ?)');
+  for (const userId of [...new Set(userIds || [])]) {
+    if (userId) insert.run(appId, userId);
+  }
+}
+
+function canUserSeeApp(user, app) {
+  if (!user || !app) return false;
+  if (user.role === 'top_admin') return true;
+  if (app.owner_user_id === user.id) return true;
+  if ((app.visibility || 'owner') === 'platform') return true;
+  const share = getDb().prepare('SELECT 1 AS found FROM app_shares WHERE app_id = ? AND user_id = ?')
+    .get(app.id, user.id);
+  return Boolean(share);
 }
 
 function findAppByPackageForOwner(packageName, ownerUserId) {
@@ -54,17 +83,19 @@ function findAppByPackageForOwner(packageName, ownerUserId) {
     .get(packageName, ownerUserId) || null;
 }
 
-function upsertApp({ packageName, name, userId }) {
+function upsertApp({ packageName, name, userId, visibility = 'owner', sharedUserIds = [] }) {
   const now = Date.now();
   const id = crypto.randomUUID();
   const row = getDb().prepare(`
-    INSERT INTO apps (id, package_name, name, owner_user_id, created_by, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO apps (id, package_name, name, owner_user_id, visibility, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(owner_user_id, package_name) DO UPDATE SET
       name = excluded.name,
+      visibility = excluded.visibility,
       updated_at = excluded.updated_at
     RETURNING *
-  `).get(id, packageName, name, userId, userId || null, now, now);
+  `).get(id, packageName, name, userId, visibility, userId || null, now, now);
+  setAppShares(row.id, visibility === 'shared' ? sharedUserIds : []);
   return findAppById(row.id);
 }
 
@@ -101,13 +132,15 @@ function listVersions(appId) {
 }
 
 function listAppsWithLatest(user) {
-  const select = `
-    SELECT a.*, u.email AS owner_email
-    FROM apps a LEFT JOIN users u ON u.id = a.owner_user_id
-  `;
   const apps = user && user.role !== 'top_admin'
-    ? getDb().prepare(`${select} WHERE a.owner_user_id = ? ORDER BY a.name ASC, a.package_name ASC`).all(user.id)
-    : getDb().prepare(`${select} ORDER BY a.name ASC, a.package_name ASC`).all();
+    ? getDb().prepare(`
+        ${APP_SELECT}
+        WHERE a.owner_user_id = ? OR a.visibility = 'platform'
+           OR a.id IN (SELECT app_id FROM app_shares WHERE user_id = ?)
+        GROUP BY a.id
+        ORDER BY a.name ASC, a.package_name ASC
+      `).all(user.id, user.id)
+    : getDb().prepare(`${APP_SELECT} GROUP BY a.id ORDER BY a.name ASC, a.package_name ASC`).all();
   return apps.map((row) => {
     const latest = getDb().prepare(`${VERSION_SELECT} WHERE v.app_id = ? ORDER BY v.version_code DESC LIMIT 1`)
       .get(row.id);
@@ -131,6 +164,8 @@ module.exports = {
   formatVersion,
   findAppById,
   findAppByPackageForOwner,
+  listSharedUserIds,
+  canUserSeeApp,
   upsertApp,
   findVersionByAppAndCode,
   findVersionById,

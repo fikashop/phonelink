@@ -133,7 +133,21 @@ async function handleUpload(req, res, user) {
 
     const signerSha256 = apkService.signerDigestFor(tmpPath);
     const appName = manual.name || badging.label || packageName.split('.').pop() || packageName;
-    const app = appsRepo.upsertApp({ packageName, name: appName, userId: user.id });
+    const visibility = ['owner', 'platform', 'shared'].includes(q.get('visibility') || '')
+      ? q.get('visibility') : 'owner';
+    let sharedUserIds = [];
+    if (visibility === 'shared') {
+      sharedUserIds = (q.get('userIds') || '').split(',').map((s) => s.trim()).filter(Boolean);
+      if (!sharedUserIds.length || sharedUserIds.length > 100) {
+        throw httpError(400, 'Select between 1 and 100 administrators to share this app with');
+      }
+      for (const targetId of sharedUserIds) {
+        if (!usersRepo.findById(targetId)) {
+          throw httpError(400, `Unknown administrator: ${targetId}`);
+        }
+      }
+    }
+    const app = appsRepo.upsertApp({ packageName, name: appName, userId: user.id, visibility, sharedUserIds });
 
     const blobDir = path.join(env.APK_DIR, 'apps');
     env.ensureDir(blobDir);
@@ -174,11 +188,13 @@ function authorizeDownload(req, app) {
   if (!token || !app) return false;
   const jwtUser = resolveUserFromToken(token);
   if (jwtUser) {
-    return jwtUser.role === 'top_admin' || jwtUser.id === app.owner_user_id;
+    return appsRepo.canUserSeeApp(jwtUser, app);
   }
   const device = devicesRepo.findByTokenHash(hashToken(token));
   if (!device) return false;
   if (device.admin_id === app.owner_user_id) return true;
+  if ((app.visibility || 'owner') === 'platform') return true;
+  if (appsRepo.listSharedUserIds(app.id).includes(device.admin_id)) return true;
   // Top-Admin-owned apps (e.g. the PhoneLink client) stay downloadable by
   // paired devices; scoped deployment tokens remain the primary path.
   const owner = usersRepo.findById(app.owner_user_id);
@@ -245,6 +261,16 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
   if (req.method === 'POST' && urlPath === '/api/apps/upload') {
     const user = requireJwt(req, res);
     if (!user) return true;
+    const uploadQuery = new URL(req.url, 'http://localhost').searchParams;
+    const requestedVisibility = uploadQuery.get('visibility') || 'owner';
+    if (!['owner', 'platform', 'shared'].includes(requestedVisibility)) {
+      sendJson(res, 400, { error: "visibility must be 'owner', 'platform' or 'shared'" });
+      return true;
+    }
+    if (requestedVisibility !== 'owner' && user.role !== 'top_admin') {
+      sendJson(res, 403, { error: 'Only the Top Admin can publish apps platform-wide or to selected administrators' });
+      return true;
+    }
     await handleUpload(req, res, user);
     return true;
   }
@@ -264,7 +290,7 @@ async function handleAppRepositoryRoutes(req, res, urlPath) {
     const user = requireJwt(req, res);
     if (!user) return true;
     const app = appsRepo.findAppById(decodeURIComponent(versionsMatch[1]));
-    if (!app || (user.role !== 'top_admin' && app.owner_user_id !== user.id)) {
+    if (!app || !appsRepo.canUserSeeApp(user, app)) {
       sendJson(res, 404, { error: 'application not found' });
       return true;
     }

@@ -1,12 +1,34 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { apiBase, getToken } from '@/lib/api';
+import { useConsole } from '@/lib/console';
+import { api, apiBase, getToken } from '@/lib/api';
+
+interface AdminUserOption {
+  id: string;
+  email: string;
+  name?: string | null;
+  role: string;
+  isActive?: boolean;
+}
 
 export default function ApkHangarPage() {
+  const { isTopAdmin } = useConsole();
 
-  // ── Upload (Top Admin only, enforced server-side too) ─────────────────
+  // ── Publish target (Top Admin only; default: my account only) ─────────
+  const [upVisibility, setUpVisibility] = useState<'owner' | 'platform' | 'shared'>('owner');
+  const [upUserIds, setUpUserIds] = useState<string[]>([]);
+  const [adminUsers, setAdminUsers] = useState<AdminUserOption[]>([]);
+
+  useEffect(() => {
+    if (!isTopAdmin) return;
+    api('/api/top-admin/users')
+      .then((res: any) => setAdminUsers(Array.isArray(res.users) ? res.users : []))
+      .catch(() => setAdminUsers([]));
+  }, [isTopAdmin]);
+
+  // ── Upload (enforced server-side too) ─────────────────────────────────
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
   const [upPackage, setUpPackage] = useState('');
@@ -35,6 +57,10 @@ export default function ApkHangarPage() {
     if (upVersionCode.trim()) params.set('versionCode', upVersionCode.trim());
     if (upMinSdk.trim()) params.set('minSdk', upMinSdk.trim());
     if (upNotes.trim()) params.set('releaseNotes', upNotes.trim());
+    if (isTopAdmin && upVisibility !== 'owner') {
+      params.set('visibility', upVisibility);
+      if (upVisibility === 'shared') params.set('userIds', upUserIds.join(','));
+    }
     const qs = params.toString();
 
     const xhr = new XMLHttpRequest();
@@ -53,6 +79,7 @@ export default function ApkHangarPage() {
         setUploadFile(null);
         setFileInputKey((k) => k + 1);
         setUpPackage(''); setUpName(''); setUpVersionName(''); setUpVersionCode(''); setUpMinSdk(''); setUpNotes('');
+        setUpVisibility('owner'); setUpUserIds([]);
       } else {
         setUploadError(data.error || `Upload failed (HTTP ${xhr.status})`);
       }
@@ -74,6 +101,46 @@ export default function ApkHangarPage() {
 
       <form className="card" style={{ marginBottom: 16 }} onSubmit={onUpload}>
           <h3>Upload APK</h3>
+          {isTopAdmin ? (
+            <div style={{ marginTop: 8 }}>
+              <div className="field" style={{ maxWidth: 360 }}>
+                <label htmlFor="up-target">Publish target</label>
+                <select
+                  id="up-target" value={upVisibility} disabled={uploading}
+                  onChange={(e) => setUpVisibility(e.target.value as any)}
+                >
+                  <option value="owner">My account only (default)</option>
+                  <option value="platform">Platform — all administrators</option>
+                  <option value="shared">Selected administrators</option>
+                </select>
+              </div>
+              {upVisibility === 'shared' ? (
+                <div className="field">
+                  <label>Share with</label>
+                  {adminUsers.filter((u) => u.role !== 'top_admin').length ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {adminUsers
+                        .filter((u) => u.role !== 'top_admin')
+                        .map((u) => (
+                          <label key={u.id} style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox" checked={upUserIds.includes(u.id)} disabled={uploading}
+                              onChange={(e) => setUpUserIds((prev) => (
+                                e.target.checked ? [...prev, u.id] : prev.filter((x) => x !== u.id)
+                              ))}
+                            />
+                            <span>{u.name || u.email}</span>
+                            <span className="small dim">{u.email}{u.isActive === false ? ' · inactive' : ''}</span>
+                          </label>
+                        ))}
+                    </div>
+                  ) : (
+                    <p className="small dim">No other administrator accounts found.</p>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <p className="small dim" style={{ marginTop: 4 }}>
             Package name, version, and minimum SDK are read from the APK when
             possible; fill them in only if this server cannot read the manifest. The file is
