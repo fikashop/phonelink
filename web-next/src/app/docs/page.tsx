@@ -6,6 +6,7 @@ import PortalIcon from '@/components/PortalIcon';
 import { apiOrigin } from '@/lib/api';
 import openApiJson from '../../../public/openapi.json';
 import CliReference from './CliReference';
+import Changelog from './Changelog';
 
 type Parameter = {
   name: string;
@@ -361,6 +362,14 @@ export default function DocsPage() {
       setSelectedId('cli-reference');
       return;
     }
+    if (item === 'changelog') {
+      setSelectedId('changelog');
+      return;
+    }
+    if (item === 'code-examples') {
+      setSelectedId('code-examples');
+      return;
+    }
     if (operation && operationById.has(operation)) {
       setSelectedId(operation);
       setRequestBody(readBodyExample(operationById.get(operation)));
@@ -559,7 +568,7 @@ export default function DocsPage() {
   };
 
   return (
-    <div className={`docs-app${isCliPage ? ' docs-app--wide' : ''}`}>
+    <div className={`docs-app${isCliPage || isChangelogPage ? ' docs-app--wide' : ''}`}>
       {navOpen ? <button className="docs-nav-backdrop" aria-label="Close endpoint navigation" onClick={() => setNavOpen(false)} /> : null}
       <aside className={`docs-sidebar${navOpen ? ' is-open' : ''}`} aria-label="API endpoint navigation">
         <div className="docs-brand-row">
@@ -855,20 +864,12 @@ export default function DocsPage() {
           ) : isCliPage ? (
             <CliReference />
           ) : isChangelogPage ? (
-            <section className="docs-static-page">
-              <h1>Changelog</h1>
-              <p className="docs-description">A record of published changes to the PhoneLink Developer API.</p>
-              <div className="docs-empty-state">
-                <span className="docs-empty-symbol"><PortalIcon name="refresh" /></span>
-                <strong>No API changelog entries have been published yet.</strong>
-                <p>The current relay reports API major version 2. The endpoint paths are currently unversioned under <code>/api/</code>.</p>
-              </div>
-            </section>
+            <Changelog />
           ) : null}
         </div>
       </main>
 
-      {!isCliPage ? (
+      {!isCliPage && !isChangelogPage ? (
       <aside className="docs-right-rail" aria-label="Request and response panels">
         <div className="docs-mobile-panel-tabs">
           <button type="button" className={mobilePanel === 'request' ? 'active' : ''} onClick={() => setMobilePanel('request')}>Request</button>
