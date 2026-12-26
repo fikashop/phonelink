@@ -2,7 +2,7 @@
   "expo": {
     "name": "PhoneLink Admin",
     "slug": "phone-link-admin",
-    "version": "2.1.9",
+    "version": "2.2.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "phonelink-admin",
@@ -18,7 +18,7 @@
     },
     "android": {
       "package": "com.phonelink.admin",
-      "versionCode": 10,
+      "versionCode": 11,
       "permissions": [
         "android.permission.CAMERA"
       ],

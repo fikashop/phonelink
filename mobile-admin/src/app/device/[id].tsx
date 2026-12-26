@@ -24,6 +24,7 @@ import { Spacing } from '@/constants/theme';
 import { useAsyncEffect } from '@/hooks/use-async-effect';
 import { useTheme } from '@/hooks/use-theme';
 import { api, type CommandLogItem, type LocationRecord, type ManagedDevice } from '@/lib/api';
+import { AdminScreenView, h264MirrorAvailable, onH264Status, startH264Mirror, stopH264Mirror } from '@/lib/adminScreen';
 import { useSession } from '@/lib/session';
 import { httpToWsUrl } from '@/lib/storage';
 
@@ -88,6 +89,8 @@ export default function DeviceControlScreen() {
 
   // Mirroring
   const [screenFrame, setScreenFrame] = useState<{ b64: string; width: number; height: number } | null>(null);
+  const [mirrorH264, setMirrorH264] = useState(false);
+  const [h264Ready, setH264Ready] = useState(false);
   const [screenAudio, setScreenAudio] = useState(false);
   const [remoteText, setRemoteText] = useState('');
   const [mirrorFull, setMirrorFull] = useState(false);
@@ -498,7 +501,68 @@ export default function DeviceControlScreen() {
     onResponderTerminationRequest: () => false,
   };
 
+  const useH264ForMirror = h264MirrorAvailable() && Boolean(AdminScreenView);
+
+  const fallbackToJpegMirror = useCallback(async () => {
+    stopH264Mirror();
+    setMirrorH264(false);
+    setH264Ready(false);
+    await runCmd('screen_stop');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await runCmd('screen_start', { width: 720, fps: 8, quality: 70, audio: screenAudio });
+  }, [runCmd, screenAudio]);
+
+  // Native H.264 pipeline status: first decoded frame confirms the path;
+  // a native error (or no frame within 30s, e.g. an older agent without
+  // H.264 support) falls back to the JPEG mirror.
+  useEffect(() => {
+    if (!mirrorH264) return;
+    let gotFirstFrame = false;
+    const timer = setTimeout(() => {
+      if (!gotFirstFrame) void fallbackToJpegMirror();
+    }, 30000);
+    const unsub = onH264Status((state) => {
+      if (state === 'firstFrame') {
+        gotFirstFrame = true;
+        setH264Ready(true);
+        clearTimeout(timer);
+      } else if (state === 'error') {
+        void fallbackToJpegMirror();
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      unsub();
+    };
+  }, [mirrorH264, fallbackToJpegMirror]);
+
+  // Stop the native stream when leaving this device screen.
+  useEffect(() => () => stopH264Mirror(), []);
+
+  const startMirror = async () => {
+    const data = await runCmd('screen_start', {
+      width: 720,
+      fps: 8,
+      quality: 70,
+      audio: screenAudio,
+      ...(useH264ForMirror ? { h264: true } : {}),
+    });
+    if (!data) return;
+    if (useH264ForMirror) {
+      const wsUrl = httpToWsUrl(serverUrl, `/ws/admin?token=${encodeURIComponent(token)}`);
+      if (startH264Mirror(wsUrl, deviceId)) {
+        setH264Ready(false);
+        setMirrorH264(true);
+        return;
+      }
+    }
+    setMirrorH264(false);
+  };
+
   const stopMirror = () => {
+    stopH264Mirror();
+    setMirrorH264(false);
+    setH264Ready(false);
     autoOpenedRef.current = false;
     setMirrorStreaming(false);
     setMirrorFull(false);
@@ -789,7 +853,7 @@ export default function DeviceControlScreen() {
               <View style={styles.row}>
                 <Pressable
                   disabled={busy}
-                  onPress={() => void runCmd('screen_start', { width: 720, fps: 8, quality: 70, audio: screenAudio })}
+                  onPress={() => void startMirror()}
                   style={[styles.primaryBtn, styles.flex]}>
                   <ThemedText style={styles.btnText}>Start Mirror</ThemedText>
                 </Pressable>
@@ -802,7 +866,19 @@ export default function DeviceControlScreen() {
                 <Switch value={screenAudio} onValueChange={setScreenAudio} />
               </View>
               <Pressable onPress={() => setMirrorFull(true)} style={styles.mirrorBox}>
-                {screenFrame ? (
+                {mirrorH264 ? (
+                  <>
+                    <AdminScreenView style={StyleSheet.absoluteFill} />
+                    {!h264Ready ? (
+                      <ThemedText type="small" themeColor="textSecondary" style={styles.mirrorWaiting}>
+                        Negotiating encrypted H.264…
+                      </ThemedText>
+                    ) : null}
+                    <View style={styles.mirrorOpenBadge}>
+                      <Text style={styles.mirrorOpenText}>⤢ Full Screen</Text>
+                    </View>
+                  </>
+                ) : screenFrame ? (
                   <>
                     <Image
                       source={{ uri: `data:image/jpeg;base64,${screenFrame.b64}` }}
@@ -991,7 +1067,14 @@ export default function DeviceControlScreen() {
                 const { width, height } = e.nativeEvent.layout;
                 setFrameBox((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
               }}>
-              {screenFrame ? (
+              {mirrorH264 ? (
+                <View style={StyleSheet.absoluteFill} {...mirrorTouchProps}>
+                  <AdminScreenView style={StyleSheet.absoluteFill} />
+                  {!h264Ready ? (
+                    <Text style={styles.fullscreenHint}>Negotiating encrypted H.264…</Text>
+                  ) : null}
+                </View>
+              ) : screenFrame ? (
                 <View style={StyleSheet.absoluteFill} {...mirrorTouchProps}>
                   <Image
                     source={{ uri: `data:image/jpeg;base64,${screenFrame.b64}` }}
@@ -1251,6 +1334,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   mirrorImg: { width: '100%', height: '100%' },
+  mirrorWaiting: { position: 'absolute', top: 12, alignSelf: 'center' },
   mirrorOpenBadge: {
     position: 'absolute',
     bottom: Spacing.two,
