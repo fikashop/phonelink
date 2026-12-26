@@ -177,7 +177,16 @@ function cleanupOrphanBlobs(referencedSha256) {
     for (const name of fs.readdirSync(blobDir)) {
       if (!/^[a-f0-9]{64}\.apk$/.test(name)) continue;
       if (!referencedSha256.has(name.slice(0, 64))) {
-        try { fs.unlinkSync(path.join(blobDir, name)); removed += 1; } catch { /* ignore */ }
+        try {
+          // Grace period: an upload renames its blob into place moments
+          // before the app_versions row is inserted. Sweeping during that
+          // window would delete a live upload (seen in production: a
+          // 2.2.1 admin blob vanished, DB row pointed at a missing file).
+          const stat = fs.statSync(path.join(blobDir, name));
+          if (Date.now() - stat.mtimeMs < 3600_000) continue;
+          fs.unlinkSync(path.join(blobDir, name));
+          removed += 1;
+        } catch { /* ignore */ }
       }
     }
   } catch { /* no apps dir yet */ }

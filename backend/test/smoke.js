@@ -1078,6 +1078,10 @@ async function main() {
     fs.mkdirSync(orphanDir, { recursive: true });
     const orphanPath = path.join(orphanDir, `${'0'.repeat(64)}.apk`);
     fs.writeFileSync(orphanPath, Buffer.from('orphan'));
+    // Sweep grace period skips blobs younger than 1h; backdate so this
+    // orphan is eligible immediately.
+    const orphanOld = new Date(Date.now() - 2 * 3600_000);
+    fs.utimesSync(orphanPath, orphanOld, orphanOld);
     let orphanGone = false;
     for (let i = 0; i < 16; i += 1) {
       await wait(500);
