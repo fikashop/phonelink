@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import PortalIcon from '@/components/PortalIcon';
 
 // Platform changelog data. Append new releases at the TOP of RELEASES
-// (newest first). Tags drive the filter chips; keep bullets user-facing:
-// what changed and why it matters, not commit hashes.
+// (newest first). Each release shows a one-line summary by default —
+// bullets only appear when the reader expands it. Keep bullets
+// user-facing: what changed and why it matters, not commit hashes.
 
 type ReleaseTag = 'Relay/API' | 'Console' | 'Agent' | 'Admin App' | 'CLI' | 'Ops';
 
@@ -12,6 +14,7 @@ interface Release {
   id: string;
   date: string;
   title: string;
+  summary: string;
   tags: ReleaseTag[];
   changes: string[];
 }
@@ -20,7 +23,8 @@ const RELEASES: Release[] = [
   {
     id: '2026-12-26-platform-operations',
     date: 'Dec 26, 2026',
-    title: 'Platform operations: Redis cache, batch queries, admin H.264',
+    title: 'Platform operations',
+    summary: 'Optional Redis cache, batch list queries, QR provisioning beside ADB, and H.264 mirroring in the admin app.',
     tags: ['Relay/API', 'Console', 'Agent', 'Admin App', 'Ops'],
     changes: [
       'Optional Redis cache for hot reads (auth users, latest locations) and rate-limit counters; PostgreSQL remains the source of truth and the relay fails open to the database if Redis is unavailable.',
@@ -35,7 +39,8 @@ const RELEASES: Release[] = [
   {
     id: '2026-12-25-postgresql',
     date: 'Dec 25, 2026',
-    title: 'PostgreSQL migration (dual-mode)',
+    title: 'PostgreSQL migration',
+    summary: 'Production database moved to PostgreSQL (dual-mode — SQLite remains the default for local development).',
     tags: ['Relay/API', 'Ops'],
     changes: [
       'The relay now runs on PostgreSQL in production via PHONELINK_DATABASE_URL; SQLite remains the default for local development and tests.',
@@ -46,7 +51,8 @@ const RELEASES: Release[] = [
   {
     id: '2026-12-25-app-repository',
     date: 'Dec 25, 2026',
-    title: 'App Repository, deployments, and per-account libraries',
+    title: 'App Repository & deployments',
+    summary: 'Per-account APK libraries and a full deployment engine, with agent app install/inventory commands.',
     tags: ['Relay/API', 'Console', 'Agent', 'CLI'],
     changes: [
       'App Repository: per-account APK libraries with immutable versions, SHA-256-addressed blobs, and metadata read from the APK.',
@@ -60,7 +66,8 @@ const RELEASES: Release[] = [
   {
     id: '2026-12-24-developer-platform',
     date: 'Dec 24, 2026',
-    title: 'Developer platform: API keys, console portal, marketing site',
+    title: 'Developer platform launch',
+    summary: 'Developer API keys, interactive docs, and the new /console portal + marketing site.',
     tags: ['Relay/API', 'Console', 'CLI', 'Ops'],
     changes: [
       'Developer API keys with read/command scopes and a safe command policy (destructive/policy commands blocked for keys).',
@@ -72,7 +79,8 @@ const RELEASES: Release[] = [
   {
     id: '2026-12-22-mirror-wave',
     date: 'Dec 22, 2026',
-    title: 'Mirroring wave: E2E binary streaming + H.264',
+    title: 'Mirroring wave',
+    summary: 'Encrypted binary screen streaming with H.264, the rebuilt console, and production deployment on Caddy/PM2.',
     tags: ['Relay/API', 'Console', 'Agent', 'Ops'],
     changes: [
       'Screen mirroring over E2E-encrypted binary WebSocket framing with adaptive quality/fps under network pressure.',
@@ -86,7 +94,8 @@ const RELEASES: Release[] = [
   {
     id: '2026-12-06-foundation',
     date: 'Dec 6, 2026',
-    title: 'Foundation: device control, locations, provisioning',
+    title: 'Foundation',
+    summary: 'Core device control, location tracking, and versioned APK publishing.',
     tags: ['Relay/API', 'Agent', 'CLI'],
     changes: [
       'Remote device commands: lock/unlock, PIN/password rules, wipe with admin-password confirmation, ring/vibrate, volume, clipboard, toasts.',
@@ -109,18 +118,33 @@ const FILTERS: Array<{ id: ReleaseTag | 'All'; label: string }> = [
 
 export default function Changelog() {
   const [filter, setFilter] = useState<ReleaseTag | 'All'>('All');
+  // Latest release starts expanded; everything else is one click away.
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([RELEASES[0].id]));
 
   const visible = useMemo(
     () => (filter === 'All' ? RELEASES : RELEASES.filter((r) => r.tags.includes(filter))),
     [filter],
   );
 
+  const allExpanded = visible.length > 0 && visible.every((r) => expanded.has(r.id));
+
+  const toggle = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const toggleAll = () =>
+    setExpanded(allExpanded ? new Set<string>() : new Set(visible.map((r) => r.id)));
+
   return (
     <section className="docs-static-page">
       <h1>Changelog</h1>
       <p className="docs-description">
-        A record of published changes across the PhoneLink platform — relay &amp; API, web console,
-        Android agent, admin app, CLI, and operations. Newest releases first.
+        New features, improvements, and fixes across the PhoneLink platform — relay, console,
+        agent, admin app, and CLI. Expand a date to read its details.
       </p>
 
       <div className="cli-toc" role="tablist" aria-label="Filter changelog by component">
@@ -139,25 +163,44 @@ export default function Changelog() {
             {f.label}
           </a>
         ))}
+        <button type="button" className="cli-toc-toggle" onClick={toggleAll}>
+          {allExpanded ? 'Collapse all' : 'Expand all'}
+        </button>
       </div>
 
-      {visible.map((release) => (
-        <section key={release.id} id={release.id} className="docs-reference-section">
-          <h2>
-            {release.title}
-          </h2>
-          <p className="docs-description" style={{ marginTop: -6 }}>
-            {release.date}
-            {' · '}
-            {release.tags.join(' · ')}
-          </p>
-          <ul>
-            {release.changes.map((change) => (
-              <li key={change.slice(0, 48)}>{change}</li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      {visible.map((release) => {
+        const open = expanded.has(release.id);
+        return (
+          <section key={release.id} id={release.id} className="docs-reference-section changelog-section">
+            <button
+              type="button"
+              className="changelog-head"
+              aria-expanded={open}
+              onClick={() => toggle(release.id)}
+            >
+              <span className={`changelog-chevron${open ? ' is-open' : ''}`}>
+                <PortalIcon name="chevron" />
+              </span>
+              <span className="changelog-head-text">
+                <span className="changelog-title-row">
+                  <strong>{release.title}</strong>
+                  <span className="changelog-date">{release.date}</span>
+                </span>
+                <span className="changelog-summary">{release.summary}</span>
+                <span className="changelog-tags">{release.tags.join(' · ')}</span>
+              </span>
+              <span className="changelog-count">{release.changes.length} changes</span>
+            </button>
+            {open ? (
+              <ul className="changelog-list">
+                {release.changes.map((change) => (
+                  <li key={change.slice(0, 48)}>{change}</li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+        );
+      })}
 
       {visible.length === 0 ? (
         <p className="docs-description">No releases tagged {filter} yet.</p>
