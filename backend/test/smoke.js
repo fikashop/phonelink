@@ -17,7 +17,10 @@ const { WebSocket } = require('ws');
 
 const PORT = 7899;
 const HOST = `127.0.0.1:${PORT}`;
-const TEST_DB = `/tmp/phonelink-smoke-${process.pid}.db`;
+const TEST_DIR = `/tmp/phonelink-smoke-${process.pid}`;
+const TEST_DB = `${TEST_DIR}/test.db`;
+const TEST_APK_DIR = `${TEST_DIR}/apk`;
+const TEST_SIG_CHECKSUM = 'c2lndGVzdA'; // base64url("sigtest")
 const TEST_SESSION = `/tmp/phonelink-smoke-session-${process.pid}.json`;
 const TOP_ADMIN_EMAIL = 'stevengiki201@gmail.com';
 const TOP_ADMIN_PASS = 'TopAdminSecret!2026';
@@ -196,6 +199,9 @@ function attachFakePhone(ws, name) {
           display: { width: 1080, height: 2400, density: 2.75, densityDpi: 420, refreshRate: 120 },
         });
         break;
+      case 'dpc_provision_command':
+        reply(true, { command: 'adb shell dpm set-device-owner com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver' });
+        break;
       default:
         reply(false, null, 'unsupported in mock');
     }
@@ -218,6 +224,9 @@ async function main() {
       ...process.env,
       PHONELINK_DB_PATH: TEST_DB,
       PHONELINK_TOP_ADMIN_PASSWORD: TOP_ADMIN_PASS,
+      PHONELINK_APK_DIR: TEST_APK_DIR,
+      PHONELINK_APK_PATH: `${TEST_DIR}/no-such-build.apk`,
+      PHONELINK_APK_SIGNATURE_CHECKSUM: TEST_SIG_CHECKSUM,
       PHONELINK_APK_DIR_MAX_BYTES: '4096',
       PHONELINK_WEB_PROXY: `http://127.0.0.1:${webStubPort}`,
     },
@@ -920,6 +929,53 @@ async function main() {
     const platformDepDetail = await api('GET', `/api/deployments/${encodeURIComponent(platformDep.body?.deployment?.id || '')}`, null, admin1Token);
     check('regular admin can deploy platform app to own device', platformDep.status === 201
       && platformDepDetail.body?.deployment?.status === 'completed');
+
+    // 10d3. Device Owner QR provisioning: auth gates, published-APK payload, download
+    const provAnon = await api('POST', '/api/provisioning/qr', { alias: 'QR Phone' });
+    check('provisioning QR requires authentication', provAnon.status === 401);
+    const provNoApk = await api('POST', '/api/provisioning/qr', { alias: 'QR Phone' }, admin1Token);
+    check('provisioning QR without published APK is 409', provNoApk.status === 409);
+    const provFakeApkPath = `/tmp/phonelink-smoke-prov-${process.pid}.apk`;
+    const provFakeApk = Buffer.from('PK\x03\x04' + 'provisioning-agent-bytes');
+    fs.writeFileSync(provFakeApkPath, provFakeApk);
+    const publishOut = await new Promise((resolve) => {
+      const p = spawn('node', [path.join(__dirname, '..', 'scripts', 'publish-apk.js'), provFakeApkPath], {
+        cwd: path.join(__dirname, '..'),
+        env: {
+          ...process.env,
+          PHONELINK_DB_PATH: TEST_DB,
+          PHONELINK_APK_DIR: TEST_APK_DIR,
+          PHONELINK_APK_SIGNATURE_CHECKSUM: TEST_SIG_CHECKSUM,
+        },
+      });
+      let out = '';
+      p.stdout.on('data', (d) => { out += d; });
+      p.stderr.on('data', (d) => { out += d; });
+      p.on('close', (code) => resolve({ code, out }));
+    });
+    check('publish-apk script publishes provisioning APK', publishOut.code === 0, publishOut.out);
+    const provRes = await api('POST', '/api/provisioning/qr', {
+      alias: 'QR Phone', wifiSsid: 'TestNet', wifiPassword: 'secret123',
+    }, admin1Token);
+    let provPayload = null;
+    try { provPayload = JSON.parse(provRes.body?.qrPayload || ''); } catch { /* checked below */ }
+    const expectedChecksum = nodeCrypto.createHash('sha256').update(provFakeApk).digest('base64')
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    check('provisioning QR payload is complete and checksummed', provRes.status === 201
+      && provPayload?.['android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME'] === 'com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver'
+      && provPayload?.['android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM'] === expectedChecksum
+      && provPayload?.['android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_SIGNATURE_CHECKSUM'] === TEST_SIG_CHECKSUM
+      && String(provPayload?.['android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION'] || '').includes('/download/')
+      && provPayload?.['android.app.extra.PROVISIONING_WIFI_SSID'] === 'TestNet'
+      && Boolean(provPayload?.['android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE']?.inviteToken)
+      && provPayload?.['android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE']?.serverUrl,
+      `status=${provRes.status} body=${JSON.stringify(provRes.body).slice(0, 300)}`);
+    const provDownload = await rawDownload(new URL(provPayload?.['android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION'] || '/download/missing.apk').pathname, '');
+    check('provisioning APK downloads unauthenticated with exact bytes', provDownload.status === 200
+      && provDownload.body.equals(provFakeApk));
+    const adbCmdRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'dpc_provision_command', timeoutMs: 10000 }, admin1Token);
+    check('ADB provisioning path retained alongside QR', adbCmdRes.status === 200
+      && String(adbCmdRes.body?.data?.command || '').includes('dpm set-device-owner com.phonelink.app'));
 
     // 10e. App agent commands (Phase 2): inventory cache + install progress
     const inventoryRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'app_inventory', timeoutMs: 10000 }, admin1Token);

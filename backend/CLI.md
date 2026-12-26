@@ -110,7 +110,7 @@ device user must confirm the current screen lock once; after that, remote
 
 ## Device Owner QR provisioning
 
-Provisioning is started from the web dashboard or admin app (**Provision Device Owner (QR)**) and requires the relay to serve the release APK at `/download/phonelink.apk`. The QR is only valid from a **factory-reset** phone's Setup Wizard — a normal scanner app cannot grant Device Owner. See the main README for the full flow and environment variables.
+Provisioning is started from the console Enroll page (**Factory-reset Device Owner QR**) and requires a published agent APK (`npm run publish-apk` in `backend/`, served at `/download/*` over HTTPS). The QR is only valid from a **factory-reset** phone's Setup Wizard — a normal scanner app cannot grant Device Owner. QR provisioning complements ADB provisioning above; either path ends with `PhoneLinkReceiver` as Device Owner and the same invite-based linking. See the main README for the full flow and environment variables.
 
 ## Device Owner / policy
 

@@ -51,8 +51,8 @@ phonelink.fikashop.app {
         }
     }
 
-    # ---- Device Owner provisioning APK download (backend handler disabled
-    # ---- until provisioning revives; requests 404 until then) ----
+    # ---- Device Owner provisioning APK download (Setup Wizard fetches the
+    # ---- published agent APK here, unauthenticated, during QR enrollment) ----
     handle /download/* {
         reverse_proxy 127.0.0.1:7842 {
             transport http {

@@ -1,5 +1,11 @@
-/* DISABLED: Device Owner QR provisioning deferred to a future release.
 'use strict';
+
+// Device Owner QR provisioning (Managed Provisioning): generates a QR payload
+// for a factory-reset phone's Setup Wizard, and serves the exact published
+// agent APK (with its checksums) for the wizard to download during setup.
+// This complements — does not replace — ADB provisioning
+// (`adb shell dpm set-device-owner ...`), which remains supported for
+// already-running devices and as a fallback if QR setup fails.
 
 const fs = require('fs');
 const path = require('path');
@@ -90,7 +96,7 @@ async function handleProvisioningRoutes(req, res, urlPath) {
   }
 
   if (req.method === 'POST' && urlPath === '/api/provisioning/qr') {
-    const user = requireJwt(req, res);
+    const user = await requireJwt(req, res);
     if (!user) return true;
 
     const apk = apkService.resolveProvisioningApk();
@@ -121,7 +127,7 @@ async function handleProvisioningRoutes(req, res, urlPath) {
     }
 
     const checksums = await apkService.checksumsFor(apk.filePath);
-    const invite = pairingRepo.createAdminInvite({
+    const invite = await pairingRepo.createAdminInvite({
       adminUserId: user.id,
       alias,
       ttlMs: env.PROVISIONING_INVITE_TTL_MS,
@@ -199,4 +205,3 @@ async function handleProvisioningRoutes(req, res, urlPath) {
 }
 
 module.exports = { handleProvisioningRoutes, APK_URL_PATH };
-*/
