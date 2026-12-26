@@ -1881,7 +1881,14 @@ a.ent-nav-button { text-decoration: none; }
   color: #14532d; background: #DCFCE7; border: 1px solid #BBF7D0;
   border-radius: 999px; padding: 2px 9px;
 }
+.changelog-head--static { cursor: default; }
+.changelog-groups { margin-top: 4px; }
+.changelog-group-title {
+  margin: 14px 0 2px 34px; color: #52657C; font-size: 12px; font-weight: 700;
+  letter-spacing: .07em; text-transform: uppercase;
+}
 .changelog-list { margin: 10px 0 4px 34px; padding: 0; }
+.changelog-groups .changelog-list { margin-top: 4px; }
 .changelog-list li { margin: 6px 0; color: #31465b; font-size: 13.5px; line-height: 1.6; }
 .mkt-cli-warning {
   background: #FEF1F1; border: 1px solid #F5C2C2; color: #9B2226;
