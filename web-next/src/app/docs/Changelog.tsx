@@ -1,21 +1,28 @@
-// Platform changelog following Keep a Changelog (https://keepachangelog.com):
-// newest first, one entry per version, ISO dates, changes grouped by type
-// (Added / Changed / Deprecated / Removed / Fixed / Security).
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import PortalIcon from '@/components/PortalIcon';
+
+// Platform changelog in the GitHub-blog style: entries grouped by month
+// as clean one-line rows (date · type · title · surface label). Clicking
+// a row expands it downward to reveal the summary and the categorized
+// changes (Keep a Changelog groups: Added / Changed / Deprecated /
+// Removed / Fixed / Security). Newest first.
 //
-// Maintenance: collect upcoming work under "Unreleased" first; at release
-// time move it into a new versioned entry at the top of ENTRIES (below
-// Unreleased). Relay & Console is unversioned, so its entries are
-// date-headed. Keep bullets user-facing: what changed and why it matters,
-// not commit hashes.
+// Maintenance: collect upcoming work in UNRELEASED first; at release time
+// move it into a new entry at the top of ENTRIES (newest first overall).
+// Relay & Console is unversioned, so its entries are date-headed.
 
 type Surface = 'Agent' | 'Admin App' | 'CLI' | 'Relay & Console';
 type ChangeType = 'Added' | 'Changed' | 'Deprecated' | 'Removed' | 'Fixed' | 'Security';
+type Kind = 'Release' | 'Improvement' | 'Security';
 
 interface Release {
   id: string;
   surface: Surface;
+  kind: Kind;
   version?: string;
-  date: string;
+  date: string; // ISO 8601 (YYYY-MM-DD), or a range for grouped early patches
   title: string;
   summary: string;
   sections: Partial<Record<ChangeType, string[]>>;
@@ -28,6 +35,7 @@ const ENTRIES: Release[] = [
   {
     id: 'agent-2.2.3',
     surface: 'Agent',
+    kind: 'Release',
     version: '2.2.3',
     date: '2026-12-26',
     title: 'Silent location grants + permission card',
@@ -44,6 +52,7 @@ const ENTRIES: Release[] = [
   {
     id: 'agent-2.2.2',
     surface: 'Agent',
+    kind: 'Improvement',
     version: '2.2.2',
     date: '2026-12-25',
     title: 'Exact frame hashing for mirroring',
@@ -58,6 +67,7 @@ const ENTRIES: Release[] = [
   {
     id: 'agent-2.2.1',
     surface: 'Agent',
+    kind: 'Release',
     version: '2.2.1',
     date: '2026-12-25',
     title: 'Signer-verified self-update',
@@ -71,6 +81,7 @@ const ENTRIES: Release[] = [
   {
     id: 'agent-2.2.0',
     surface: 'Agent',
+    kind: 'Release',
     version: '2.2.0',
     date: '2026-12-25',
     title: 'open_app command',
@@ -84,6 +95,7 @@ const ENTRIES: Release[] = [
   {
     id: 'agent-2.1.x',
     surface: 'Agent',
+    kind: 'Release',
     version: '2.1.x',
     date: '2026-12-06 – 2026-12-22',
     title: 'Foundation & encrypted mirroring',
@@ -104,6 +116,7 @@ const ENTRIES: Release[] = [
   {
     id: 'admin-2.2.1',
     surface: 'Admin App',
+    kind: 'Improvement',
     version: '2.2.1',
     date: '2026-12-26',
     title: 'Mirror crash fix',
@@ -118,6 +131,7 @@ const ENTRIES: Release[] = [
   {
     id: 'admin-2.2.0',
     surface: 'Admin App',
+    kind: 'Release',
     version: '2.2.0',
     date: '2026-12-26',
     title: 'Native H.264 mirroring',
@@ -132,6 +146,7 @@ const ENTRIES: Release[] = [
   {
     id: 'admin-2.1.x',
     surface: 'Admin App',
+    kind: 'Release',
     version: '2.1.x',
     date: '2026-12-06 – 2026-12-22',
     title: 'Login & fleet management',
@@ -150,6 +165,7 @@ const ENTRIES: Release[] = [
   {
     id: 'cli-2.7.1',
     surface: 'CLI',
+    kind: 'Release',
     version: '2.7.1',
     date: '2026-12-25',
     title: 'screen open targets the mirror page',
@@ -166,6 +182,7 @@ const ENTRIES: Release[] = [
   {
     id: 'cli-2.7.0',
     surface: 'CLI',
+    kind: 'Release',
     version: '2.7.0',
     date: '2026-12-25',
     title: 'push: publish apps from the terminal',
@@ -179,6 +196,7 @@ const ENTRIES: Release[] = [
   {
     id: 'cli-2.6.0',
     surface: 'CLI',
+    kind: 'Release',
     version: '2.6.0',
     date: '2026-12-25',
     title: 'open-app command',
@@ -192,6 +210,7 @@ const ENTRIES: Release[] = [
   {
     id: 'cli-2.5.x',
     surface: 'CLI',
+    kind: 'Improvement',
     version: '2.5.x',
     date: '2026-12-22',
     title: 'HTTPS production default & mirror support',
@@ -209,6 +228,7 @@ const ENTRIES: Release[] = [
   {
     id: 'relay-2026-12-26-ops',
     surface: 'Relay & Console',
+    kind: 'Release',
     date: '2026-12-26',
     title: 'Redis cache, batch queries & QR provisioning',
     summary: 'Faster list endpoints, an optional Redis cache, and factory-reset QR enrollment beside ADB.',
@@ -229,6 +249,7 @@ const ENTRIES: Release[] = [
   {
     id: 'relay-2026-12-25-postgresql',
     surface: 'Relay & Console',
+    kind: 'Improvement',
     date: '2026-12-25',
     title: 'PostgreSQL migration',
     summary: 'Production database moved to PostgreSQL, dual-mode with SQLite for local development.',
@@ -242,6 +263,7 @@ const ENTRIES: Release[] = [
   {
     id: 'relay-2026-12-25-app-repository',
     surface: 'Relay & Console',
+    kind: 'Release',
     date: '2026-12-25',
     title: 'App Repository & deployment engine',
     summary: 'Per-account APK libraries, scheduled deployments with live progress, and Top Admin publish targets.',
@@ -260,6 +282,7 @@ const ENTRIES: Release[] = [
   {
     id: 'relay-2026-12-24-developer-platform',
     surface: 'Relay & Console',
+    kind: 'Release',
     date: '2026-12-24',
     title: 'Developer platform launch',
     summary: 'API keys with scopes, interactive docs, and the /console portal + marketing site.',
@@ -277,6 +300,7 @@ const ENTRIES: Release[] = [
   {
     id: 'relay-2026-12-22-production-launch',
     surface: 'Relay & Console',
+    kind: 'Release',
     date: '2026-12-22',
     title: 'Production launch',
     summary: 'Rebuilt console, encrypted mirror relay, and Caddy/PM2 production deployment.',
@@ -292,13 +316,89 @@ const ENTRIES: Release[] = [
   },
 ];
 
+const FILTERS: Array<{ id: Kind | 'All'; label: string }> = [
+  { id: 'All', label: 'All' },
+  { id: 'Release', label: 'New releases' },
+  { id: 'Improvement', label: 'Improvements' },
+  { id: 'Security', label: 'Security' },
+];
+
+const MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+const MONTH_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+function monthKeyOf(date: string): string {
+  return date.slice(0, 7); // YYYY-MM (works for ranges too)
+}
+
+function monthLabel(key: string): string {
+  const [y, m] = key.split('-').map(Number);
+  return `${MONTHS[(m || 1) - 1]} ${y}`;
+}
+
+function dateChip(date: string): string {
+  const m = date.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  return `${MONTH_SHORT[Number(m[2]) - 1]} ${Number(m[3])}`;
+}
+
+function matchesFilter(release: Release, filter: Kind | 'All'): boolean {
+  if (filter === 'All') return true;
+  if (filter === 'Security') return Boolean(release.sections.Security?.length);
+  return release.kind === filter;
+}
+
 export default function Changelog() {
+  const [filter, setFilter] = useState<Kind | 'All'>('All');
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+
+  const visible = useMemo(
+    () => ENTRIES.filter((r) => matchesFilter(r, filter)),
+    [filter],
+  );
+
+  const months = useMemo(() => {
+    const groups = new Map<string, Release[]>();
+    for (const entry of visible) {
+      const key = monthKeyOf(entry.date);
+      const list = groups.get(key) || [];
+      list.push(entry);
+      groups.set(key, list);
+    }
+    return [...groups.entries()];
+  }, [visible]);
+
+  const toggle = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const renderBody = (release: Release) => (
+    <div className="gh-body">
+      <p className="gh-body-summary">{release.summary}</p>
+      {SECTION_ORDER.filter((type) => release.sections[type]?.length).map((type) => (
+        <div key={type}>
+          <h4 className="changelog-group-title">{type}</h4>
+          <ul className="changelog-list">
+            {release.sections[type]!.map((change) => (
+              <li key={change.slice(0, 48)}>{change}</li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <section className="docs-static-page">
       <h1>Changelog</h1>
       <p className="docs-description">
-        All notable changes to the PhoneLink platform will be documented on this page. The format
-        is based on{' '}
+        All notable changes to the PhoneLink platform, newest first. The format is based on{' '}
         <a href="https://keepachangelog.com/en/1.0.0/" target="_blank" rel="noreferrer">
           Keep a Changelog
         </a>
@@ -306,38 +406,91 @@ export default function Changelog() {
         <a href="https://semver.org/spec/v2.0.0.html" target="_blank" rel="noreferrer">
           Semantic Versioning
         </a>
-        .
+        . Click an entry to expand it.
       </p>
 
-      <section className="docs-reference-section" id="unreleased">
-        <h2>[Unreleased]</h2>
-        <p>
-          Nothing unreleased yet — upcoming changes are collected here and moved into a versioned
-          entry at release time.
-        </p>
+      <div className="cli-toc" role="tablist" aria-label="Filter changelog by type">
+        {FILTERS.map((f) => (
+          <a
+            key={f.id}
+            href="#unreleased"
+            role="tab"
+            aria-selected={filter === f.id}
+            className={filter === f.id ? 'active' : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              setFilter(f.id);
+            }}
+          >
+            {f.label}
+          </a>
+        ))}
+      </div>
+
+      <section id="unreleased" className="gh-entry">
+        <button
+          type="button"
+          className="gh-row"
+          aria-expanded={expanded.has('unreleased')}
+          onClick={() => toggle('unreleased')}
+        >
+          <span className="gh-date">Next</span>
+          <span className="gh-kind gh-kind--unreleased">Unreleased</span>
+          <span className="gh-title">
+            <strong>Coming next</strong>
+          </span>
+          <span className="gh-label">All surfaces</span>
+          <span className={`gh-chevron${expanded.has('unreleased') ? ' is-open' : ''}`}>
+            <PortalIcon name="chevron" />
+          </span>
+        </button>
+        {expanded.has('unreleased') ? (
+          <p className="gh-body-summary gh-body-pad">
+            Nothing unreleased yet — upcoming changes are collected here and moved into a
+            versioned entry at release time.
+          </p>
+        ) : null}
       </section>
 
-      {ENTRIES.map((release) => (
-        <section key={release.id} id={release.id} className="docs-reference-section">
-          <h2>
-            [{release.version ? `${release.surface} ${release.version}` : release.surface}] -{' '}
-            {release.date}
-          </h2>
-          <p>
-            <strong>{release.title}.</strong> {release.summary}
-          </p>
-          {SECTION_ORDER.filter((type) => release.sections[type]?.length).map((type) => (
-            <div key={type}>
-              <h3 className="changelog-group-title">{type}</h3>
-              <ul className="changelog-list">
-                {release.sections[type]!.map((change) => (
-                  <li key={change.slice(0, 48)}>{change}</li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </section>
+      {months.map(([monthKey, entries]) => (
+        <div key={monthKey}>
+          <h2 className="gh-month">{monthLabel(monthKey)}</h2>
+          {entries.map((release) => {
+            const open = expanded.has(release.id);
+            const heading = release.version
+              ? `${release.surface} ${release.version}: ${release.title}`
+              : release.title;
+            return (
+              <section key={release.id} id={release.id} className="gh-entry">
+                <button
+                  type="button"
+                  className="gh-row"
+                  aria-expanded={open}
+                  onClick={() => toggle(release.id)}
+                >
+                  <span className="gh-date">{dateChip(release.date)}</span>
+                  <span className={`gh-kind gh-kind--${release.kind.toLowerCase()}`}>
+                    {release.kind}
+                  </span>
+                  <span className="gh-title">
+                    <strong>{heading}</strong>
+                    {!open ? <span className="gh-teaser">{release.summary}</span> : null}
+                  </span>
+                  <span className="gh-label">{release.surface}</span>
+                  <span className={`gh-chevron${open ? ' is-open' : ''}`}>
+                    <PortalIcon name="chevron" />
+                  </span>
+                </button>
+                {open ? renderBody(release) : null}
+              </section>
+            );
+          })}
+        </div>
       ))}
+
+      {visible.length === 0 ? (
+        <p className="docs-description">No entries of this type yet.</p>
+      ) : null}
     </section>
   );
 }
