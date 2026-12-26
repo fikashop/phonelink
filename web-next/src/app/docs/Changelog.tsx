@@ -316,13 +316,6 @@ const ENTRIES: Release[] = [
   },
 ];
 
-const FILTERS: Array<{ id: Kind | 'All'; label: string }> = [
-  { id: 'All', label: 'All' },
-  { id: 'Release', label: 'New releases' },
-  { id: 'Improvement', label: 'Improvements' },
-  { id: 'Security', label: 'Security' },
-];
-
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -341,34 +334,28 @@ function monthLabel(key: string): string {
 function dateChip(date: string): string {
   const m = date.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return '';
-  return `${MONTH_SHORT[Number(m[2]) - 1]} ${Number(m[3])}`;
+  return `${MONTH_SHORT[Number(m[2]) - 1]}. ${Number(m[3])}`;
 }
 
-function matchesFilter(release: Release, filter: Kind | 'All'): boolean {
-  if (filter === 'All') return true;
-  if (filter === 'Security') return Boolean(release.sections.Security?.length);
-  return release.kind === filter;
+function fullDate(date: string): string {
+  const m = date.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return date;
+  return `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`;
 }
 
 export default function Changelog() {
-  const [filter, setFilter] = useState<Kind | 'All'>('All');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-
-  const visible = useMemo(
-    () => ENTRIES.filter((r) => matchesFilter(r, filter)),
-    [filter],
-  );
 
   const months = useMemo(() => {
     const groups = new Map<string, Release[]>();
-    for (const entry of visible) {
+    for (const entry of ENTRIES) {
       const key = monthKeyOf(entry.date);
       const list = groups.get(key) || [];
       list.push(entry);
       groups.set(key, list);
     }
     return [...groups.entries()];
-  }, [visible]);
+  }, []);
 
   const toggle = (id: string) =>
     setExpanded((prev) => {
@@ -397,60 +384,6 @@ export default function Changelog() {
   return (
     <section className="docs-static-page">
       <h1>Changelog</h1>
-      <p className="docs-description">
-        All notable changes to the PhoneLink platform, newest first. The format is based on{' '}
-        <a href="https://keepachangelog.com/en/1.0.0/" target="_blank" rel="noreferrer">
-          Keep a Changelog
-        </a>
-        , and this project adheres to{' '}
-        <a href="https://semver.org/spec/v2.0.0.html" target="_blank" rel="noreferrer">
-          Semantic Versioning
-        </a>
-        . Click an entry to expand it.
-      </p>
-
-      <div className="cli-toc" role="tablist" aria-label="Filter changelog by type">
-        {FILTERS.map((f) => (
-          <a
-            key={f.id}
-            href="#unreleased"
-            role="tab"
-            aria-selected={filter === f.id}
-            className={filter === f.id ? 'active' : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              setFilter(f.id);
-            }}
-          >
-            {f.label}
-          </a>
-        ))}
-      </div>
-
-      <section id="unreleased" className="gh-entry">
-        <button
-          type="button"
-          className="gh-row"
-          aria-expanded={expanded.has('unreleased')}
-          onClick={() => toggle('unreleased')}
-        >
-          <span className="gh-date">Next</span>
-          <span className="gh-kind gh-kind--unreleased">Unreleased</span>
-          <span className="gh-title">
-            <strong>Coming next</strong>
-          </span>
-          <span className="gh-label">All surfaces</span>
-          <span className={`gh-chevron${expanded.has('unreleased') ? ' is-open' : ''}`}>
-            <PortalIcon name="chevron" />
-          </span>
-        </button>
-        {expanded.has('unreleased') ? (
-          <p className="gh-body-summary gh-body-pad">
-            Nothing unreleased yet — upcoming changes are collected here and moved into a
-            versioned entry at release time.
-          </p>
-        ) : null}
-      </section>
 
       {months.map(([monthKey, entries]) => (
         <div key={monthKey}>
@@ -468,15 +401,16 @@ export default function Changelog() {
                   aria-expanded={open}
                   onClick={() => toggle(release.id)}
                 >
-                  <span className="gh-date">{dateChip(release.date)}</span>
-                  <span className={`gh-kind gh-kind--${release.kind.toLowerCase()}`}>
-                    {release.kind}
+                  <span className="gh-dateline">
+                    <span className="gh-date">{dateChip(release.date)}</span>
+                    <span className="gh-type">{release.kind}</span>
                   </span>
                   <span className="gh-title">
                     <strong>{heading}</strong>
-                    {!open ? <span className="gh-teaser">{release.summary}</span> : null}
+                    <span className="gh-meta">
+                      {release.surface} · {fullDate(release.date)}
+                    </span>
                   </span>
-                  <span className="gh-label">{release.surface}</span>
                   <span className={`gh-chevron${open ? ' is-open' : ''}`}>
                     <PortalIcon name="chevron" />
                   </span>
@@ -487,10 +421,6 @@ export default function Changelog() {
           })}
         </div>
       ))}
-
-      {visible.length === 0 ? (
-        <p className="docs-description">No entries of this type yet.</p>
-      ) : null}
     </section>
   );
 }
