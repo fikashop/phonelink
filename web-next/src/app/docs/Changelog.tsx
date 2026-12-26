@@ -1,13 +1,12 @@
-'use client';
-
-import React, { useMemo, useState } from 'react';
-import PortalIcon from '@/components/PortalIcon';
-
 // Platform changelog following Keep a Changelog (https://keepachangelog.com):
-// newest first, one entry per version, changes grouped by type
-// (Added / Changed / Deprecated / Removed / Fixed / Security), ISO dates.
-// New work goes under "Unreleased" first, then moves into a versioned
-// entry at release time. Add new releases at the top of ENTRIES.
+// newest first, one entry per version, ISO dates, changes grouped by type
+// (Added / Changed / Deprecated / Removed / Fixed / Security).
+//
+// Maintenance: collect upcoming work under "Unreleased" first; at release
+// time move it into a new versioned entry at the top of ENTRIES (below
+// Unreleased). Relay & Console is unversioned, so its entries are
+// date-headed. Keep bullets user-facing: what changed and why it matters,
+// not commit hashes.
 
 type Surface = 'Agent' | 'Admin App' | 'CLI' | 'Relay & Console';
 type ChangeType = 'Added' | 'Changed' | 'Deprecated' | 'Removed' | 'Fixed' | 'Security';
@@ -293,53 +292,7 @@ const ENTRIES: Release[] = [
   },
 ];
 
-const TABS: Array<{ id: Surface | 'All'; label: string }> = [
-  { id: 'All', label: 'All surfaces' },
-  { id: 'Agent', label: 'Agent' },
-  { id: 'Admin App', label: 'Admin App' },
-  { id: 'CLI', label: 'CLI' },
-  { id: 'Relay & Console', label: 'Relay & Console' },
-];
-
-function changeCount(release: Release): number {
-  return SECTION_ORDER.reduce((sum, type) => sum + (release.sections[type]?.length || 0), 0);
-}
-
 export default function Changelog() {
-  const [tab, setTab] = useState<Surface | 'All'>('All');
-  // Latest entry (per current view) starts expanded; the rest are one click away.
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([ENTRIES[0].id]));
-
-  const visible = useMemo(
-    () => (tab === 'All' ? ENTRIES : ENTRIES.filter((r) => r.surface === tab)),
-    [tab],
-  );
-
-  const latestIds = useMemo(() => {
-    const seen = new Set<Surface>();
-    const latest = new Set<string>();
-    for (const entry of ENTRIES) {
-      if (!seen.has(entry.surface)) {
-        seen.add(entry.surface);
-        latest.add(entry.id);
-      }
-    }
-    return latest;
-  }, []);
-
-  const allExpanded = visible.length > 0 && visible.every((r) => expanded.has(r.id));
-
-  const toggle = (id: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-
-  const toggleAll = () =>
-    setExpanded(allExpanded ? new Set<string>() : new Set(visible.map((r) => r.id)));
-
   return (
     <section className="docs-static-page">
       <h1>Changelog</h1>
@@ -356,94 +309,35 @@ export default function Changelog() {
         .
       </p>
 
-      <section className="docs-reference-section changelog-section" id="unreleased">
-        <div className="changelog-head changelog-head--static">
-          <span className="changelog-head-text">
-            <span className="changelog-title-row">
-              <span className="changelog-version">Unreleased</span>
-              <strong>Coming next</strong>
-            </span>
-            <span className="changelog-summary">
-              Nothing unreleased yet — upcoming changes are collected here and moved into a
-              versioned entry at release time.
-            </span>
-          </span>
-        </div>
+      <section className="docs-reference-section" id="unreleased">
+        <h2>[Unreleased]</h2>
+        <p>
+          Nothing unreleased yet — upcoming changes are collected here and moved into a versioned
+          entry at release time.
+        </p>
       </section>
 
-      <div className="cli-toc" role="tablist" aria-label="Filter changelog by surface">
-        {TABS.map((t) => (
-          <a
-            key={t.id}
-            href={`#${ENTRIES[0].id}`}
-            role="tab"
-            aria-selected={tab === t.id}
-            className={tab === t.id ? 'active' : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              setTab(t.id);
-            }}
-          >
-            {t.label}
-          </a>
-        ))}
-        <button type="button" className="cli-toc-toggle" onClick={toggleAll}>
-          {allExpanded ? 'Collapse all' : 'Expand all'}
-        </button>
-      </div>
-
-      {visible.map((release) => {
-        const open = expanded.has(release.id);
-        const isLatest = latestIds.has(release.id);
-        return (
-          <section key={release.id} id={release.id} className="docs-reference-section changelog-section">
-            <button
-              type="button"
-              className="changelog-head"
-              aria-expanded={open}
-              onClick={() => toggle(release.id)}
-            >
-              <span className={`changelog-chevron${open ? ' is-open' : ''}`}>
-                <PortalIcon name="chevron" />
-              </span>
-              <span className="changelog-head-text">
-                <span className="changelog-title-row">
-                  {release.version ? (
-                    <span className="changelog-version">
-                      {release.surface} {release.version}
-                    </span>
-                  ) : (
-                    <span className="changelog-version">{release.surface}</span>
-                  )}
-                  <strong>{release.title}</strong>
-                  {isLatest ? <span className="changelog-latest">Latest</span> : null}
-                  <span className="changelog-date">{release.date}</span>
-                </span>
-                <span className="changelog-summary">{release.summary}</span>
-              </span>
-              <span className="changelog-count">{changeCount(release)} changes</span>
-            </button>
-            {open ? (
-              <div className="changelog-groups">
-                {SECTION_ORDER.filter((type) => release.sections[type]?.length).map((type) => (
-                  <div key={type}>
-                    <h3 className="changelog-group-title">{type}</h3>
-                    <ul className="changelog-list">
-                      {release.sections[type]!.map((change) => (
-                        <li key={change.slice(0, 48)}>{change}</li>
-                      ))}
-                    </ul>
-                  </div>
+      {ENTRIES.map((release) => (
+        <section key={release.id} id={release.id} className="docs-reference-section">
+          <h2>
+            [{release.version ? `${release.surface} ${release.version}` : release.surface}] -{' '}
+            {release.date}
+          </h2>
+          <p>
+            <strong>{release.title}.</strong> {release.summary}
+          </p>
+          {SECTION_ORDER.filter((type) => release.sections[type]?.length).map((type) => (
+            <div key={type}>
+              <h3 className="changelog-group-title">{type}</h3>
+              <ul className="changelog-list">
+                {release.sections[type]!.map((change) => (
+                  <li key={change.slice(0, 48)}>{change}</li>
                 ))}
-              </div>
-            ) : null}
-          </section>
-        );
-      })}
-
-      {visible.length === 0 ? (
-        <p className="docs-description">No releases for this surface yet.</p>
-      ) : null}
+              </ul>
+            </div>
+          ))}
+        </section>
+      ))}
     </section>
   );
 }

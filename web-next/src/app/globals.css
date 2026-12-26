@@ -1843,52 +1843,12 @@ a.ent-nav-button { text-decoration: none; }
 .cli-toc a.active { background: #1f5e9d; border-color: #1f5e9d; color: #fff; }
 .docs-reference-section { scroll-margin-top: 14px; }
 
-/* Changelog accordion (Antigravity-style: summary first, details on demand) */
-.cli-toc-toggle {
-  flex: none; padding: 6px 13px; border-radius: 999px;
-  border: 1px dashed #b9c8da; background: transparent;
-  color: #52657C; font-size: 12px; font-weight: 650; cursor: pointer;
-}
-.cli-toc-toggle:hover { color: #1f5e9d; border-color: #1f5e9d; }
-.changelog-section { margin: 10px 0; }
-.changelog-head {
-  display: flex; align-items: flex-start; gap: 10px; width: 100%;
-  padding: 12px 14px; text-align: left; cursor: pointer;
-  background: #F7FAFC; border: 1px solid #E3EBF3; border-radius: 12px;
-  font: inherit; color: inherit;
-}
-.changelog-head:hover { background: #EFF4F9; border-color: #C9D9EC; }
-.changelog-chevron { flex: none; margin-top: 3px; color: #657280; transition: transform .18s ease; display: inline-flex; }
-.changelog-chevron.is-open { transform: rotate(180deg); }
-.changelog-head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.changelog-title-row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-.changelog-title-row strong { color: #313e4b; font-size: 16px; font-weight: 640; letter-spacing: -.015em; }
-.changelog-date { color: #8a97a5; font-size: 12px; font-weight: 600; }
-.changelog-summary { color: #465564; font-size: 13.5px; line-height: 1.55; }
-.changelog-tags { color: #8a97a5; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }
-.changelog-count {
-  flex: none; margin-top: 2px; padding: 3px 10px; border-radius: 999px;
-  background: #E7EFF7; color: #52657C; font-size: 11px; font-weight: 700;
-}
-.changelog-version {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px; font-weight: 700; letter-spacing: .02em;
-  color: #1F63AD; background: #E7EFF7; border: 1px solid #CBDCF0;
-  border-radius: 7px; padding: 2px 8px; white-space: nowrap;
-}
-.changelog-latest {
-  font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
-  color: #14532d; background: #DCFCE7; border: 1px solid #BBF7D0;
-  border-radius: 999px; padding: 2px 9px;
-}
-.changelog-head--static { cursor: default; }
-.changelog-groups { margin-top: 4px; }
+/* Changelog category groups (Keep a Changelog format) */
 .changelog-group-title {
-  margin: 14px 0 2px 34px; color: #52657C; font-size: 12px; font-weight: 700;
-  letter-spacing: .07em; text-transform: uppercase;
+  margin: 16px 0 4px; color: #52657C; font-size: 12.5px; font-weight: 700;
+  letter-spacing: .06em; text-transform: uppercase;
 }
-.changelog-list { margin: 10px 0 4px 34px; padding: 0; }
-.changelog-groups .changelog-list { margin-top: 4px; }
+.changelog-list { margin: 6px 0 10px 20px; padding: 0; }
 .changelog-list li { margin: 6px 0; color: #31465b; font-size: 13.5px; line-height: 1.6; }
 .mkt-cli-warning {
   background: #FEF1F1; border: 1px solid #F5C2C2; color: #9B2226;
