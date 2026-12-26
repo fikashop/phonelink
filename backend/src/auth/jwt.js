@@ -15,9 +15,13 @@ function b64UrlDecode(str) {
 }
 
 function signJwt(payload, ttlSeconds = env.JWT_TTL_SECONDS) {
-  const now = Math.floor(Date.now() / 1000);
+  const nowMs = Date.now();
+  const now = Math.floor(nowMs / 1000);
   const header = b64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-  const body = b64UrlEncode(JSON.stringify({ ...payload, iat: now, exp: now + ttlSeconds }));
+  // Fractional-second iat preserves millisecond ordering against
+  // users.tokens_valid_after, so a token issued immediately after a
+  // password change is not mistaken for a pre-change token.
+  const body = b64UrlEncode(JSON.stringify({ ...payload, iat: nowMs / 1000, exp: now + ttlSeconds }));
   const sig = crypto
     .createHmac('sha256', env.JWT_SECRET)
     .update(`${header}.${body}`)
