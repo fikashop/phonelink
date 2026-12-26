@@ -2,6 +2,7 @@
 
 const env = require('../../config/env');
 const { getDb } = require('../database');
+const cache = require('../../cache/cache');
 
 function buildMaps(lat, lon) {
   const delta = 0.004;
@@ -72,12 +73,19 @@ async function recordLocation(deviceId, loc) {
        )`,
   ).run(deviceId, deviceId, keep);
 
+  await cache.del(`loc:${deviceId}`);
   const row = await db.prepare('SELECT * FROM device_locations WHERE id = ?').get(res.lastInsertRowid);
   return row ? formatLocation(row) : null;
 }
 
 async function getLatestLocations(deviceId, limit = 5) {
   const safeLimit = Math.min(100, Math.max(1, Number(limit) || 5));
+  // Cache the full retained list (<=100 rows) briefly; routes slice it.
+  // Invalidated on every recordLocation write.
+  const cached = await cache.getJson(`loc:${deviceId}`);
+  if (Array.isArray(cached)) {
+    return cached.slice(0, safeLimit).map(formatLocation);
+  }
   const rows = await getDb()
     .prepare(
       `SELECT * FROM device_locations
@@ -85,8 +93,9 @@ async function getLatestLocations(deviceId, limit = 5) {
        ORDER BY recorded_at DESC, id DESC
        LIMIT ?`,
     )
-    .all(deviceId, safeLimit);
-  return rows.map(formatLocation);
+    .all(deviceId, 100);
+  await cache.setJson(`loc:${deviceId}`, rows, 20);
+  return rows.slice(0, safeLimit).map(formatLocation);
 }
 
 module.exports = {

@@ -15,6 +15,7 @@
 
 const path = require('path');
 const env = require('../config/env');
+const cache = require('../cache/cache');
 
 function isPostgres() {
   return Boolean(env.DATABASE_URL);
@@ -703,6 +704,11 @@ async function databaseSizeBytes() {
 }
 
 async function closeDb() {
+  try {
+    await cache.closeCache();
+  } catch {
+    // ignore close errors
+  }
   initPromise = null;
   ready = false;
   if (sqlite) {

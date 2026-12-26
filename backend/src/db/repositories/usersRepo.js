@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const { getDb } = require('../database');
+const cache = require('../../cache/cache');
 
 function sanitizeUser(row) {
   if (!row) return null;
@@ -17,7 +18,13 @@ function sanitizeUser(row) {
 }
 
 async function findById(id) {
-  return await getDb().prepare('SELECT * FROM users WHERE id = ?').get(id) || null;
+  // Hot path: every authenticated HTTP/WS request resolves the user row.
+  // Redis-cached for 60s when enabled; mutations below invalidate eagerly.
+  const cached = await cache.getJson(`user:${id}`);
+  if (cached) return cached;
+  const row = await getDb().prepare('SELECT * FROM users WHERE id = ?').get(id) || null;
+  if (row) await cache.setJson(`user:${id}`, row, 60);
+  return row;
 }
 
 async function findByEmail(email) {
@@ -39,15 +46,19 @@ async function createUser({ email, name, passwordHash, role = 'admin' }) {
 
 async function updateLastLogin(id) {
   await getDb().prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(Date.now(), id);
+  await cache.del(`user:${id}`);
 }
 
 async function updatePassword(id, passwordHash) {
   await getDb().prepare('UPDATE users SET password_hash = ?, tokens_valid_after = ? WHERE id = ?')
     .run(passwordHash, Date.now(), id);
+  // Eager invalidation: old tokens must stop working immediately.
+  await cache.del(`user:${id}`);
 }
 
 async function setActive(id, isActive) {
   await getDb().prepare('UPDATE users SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, id);
+  await cache.del(`user:${id}`);
   return await findById(id);
 }
 
@@ -62,6 +73,7 @@ async function promoteToTopAdmin(id, passwordHash) {
   } else {
     await db.prepare(`UPDATE users SET role = 'top_admin', is_active = 1 WHERE id = ?`).run(id);
   }
+  await cache.del(`user:${id}`);
   return await findById(id);
 }
 

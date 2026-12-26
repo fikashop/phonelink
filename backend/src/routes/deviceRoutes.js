@@ -174,7 +174,7 @@ async function handleDeviceRoutes(req, res, urlPath) {
         sendJson(res, 403, { ok: false, cmd, error: `${resolvedCmd} is blocked for API keys` });
         return true;
       }
-      const rate = rateCheck(apiKeyId ? `apikey:${apiKeyId}` : 'apikey:unknown', 'command', env.RATE_LIMIT_COMMAND);
+      const rate = await rateCheck(apiKeyId ? `apikey:${apiKeyId}` : 'apikey:unknown', 'command', env.RATE_LIMIT_COMMAND);
       if (!rate.allowed) {
         res.setHeader('Retry-After', Math.ceil((rate.reset - Date.now()) / 1000) || '1');
         sendJson(res, 429, { ok: false, cmd, error: 'too many commands for this API key, try again later' });

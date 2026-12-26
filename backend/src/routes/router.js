@@ -153,25 +153,25 @@ async function handleHttpRequest(req, res) {
   // Rate-limit authentication and pairing endpoints exposed to the network.
   const urlPath = new URL(req.url, 'http://localhost').pathname.replace(/\/+$/, '') || '/';
   if (urlPath === '/api/auth/login') {
-    const r = rateCheck(ip, 'auth:login', env.RATE_LIMIT_LOGIN);
+    const r = await rateCheck(ip, 'auth:login', env.RATE_LIMIT_LOGIN);
     if (!r.allowed) {
       res.setHeader('Retry-After', Math.ceil((r.reset - Date.now()) / 1000) || '1');
       return sendJson(res, 429, { error: 'too many login attempts, try again later' });
     }
   } else if (urlPath === '/api/auth/register') {
-    const r = rateCheck(ip, 'auth:register', env.RATE_LIMIT_LOGIN);
+    const r = await rateCheck(ip, 'auth:register', env.RATE_LIMIT_LOGIN);
     if (!r.allowed) {
       res.setHeader('Retry-After', Math.ceil((r.reset - Date.now()) / 1000) || '1');
       return sendJson(res, 429, { error: 'too many registration attempts, try again later' });
     }
   } else if (urlPath === '/api/contact') {
-    const r = rateCheck(ip, 'contact', env.RATE_LIMIT_CONTACT);
+    const r = await rateCheck(ip, 'contact', env.RATE_LIMIT_CONTACT);
     if (!r.allowed) {
       res.setHeader('Retry-After', Math.ceil((r.reset - Date.now()) / 1000) || '1');
       return sendJson(res, 429, { error: 'too many messages, try again later' });
     }
   } else if (urlPath.startsWith('/api/pairing/')) {
-    const r = rateCheck(ip, 'pairing', env.RATE_LIMIT_PAIRING);
+    const r = await rateCheck(ip, 'pairing', env.RATE_LIMIT_PAIRING);
     if (!r.allowed) {
       res.setHeader('Retry-After', Math.ceil((r.reset - Date.now()) / 1000) || '1');
       return sendJson(res, 429, { error: 'too many pairing requests, try again later' });

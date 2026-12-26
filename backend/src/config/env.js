@@ -25,6 +25,11 @@ const DB_PATH = process.env.PHONELINK_DB_PATH
 // uses PostgreSQL instead of the SQLite file at DB_PATH. Unset = SQLite (dev/tests).
 const DATABASE_URL = (process.env.PHONELINK_DATABASE_URL || '').trim();
 
+// Optional Redis cache (e.g. redis://127.0.0.1:6379/15). When set, hot reads
+// (auth user rows, latest device locations) and rate-limit counters go
+// through Redis; when unset the relay behaves exactly as before.
+const REDIS_URL = (process.env.PHONELINK_REDIS_URL || '').trim();
+
 const DATA_DIR = DB_PATH === ':memory:' ? DEFAULT_DATA_DIR : path.dirname(DB_PATH);
 
 function ensureDir(dir) {
@@ -61,6 +66,7 @@ module.exports = {
   QR_PORT: Number(process.env.PHONELINK_QR_PORT) || Number(process.argv[2]) || Number(process.env.PHONELINK_PORT) || 7842,
   DB_PATH,
   DATABASE_URL,
+  REDIS_URL,
   DATA_DIR,
   JWT_SECRET: loadOrCreateSecret(),
   JWT_TTL_SECONDS: Number(process.env.PHONELINK_JWT_TTL) || 60 * 60 * 24 * 30,
