@@ -3,128 +3,262 @@
 import React, { useMemo, useState } from 'react';
 import PortalIcon from '@/components/PortalIcon';
 
-// Platform changelog data. Append new releases at the TOP of RELEASES
-// (newest first). Each release shows a one-line summary by default —
-// bullets only appear when the reader expands it. Keep bullets
-// user-facing: what changed and why it matters, not commit hashes.
+// Platform changelog, organized by version per surface (like Antigravity's
+// changelog): the newest entry of each surface carries a "Latest" pill.
+// Add new releases at the top of their surface's run in ENTRIES (the list
+// is kept newest-first overall). Relay & Console is unversioned, so its
+// entries are date-headed. Keep bullets user-facing.
 
-type ReleaseTag = 'Relay/API' | 'Console' | 'Agent' | 'Admin App' | 'CLI' | 'Ops';
+type Surface = 'Agent' | 'Admin App' | 'CLI' | 'Relay & Console';
 
 interface Release {
   id: string;
+  surface: Surface;
+  version?: string;
   date: string;
   title: string;
   summary: string;
-  tags: ReleaseTag[];
   changes: string[];
 }
 
-const RELEASES: Release[] = [
+const ENTRIES: Release[] = [
+  // ── Agent (Android) ──────────────────────────────────────────────────
   {
-    id: '2026-12-26-platform-operations',
+    id: 'agent-2.2.3',
+    surface: 'Agent',
+    version: '2.2.3',
     date: 'Dec 26, 2026',
-    title: 'Platform operations',
-    summary: 'Optional Redis cache, batch list queries, QR provisioning beside ADB, and H.264 mirroring in the admin app.',
-    tags: ['Relay/API', 'Console', 'Agent', 'Admin App', 'Ops'],
+    title: 'Silent location grants + permission card',
+    summary: 'Location is granted silently by Device Owner at provisioning; anything still missing is prompted in-app.',
     changes: [
-      'Optional Redis cache for hot reads (auth users, latest locations) and rate-limit counters; PostgreSQL remains the source of truth and the relay fails open to the database if Redis is unavailable.',
-      'List endpoints (devices, deployments, app library) now use batch queries — a constant few queries regardless of fleet size.',
-      'Device Owner QR provisioning re-enabled alongside ADB provisioning, with a QR generator on the console Enroll page.',
-      'Agent 2.2.3: location permissions are granted silently by Device Owner at provisioning, and the home screen shows an “Allow PhoneLink to access” card for anything still missing (accessibility, battery, …).',
-      'Admin app 2.2.0 adds native H.264 mirroring (E2E-encrypted, MediaCodec decode) with automatic JPEG fallback; 2.2.1 fixes a crash when starting a mirror.',
-      'Audit fixes: orphan-APK sweep no longer deletes freshly uploaded blobs; token revocation after password change is exact to the millisecond.',
-      'Load and Redis-failover test scripts added (backend/scripts/).',
+      'Foreground + background location granted via Device Policy Manager during provisioning and on service start.',
+      'Home screen shows an “Allow PhoneLink to access” card listing missing grants (accessibility, battery, …) with one-tap actions.',
     ],
   },
   {
-    id: '2026-12-25-postgresql',
+    id: 'agent-2.2.2',
+    surface: 'Agent',
+    version: '2.2.2',
+    date: 'Dec 25, 2026',
+    title: 'Exact frame hashing for mirroring',
+    summary: 'Duplicate-frame detection now hashes every pixel — small on-screen changes can no longer be missed.',
+    changes: [
+      'Full-frame row-stride-aware hash replaces the ~1,024-byte sampled hash that could miss touch ripples and carets.',
+      'Frames dropped by the send queue are retried instead of being marked as sent.',
+    ],
+  },
+  {
+    id: 'agent-2.2.1',
+    surface: 'Agent',
+    version: '2.2.1',
+    date: 'Dec 25, 2026',
+    title: 'Signer-verified self-update',
+    summary: 'The agent can update itself in place from the App Repository.',
+    changes: [
+      'Self-update installs are accepted when the new APK’s signer matches the current one.',
+    ],
+  },
+  {
+    id: 'agent-2.2.0',
+    surface: 'Agent',
+    version: '2.2.0',
+    date: 'Dec 25, 2026',
+    title: 'open_app command',
+    summary: 'Launch installed apps directly by package name — no app chooser.',
+    changes: [
+      'New `open_app` command resolves the app’s launcher intent and brings it to the foreground.',
+    ],
+  },
+  {
+    id: 'agent-2.1.x',
+    surface: 'Agent',
+    version: '2.1.x',
+    date: 'Dec 6–22, 2026',
+    title: 'Foundation & encrypted mirroring',
+    summary: 'Core device control, location tracking, and encrypted H.264 screen streaming.',
+    changes: [
+      'Remote commands: lock/unlock, PIN rules, wipe safeguards, ring, volume, clipboard, toasts.',
+      'Location reporting with history and Device Owner location control.',
+      'Accessibility lock fixes and install/uninstall policy controls.',
+      'E2E-encrypted binary screen streaming with adaptive quality, then H.264 hardware encode.',
+    ],
+  },
+  // ── Admin App ────────────────────────────────────────────────────────
+  {
+    id: 'admin-2.2.1',
+    surface: 'Admin App',
+    version: '2.2.1',
+    date: 'Dec 26, 2026',
+    title: 'Mirror crash fix',
+    summary: 'Fixes the app closing when starting an H.264 mirror.',
+    changes: [
+      'Corrects the native view-manager registration name used by the mirror view.',
+      'Hardens decoder/surface teardown ordering.',
+    ],
+  },
+  {
+    id: 'admin-2.2.0',
+    surface: 'Admin App',
+    version: '2.2.0',
+    date: 'Dec 26, 2026',
+    title: 'Native H.264 mirroring',
+    summary: 'Watch device screens in H.264, end-to-end encrypted — with automatic JPEG fallback.',
+    changes: [
+      'Native MediaCodec decode pipeline with the same ECDH/HKDF/AES-GCM E2E session as the web console.',
+      'Fullscreen touch/swipe control preserved in both modes.',
+    ],
+  },
+  {
+    id: 'admin-2.1.x',
+    surface: 'Admin App',
+    version: '2.1.x',
+    date: 'Dec 6–22, 2026',
+    title: 'Login & fleet management',
+    summary: 'Email/password login against the production server and core fleet screens.',
+    changes: [
+      'Professional login screen fixed to the production server.',
+      'Device list/detail with files, location, mirror (JPEG), and security tabs.',
+      'Login contrast and header clipping fixes.',
+    ],
+  },
+  // ── CLI ──────────────────────────────────────────────────────────────
+  {
+    id: 'cli-2.7.1',
+    surface: 'CLI',
+    version: '2.7.1',
+    date: 'Dec 25, 2026',
+    title: 'screen open targets the mirror page',
+    summary: '`phonelink screen open` now opens the selected device’s console mirror page.',
+    changes: [
+      'Adds --web-port / PHONELINK_WEB_PORT for split relay/console setups.',
+    ],
+  },
+  {
+    id: 'cli-2.7.0',
+    surface: 'CLI',
+    version: '2.7.0',
+    date: 'Dec 25, 2026',
+    title: 'push: publish apps from the terminal',
+    summary: 'Upload APKs straight to your App Library with `phonelink push`.',
+    changes: [
+      'Reads package/version from the APK; supports Top Admin platform/shared publish targets.',
+    ],
+  },
+  {
+    id: 'cli-2.6.0',
+    surface: 'CLI',
+    version: '2.6.0',
+    date: 'Dec 25, 2026',
+    title: 'open-app command',
+    summary: '`phonelink open-app <package>` launches an installed app directly.',
+    changes: [
+      'Uses the agent’s open_app command (no chooser).',
+    ],
+  },
+  {
+    id: 'cli-2.5.x',
+    surface: 'CLI',
+    version: '2.5.x',
+    date: 'Dec 22, 2026',
+    title: 'HTTPS production default & mirror support',
+    summary: 'Defaults to phonelink.fikashop.app over TLS, with screen-session commands.',
+    changes: [
+      'Production host/TLS defaults and saved-session host reuse.',
+      'Screen open/start/status/screenshot/resolution/fps/quality commands.',
+    ],
+  },
+  // ── Relay & Console (unversioned — date-headed) ──────────────────────
+  {
+    id: 'relay-2026-12-26-ops',
+    surface: 'Relay & Console',
+    date: 'Dec 26, 2026',
+    title: 'Redis cache, batch queries & QR provisioning',
+    summary: 'Faster list endpoints, an optional Redis cache, and factory-reset QR enrollment beside ADB.',
+    changes: [
+      'Optional Redis cache (auth users, latest locations, rate limits) — PostgreSQL stays the source of truth; fully fail-open.',
+      'Batch queries for device/deployment/app lists: a constant few queries at any fleet size.',
+      'Device Owner QR provisioning re-enabled with a console QR generator (ADB provisioning retained).',
+      'Audit fixes: orphan-APK sweep grace period; exact-millisecond token revocation.',
+    ],
+  },
+  {
+    id: 'relay-2026-12-25-postgresql',
+    surface: 'Relay & Console',
     date: 'Dec 25, 2026',
     title: 'PostgreSQL migration',
-    summary: 'Production database moved to PostgreSQL (dual-mode — SQLite remains the default for local development).',
-    tags: ['Relay/API', 'Ops'],
+    summary: 'Production database moved to PostgreSQL, dual-mode with SQLite for local development.',
     changes: [
-      'The relay now runs on PostgreSQL in production via PHONELINK_DATABASE_URL; SQLite remains the default for local development and tests.',
-      'One-off migration script (backend/scripts/migrate-sqlite-to-pg.js) copies all tables with row-count verification.',
-      'Nightly backups use pg_dump when PostgreSQL is configured.',
+      'PHONELINK_DATABASE_URL switches storage to PostgreSQL; verified data migration with row-count checks.',
+      'Nightly backups move to pg_dump.',
     ],
   },
   {
-    id: '2026-12-25-app-repository',
+    id: 'relay-2026-12-25-app-repository',
+    surface: 'Relay & Console',
     date: 'Dec 25, 2026',
-    title: 'App Repository & deployments',
-    summary: 'Per-account APK libraries and a full deployment engine, with agent app install/inventory commands.',
-    tags: ['Relay/API', 'Console', 'Agent', 'CLI'],
+    title: 'App Repository & deployment engine',
+    summary: 'Per-account APK libraries, scheduled deployments with live progress, and Top Admin publish targets.',
     changes: [
-      'App Repository: per-account APK libraries with immutable versions, SHA-256-addressed blobs, and metadata read from the APK.',
-      'Deployment engine: install/update/uninstall jobs with live progress, cancel/retry, scheduling, and an installed-apps view.',
-      'Publish targets: only the Top Admin can publish platform-wide or to selected administrators; regular admins publish to their own library only.',
-      'Agent gains app inventory, app_install / app_uninstall (silent on Device Owner, user-confirmed otherwise), and open_app direct launches (2.2.1 signer-verified self-update).',
-      'CLI gains `push` (publish APKs from the terminal) and `open-app`.',
-      'Security hardening from audit: scoped download tokens bound to device+version, JWT revocation on password change, dispatch concurrency capped at 5, foreign-key enforcement.',
+      'APK library with immutable versions and SHA-256 blob storage.',
+      'Deployment jobs: dispatch, progress rollup, cancel/retry, scheduling, stale-target recovery.',
+      'Scoped download tokens bound to device + version; dispatch concurrency capped at 5.',
     ],
   },
   {
-    id: '2026-12-24-developer-platform',
+    id: 'relay-2026-12-24-developer-platform',
+    surface: 'Relay & Console',
     date: 'Dec 24, 2026',
     title: 'Developer platform launch',
-    summary: 'Developer API keys, interactive docs, and the new /console portal + marketing site.',
-    tags: ['Relay/API', 'Console', 'CLI', 'Ops'],
+    summary: 'API keys with scopes, interactive docs, and the /console portal + marketing site.',
     changes: [
-      'Developer API keys with read/command scopes and a safe command policy (destructive/policy commands blocked for keys).',
-      'Interactive /docs with OpenAPI spec, live request builder, command catalog, and CLI reference.',
-      'Console admin portal moved under /console with login session routing; public marketing site at /.',
-      'Contact endpoint for the marketing site.',
+      'Developer API keys (read/command scopes) with a safe command policy.',
+      'Interactive /docs: OpenAPI spec, live request builder, command catalog, CLI reference.',
+      'Console portal under /console; public marketing site and contact endpoint.',
     ],
   },
   {
-    id: '2026-12-22-mirror-wave',
+    id: 'relay-2026-12-22-production-launch',
+    surface: 'Relay & Console',
     date: 'Dec 22, 2026',
-    title: 'Mirroring wave',
-    summary: 'Encrypted binary screen streaming with H.264, the rebuilt console, and production deployment on Caddy/PM2.',
-    tags: ['Relay/API', 'Console', 'Agent', 'Ops'],
+    title: 'Production launch',
+    summary: 'Rebuilt console, encrypted mirror relay, and Caddy/PM2 production deployment.',
     changes: [
-      'Screen mirroring over E2E-encrypted binary WebSocket framing with adaptive quality/fps under network pressure.',
-      'H.264 hardware encode on the agent with WebCodecs decode in the console; automatic JPEG fallback.',
-      'Console rebuilt as a classified, routed Next.js app with an E2E mirror page.',
-      'Production deployment system: Caddy + PM2 on the VPS with a documented runbook.',
-      'Admin app: professional email/password login against the production server.',
-      'Client app connects to phonelink.fikashop.app automatically; secret-code fallback and bundled CA trust.',
-    ],
-  },
-  {
-    id: '2026-12-06-foundation',
-    date: 'Dec 6, 2026',
-    title: 'Foundation',
-    summary: 'Core device control, location tracking, and versioned APK publishing.',
-    tags: ['Relay/API', 'Agent', 'CLI'],
-    changes: [
-      'Remote device commands: lock/unlock, PIN/password rules, wipe with admin-password confirmation, ring/vibrate, volume, clipboard, toasts.',
-      'Location reporting with history and Device Owner location control; CLI locate modes.',
-      'Accessibility-based touch/typing automation and full-screen admin mirror v1.',
-      'Versioned client APK publishing pinned into provisioning QR payloads.',
+      'Next.js console with classified routed pages and an E2E mirror page (H.264 in the browser).',
+      'Caddy + PM2 production deployment with a documented runbook.',
+      'E2E screen relay with binary framing and adaptive quality.',
     ],
   },
 ];
 
-const FILTERS: Array<{ id: ReleaseTag | 'All'; label: string }> = [
-  { id: 'All', label: 'All' },
-  { id: 'Relay/API', label: 'Relay/API' },
-  { id: 'Console', label: 'Console' },
+const TABS: Array<{ id: Surface | 'All'; label: string }> = [
+  { id: 'All', label: 'All surfaces' },
   { id: 'Agent', label: 'Agent' },
   { id: 'Admin App', label: 'Admin App' },
   { id: 'CLI', label: 'CLI' },
-  { id: 'Ops', label: 'Ops' },
+  { id: 'Relay & Console', label: 'Relay & Console' },
 ];
 
 export default function Changelog() {
-  const [filter, setFilter] = useState<ReleaseTag | 'All'>('All');
-  // Latest release starts expanded; everything else is one click away.
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([RELEASES[0].id]));
+  const [tab, setTab] = useState<Surface | 'All'>('All');
+  // Latest entry (per current view) starts expanded; the rest are one click away.
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([ENTRIES[0].id]));
 
   const visible = useMemo(
-    () => (filter === 'All' ? RELEASES : RELEASES.filter((r) => r.tags.includes(filter))),
-    [filter],
+    () => (tab === 'All' ? ENTRIES : ENTRIES.filter((r) => r.surface === tab)),
+    [tab],
   );
+
+  const latestIds = useMemo(() => {
+    const seen = new Set<Surface>();
+    const latest = new Set<string>();
+    for (const entry of ENTRIES) {
+      if (!seen.has(entry.surface)) {
+        seen.add(entry.surface);
+        latest.add(entry.id);
+      }
+    }
+    return latest;
+  }, []);
 
   const allExpanded = visible.length > 0 && visible.every((r) => expanded.has(r.id));
 
@@ -143,24 +277,24 @@ export default function Changelog() {
     <section className="docs-static-page">
       <h1>Changelog</h1>
       <p className="docs-description">
-        New features, improvements, and fixes across the PhoneLink platform — relay, console,
-        agent, admin app, and CLI. Expand a date to read its details.
+        New features, improvements, and fixes across the PhoneLink platform — by surface and
+        version. Expand an entry to read its details.
       </p>
 
-      <div className="cli-toc" role="tablist" aria-label="Filter changelog by component">
-        {FILTERS.map((f) => (
+      <div className="cli-toc" role="tablist" aria-label="Filter changelog by surface">
+        {TABS.map((t) => (
           <a
-            key={f.id}
-            href={`#${RELEASES[0].id}`}
+            key={t.id}
+            href={`#${ENTRIES[0].id}`}
             role="tab"
-            aria-selected={filter === f.id}
-            className={filter === f.id ? 'active' : undefined}
+            aria-selected={tab === t.id}
+            className={tab === t.id ? 'active' : undefined}
             onClick={(e) => {
               e.preventDefault();
-              setFilter(f.id);
+              setTab(t.id);
             }}
           >
-            {f.label}
+            {t.label}
           </a>
         ))}
         <button type="button" className="cli-toc-toggle" onClick={toggleAll}>
@@ -170,6 +304,7 @@ export default function Changelog() {
 
       {visible.map((release) => {
         const open = expanded.has(release.id);
+        const isLatest = latestIds.has(release.id);
         return (
           <section key={release.id} id={release.id} className="docs-reference-section changelog-section">
             <button
@@ -183,11 +318,18 @@ export default function Changelog() {
               </span>
               <span className="changelog-head-text">
                 <span className="changelog-title-row">
+                  {release.version ? (
+                    <span className="changelog-version">
+                      {release.surface} {release.version}
+                    </span>
+                  ) : (
+                    <span className="changelog-version">{release.surface}</span>
+                  )}
                   <strong>{release.title}</strong>
+                  {isLatest ? <span className="changelog-latest">Latest</span> : null}
                   <span className="changelog-date">{release.date}</span>
                 </span>
                 <span className="changelog-summary">{release.summary}</span>
-                <span className="changelog-tags">{release.tags.join(' · ')}</span>
               </span>
               <span className="changelog-count">{release.changes.length} changes</span>
             </button>
@@ -203,7 +345,7 @@ export default function Changelog() {
       })}
 
       {visible.length === 0 ? (
-        <p className="docs-description">No releases tagged {filter} yet.</p>
+        <p className="docs-description">No releases for this surface yet.</p>
       ) : null}
     </section>
   );
