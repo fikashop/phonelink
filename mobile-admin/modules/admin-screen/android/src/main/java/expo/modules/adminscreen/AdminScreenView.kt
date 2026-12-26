@@ -67,7 +67,7 @@ class AdminScreenView(context: Context, appContext: AppContext) : ExpoView(conte
     val vw = textureView.width.toFloat()
     val vh = textureView.height.toFloat()
     if (vw <= 0f || vh <= 0f || frameWidth <= 0 || frameHeight <= 0) {
-      textureView.setTransform(null)
+      textureView.setTransform(Matrix())
       return
     }
     val scale = minOf(vw / frameWidth.toFloat(), vh / frameHeight.toFloat())

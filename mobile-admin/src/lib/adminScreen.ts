@@ -22,7 +22,9 @@ if (Platform.OS === 'android') {
     nativeModule = null;
   }
   try {
-    NativeScreenView = requireNativeViewManager('AdminScreenView');
+    // Fabric registers the manager as ViewManagerAdapter_<Module>_<View>;
+    // requireNativeViewManager(moduleName, viewName) builds exactly that.
+    NativeScreenView = requireNativeViewManager('AdminScreen', 'AdminScreenView');
   } catch {
     NativeScreenView = null;
   }

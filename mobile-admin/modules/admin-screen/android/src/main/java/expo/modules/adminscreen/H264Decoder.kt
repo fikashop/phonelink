@@ -43,10 +43,15 @@ class H264Decoder {
     synchronized(lock) {
       val wasActive = activeSurface === surface
       surfaces.remove(surface)
-      try { surface.release() } catch (_: Exception) { /* already gone */ }
       if (wasActive) {
+        // Stop the codec before releasing its output surface, otherwise
+        // MediaCodec can fault natively during teardown.
+        releaseCodecLocked()
         activeSurface = surfaces.lastOrNull()
-        if (activeSurface != null) tryConfigureLocked() else releaseCodecLocked()
+        try { surface.release() } catch (_: Exception) { /* already gone */ }
+        if (activeSurface != null) tryConfigureLocked()
+      } else {
+        try { surface.release() } catch (_: Exception) { /* already gone */ }
       }
     }
   }
