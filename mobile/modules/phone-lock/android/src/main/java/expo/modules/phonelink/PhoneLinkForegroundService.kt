@@ -122,9 +122,10 @@ class PhoneLinkForegroundService : Service() {
     startInForeground()
     running = true
 
-    // Managed devices get storage access without a tap prompt.
+    // Managed devices get storage + location access without a tap prompt.
     workerHandler?.post {
       runCatching { DeviceOperations.dpcController(this).grantStoragePermissions() }
+      runCatching { DeviceOperations.dpcController(this).grantLocationPermissions() }
     }
 
     if (intent?.action == ACTION_RECONNECT) {

@@ -1,12 +1,95 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { api } from '@/lib/api';
-import { readClientServiceStatus, readNativeGrants } from '@/lib/link';
+import { readClientServiceStatus, readNativeGrants, requestLocationPermissions } from '@/lib/link';
 import { useSession } from '@/lib/session';
+import PhoneLink, { type GrantsStatus } from '@/native/phonelink';
+
+/**
+ * Permission card shown on the home (clock) screen whenever a needed grant is
+ * missing. Device Owner provisioning grants admin/storage/location silently,
+ * but accessibility enablement and the battery exemption always need the
+ * user, and already-enrolled phones may be missing grants for other reasons.
+ * Dismissing hides the card for this app session only — it returns on the
+ * next open while anything is still missing.
+ */
+function PermissionsCard() {
+  const [grants, setGrants] = useState<GrantsStatus>(() => readNativeGrants());
+  const [dismissed, setDismissed] = useState(false);
+
+  const refresh = useCallback(() => setGrants(readNativeGrants()), []);
+
+  useEffect(() => {
+    refresh();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refresh();
+    });
+    return () => sub.remove();
+  }, [refresh]);
+
+  const missing: Array<{ key: string; label: string; action: () => void }> = [];
+  if (!grants.admin) {
+    missing.push({ key: 'admin', label: 'Device Admin', action: () => { void PhoneLink.requestAdmin(); } });
+  }
+  if (!grants.storage) {
+    missing.push({ key: 'storage', label: 'File Access', action: () => { void PhoneLink.requestStorageAccess(); } });
+  }
+  if (!grants.accessibility) {
+    missing.push({ key: 'accessibility', label: 'Accessibility', action: () => PhoneLink.openAccessibilitySettings() });
+  }
+  if (!grants.location) {
+    missing.push({
+      key: 'location',
+      label: 'Location',
+      action: () => { void requestLocationPermissions().then(refresh); },
+    });
+  } else if (!grants.backgroundLocation) {
+    missing.push({
+      key: 'backgroundLocation',
+      label: 'Background Location',
+      action: () => { void requestLocationPermissions().then(refresh); },
+    });
+  }
+  if (!grants.batteryUnrestricted) {
+    missing.push({
+      key: 'battery',
+      label: 'Battery Unrestricted',
+      action: () => { void PhoneLink.requestIgnoreBatteryOptimizations(); },
+    });
+  }
+
+  if (dismissed || missing.length === 0) return null;
+
+  return (
+    <ThemedView type="backgroundElement" style={styles.permCard}>
+      <ThemedText type="smallBold">Allow PhoneLink to access</ThemedText>
+      {missing.map((item) => (
+        <View key={item.key} style={styles.permCardRow}>
+          <ThemedText type="small" themeColor="textSecondary" style={styles.permCardLabel}>
+            {item.label}
+          </ThemedText>
+          <Pressable
+            onPress={() => {
+              item.action();
+            }}
+            style={styles.permAllowBtn}>
+            <ThemedText style={styles.permAllowText}>Allow</ThemedText>
+          </Pressable>
+        </View>
+      ))}
+      <Pressable onPress={() => setDismissed(true)} style={styles.permLaterBtn}>
+        <ThemedText type="small" themeColor="textSecondary">
+          Later
+        </ThemedText>
+      </Pressable>
+    </ThemedView>
+  );
+}
 
 /**
  * Registered Client screen: displays ONLY a clean Time Clock while all PhoneLink
@@ -113,6 +196,8 @@ export function ClientClockScreen() {
           </Pressable>
         </Pressable>
       </SafeAreaView>
+
+      <PermissionsCard />
 
       <Modal visible={techModal} transparent animationType="fade" onRequestClose={() => setTechModal(false)}>
         <View style={styles.modalBackdrop}>
@@ -289,4 +374,30 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.two,
   },
   btnText: { color: '#ffffff', fontWeight: '600', fontSize: 13 },
+  permCard: {
+    position: 'absolute',
+    left: Spacing.three,
+    right: Spacing.three,
+    bottom: Spacing.four,
+    borderRadius: Spacing.three,
+    padding: Spacing.three,
+    gap: Spacing.two,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+  },
+  permCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  permCardLabel: { flex: 1 },
+  permAllowBtn: {
+    backgroundColor: '#3c87f7',
+    borderRadius: 100,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
+  },
+  permAllowText: { color: '#ffffff', fontWeight: '700', fontSize: 13 },
+  permLaterBtn: { alignSelf: 'flex-end', paddingVertical: Spacing.one },
 });

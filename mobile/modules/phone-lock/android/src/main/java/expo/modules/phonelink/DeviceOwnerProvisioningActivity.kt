@@ -196,8 +196,10 @@ class DeviceOwnerProvisioningActivity : Activity() {
     // Apply device owner restrictions
     val restResult = dpc.applyDeviceOwnerRestrictions()
 
-    // Silently grant the storage permissions Device Owner is allowed to grant.
+    // Silently grant the storage + location permissions Device Owner can grant.
     val storageResult = dpc.grantStoragePermissions()
+    val locationResult = runCatching { dpc.grantLocationPermissions() }
+      .getOrElse { mapOf("result" to "error", "reason" to (it.message ?: "location grant failed")) }
 
     tv?.text = buildString {
       appendLine("PhoneLink Device Owner provisioned")
@@ -210,6 +212,7 @@ class DeviceOwnerProvisioningActivity : Activity() {
       appendLine()
       appendLine("Restrictions applied: ${(restResult["restrictions"] as? List<*>)?.joinToString(", ") ?: "none"}")
       appendLine("Storage grant: ${storageResult["result"]}")
+      appendLine("Location grant: ${(locationResult["granted"] as? List<*>)?.joinToString(", ") ?: locationResult["result"]}")
       appendLine()
       appendLine("This screen will close in 10 seconds.")
     }

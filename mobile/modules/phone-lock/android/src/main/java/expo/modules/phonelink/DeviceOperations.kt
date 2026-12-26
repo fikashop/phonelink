@@ -1359,12 +1359,22 @@ object DeviceOperations {
     } catch (e: Exception) {
       mapOf("result" to "error", "reason" to (e.message ?: "storage grant failed"))
     }
+    // Foreground + background location can also be granted silently by the
+    // Device Owner, so a freshly provisioned phone needs no location prompt.
+    // (Accessibility enablement and battery-optimization exemption cannot be
+    // granted silently — the app prompts for those in its permission card.)
+    val location = try {
+      dpc.grantLocationPermissions()
+    } catch (e: Exception) {
+      mapOf("result" to "error", "reason" to (e.message ?: "location grant failed"))
+    }
     logAuditEvent(context, "provisioning_defaults_applied", emptyMap())
     return mapOf(
       "result" to "applied",
       "accessibility" to accessibility,
       "restrictions" to restrictions,
-      "storage" to storage
+      "storage" to storage,
+      "location" to location
     )
   }
 
