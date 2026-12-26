@@ -97,12 +97,21 @@ async function listDeploymentsForUser(user) {
   const rows = user.role === 'top_admin'
     ? await getDb().prepare('SELECT * FROM deployments ORDER BY created_at DESC LIMIT 200').all()
     : await getDb().prepare('SELECT * FROM deployments WHERE created_by = ? ORDER BY created_at DESC LIMIT 200').all(user.id);
-  const result = [];
-  for (const row of rows) {
-    const targets = await listTargets(row.id);
-    result.push({ ...formatDeployment(row), counts: countsFor(targets) });
+  if (!rows.length) return [];
+  // One batch query for all target statuses instead of one per deployment.
+  const placeholders = rows.map(() => '?').join(', ');
+  const targetRows = await getDb()
+    .prepare(`SELECT deployment_id, status FROM deployment_targets WHERE deployment_id IN (${placeholders})`)
+    .all(...rows.map((r) => r.id));
+  const targetsByDeployment = new Map(rows.map((r) => [r.id, []]));
+  for (const t of targetRows) {
+    const list = targetsByDeployment.get(t.deployment_id);
+    if (list) list.push({ status: t.status });
   }
-  return result;
+  return rows.map((row) => ({
+    ...formatDeployment(row),
+    counts: countsFor(targetsByDeployment.get(row.id) || []),
+  }));
 }
 
 async function createDeployment({ appId, appVersionId, packageName, action, userId, scheduledAt = null, baseUrl = null }) {

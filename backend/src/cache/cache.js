@@ -64,6 +64,26 @@ async function getJson(key) {
   }
 }
 
+async function mgetJson(keys) {
+  const empty = new Array(keys.length).fill(null);
+  if (!keys.length) return empty;
+  const c = await getClient();
+  if (!c) return empty;
+  try {
+    const raws = await c.mGet(keys.map((k) => PREFIX + k));
+    return raws.map((raw) => {
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    });
+  } catch {
+    return empty;
+  }
+}
+
 async function setJson(key, value, ttlSeconds) {
   const c = await getClient();
   if (!c) return;
@@ -110,4 +130,4 @@ async function closeCache() {
   connecting = null;
 }
 
-module.exports = { isEnabled, getJson, setJson, del, incr, closeCache };
+module.exports = { isEnabled, getJson, mgetJson, setJson, del, incr, closeCache };

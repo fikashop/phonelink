@@ -98,7 +98,55 @@ async function getLatestLocations(deviceId, limit = 5) {
   return rows.slice(0, safeLimit).map(formatLocation);
 }
 
+// Batch variant for list endpoints: one window-function query for all
+// missing devices (plus per-device cache hits), instead of one query
+// per device. Returns Map<deviceId, formatted locations[]>.
+async function getLatestLocationsForDevices(deviceIds, limitPerDevice = 5) {
+  const result = new Map();
+  const ids = [...new Set((deviceIds || []).filter(Boolean))];
+  for (const id of ids) result.set(id, []);
+  if (!ids.length) return result;
+  const safeLimit = Math.min(100, Math.max(1, Number(limitPerDevice) || 5));
+
+  const cachedRows = await cache.mgetJson(ids.map((id) => `loc:${id}`));
+  const missing = [];
+  ids.forEach((id, i) => {
+    const rows = cachedRows[i];
+    if (Array.isArray(rows)) {
+      result.set(id, rows.slice(0, safeLimit).map(formatLocation));
+    } else {
+      missing.push(id);
+    }
+  });
+
+  if (missing.length) {
+    const placeholders = missing.map(() => '?').join(', ');
+    const rows = await getDb()
+      .prepare(
+        `SELECT * FROM (
+           SELECT *, ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY recorded_at DESC, id DESC) AS rn
+           FROM device_locations
+           WHERE device_id IN (${placeholders})
+         ) AS ranked WHERE rn <= 100
+         ORDER BY device_id, recorded_at DESC, id DESC`,
+      )
+      .all(...missing);
+    const byDevice = new Map(missing.map((id) => [id, []]));
+    for (const row of rows) {
+      const list = byDevice.get(row.device_id);
+      if (list && list.length < 100) list.push(row);
+    }
+    for (const id of missing) {
+      const list = byDevice.get(id) || [];
+      await cache.setJson(`loc:${id}`, list, 20);
+      result.set(id, list.slice(0, safeLimit).map(formatLocation));
+    }
+  }
+  return result;
+}
+
 module.exports = {
   recordLocation,
   getLatestLocations,
+  getLatestLocationsForDevices,
 };

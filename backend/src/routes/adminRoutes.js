@@ -57,14 +57,16 @@ async function handleTopAdminRoutes(req, res, urlPath) {
 
   if (req.method === 'GET' && urlPath === '/api/top-admin/devices') {
     const deviceRows = await devicesRepo.listForUser(user);
-    const devices = [];
-    for (const d of deviceRows) {
-      devices.push({
-        ...d,
-        lastLocations: await locationsRepo.getLatestLocations(d.id, 5),
-        policy: await policiesRepo.getByDevice(d.id),
-      });
-    }
+    const deviceIds = deviceRows.map((d) => d.id);
+    const [locationsByDevice, policiesByDevice] = await Promise.all([
+      locationsRepo.getLatestLocationsForDevices(deviceIds, 5),
+      policiesRepo.getPoliciesForDevices(deviceIds),
+    ]);
+    const devices = deviceRows.map((d) => ({
+      ...d,
+      lastLocations: locationsByDevice.get(d.id) || [],
+      policy: policiesByDevice.get(d.id) || null,
+    }));
     sendJson(res, 200, { devices });
     return true;
   }

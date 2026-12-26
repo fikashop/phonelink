@@ -142,18 +142,33 @@ async function listAppsWithLatest(user) {
         ORDER BY a.name ASC, a.package_name ASC
       `).all(user.id, user.id)
     : await getDb().prepare(`${APP_SELECT} GROUP BY a.id, u.email ORDER BY a.name ASC, a.package_name ASC`).all();
-  const result = [];
-  for (const row of apps) {
-    const latest = await getDb().prepare(`${VERSION_SELECT} WHERE v.app_id = ? ORDER BY v.version_code DESC LIMIT 1`)
-      .get(row.id);
-    const countRow = await getDb().prepare('SELECT COUNT(*) AS n FROM app_versions WHERE app_id = ?').get(row.id);
-    result.push({
+  if (!apps.length) return [];
+  // Batch latest-version + counts (window function / GROUP BY) instead of
+  // two queries per app.
+  const appIds = apps.map((r) => r.id);
+  const placeholders = appIds.map(() => '?').join(', ');
+  const latestRows = await getDb().prepare(`
+      SELECT * FROM (
+        SELECT v.*, u.email AS uploaded_by_email,
+               ROW_NUMBER() OVER (PARTITION BY v.app_id ORDER BY v.version_code DESC) AS rn
+        FROM app_versions v
+        LEFT JOIN users u ON u.id = v.uploaded_by
+        WHERE v.app_id IN (${placeholders})
+      ) AS ranked WHERE rn = 1
+    `).all(...appIds);
+  const countRows = await getDb().prepare(
+    `SELECT app_id, COUNT(*) AS n FROM app_versions WHERE app_id IN (${placeholders}) GROUP BY app_id`,
+  ).all(...appIds);
+  const latestByApp = new Map(latestRows.map((r) => [r.app_id, r]));
+  const countByApp = new Map(countRows.map((r) => [r.app_id, Number(r.n || 0)]));
+  return apps.map((row) => {
+    const latest = latestByApp.get(row.id);
+    return {
       ...formatApp(row),
       latestVersion: latest ? formatVersion(latest) : null,
-      versionCount: Number(countRow?.n || 0),
-    });
-  }
-  return result;
+      versionCount: countByApp.get(row.id) || 0,
+    };
+  });
 }
 
 async function listVersionShas() {
