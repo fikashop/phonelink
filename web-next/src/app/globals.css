@@ -83,6 +83,8 @@ select.inline { width: auto; }
 
 .small { font-size: 12px; }
 .dim { color: var(--dim); }
+/* Compact helper text: tight group, no browser-default paragraph margins. */
+.hint { margin: 0 0 8px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .spacer { flex: 1; }
 .hidden { display: none !important; }
