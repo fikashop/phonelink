@@ -135,16 +135,9 @@ export default function EnrollPage() {
 
         <div className="card">
           <h3>Factory-reset Device Owner QR</h3>
-          <p className="small dim">
-            For a <strong>new or factory-reset</strong> phone: generate this QR, then scan it from
-            the Android <strong>Setup Wizard</strong>’s welcome screen — <strong>not</strong> from
-            inside PhoneLink. The phone downloads the agent, enrolls as Device Owner with no
-            USB/ADB, and links to your account automatically.
-          </p>
-          <p className="small dim">
-            Prefer ADB? On already-set-up phones it still works: open the device →
-            Security &amp; Policies → <em>Provisioning Command</em> and run the command shown there.
-          </p>
+          <p className="small dim">Scan in the Android <strong>Setup Wizard</strong> on a factory-reset phone — <strong>not</strong> inside PhoneLink.</p>
+          <p className="small dim">The phone installs PhoneLink, becomes Device Owner, and links automatically.</p>
+          <p className="small dim">Already set up? Use ADB instead → Security &amp; Policies → <em>Provisioning Command</em>.</p>
           <div className="field" style={{ marginTop: 12 }}>
             <label htmlFor="prov-alias">Device alias (optional)</label>
             <input id="prov-alias" type="text" placeholder="Optional device alias" value={provAlias} onChange={(e) => setProvAlias(e.target.value)} />
