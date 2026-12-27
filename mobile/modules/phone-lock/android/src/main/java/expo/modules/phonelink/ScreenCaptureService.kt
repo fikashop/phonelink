@@ -157,7 +157,11 @@ class ScreenCaptureService : Service() {
 
   // H.264 hardware encode path (Wave 2). When h264Mode is on, the virtual
   // display feeds a MediaCodec surface encoder instead of ImageReader/JPEG.
+  // h264Requested is the session intent (from the start command);
+  // h264Mode reflects whether the encoder actually started for the current
+  // display, so one failed configure does not latch JPEG for the session.
   @Volatile private var h264Mode = false
+  @Volatile private var h264Requested = false
   private var encoder: MediaCodec? = null
   private var encoderSurface: Surface? = null
   private var encoderThread: HandlerThread? = null
@@ -234,6 +238,7 @@ class ScreenCaptureService : Service() {
     val requestedWidth = intent.getIntExtra(EXTRA_WIDTH, 720)
     val wantAudio = intent.getBooleanExtra(EXTRA_AUDIO, false)
     h264Mode = intent.getBooleanExtra(EXTRA_H264, false)
+    h264Requested = h264Mode
 
     createNotificationChannel()
     startInForeground()
@@ -315,13 +320,16 @@ class ScreenCaptureService : Service() {
 
   private fun createVirtualDisplay(width: Int, height: Int, densityDpi: Int) {
     var surface: Surface? = null
-    if (h264Mode) {
+    if (h264Requested) {
       try {
         startEncoder(width, height)
+        h264Mode = true
         surface = encoderSurface
       } catch (e: Exception) {
         Log.w("PhoneLink", "H264 encoder unavailable, falling back to JPEG", e)
         stopEncoder()
+        // Active mode falls back for this display only; h264Requested
+        // stays set so the next display restart retries the encoder.
         h264Mode = false
         surface = null
       }
@@ -507,9 +515,13 @@ class ScreenCaptureService : Service() {
     }
   }
 
-  private fun sendH264Frame(bytes: ByteArray, isKey: Boolean) {
+  private fun sendH264Frame(bytes: ByteArray, isKey: Boolean, ptsUs: Long) {
     val current = socket ?: return
     if (current.queueSize() > MAX_QUEUED_BYTES) { statFramesDropped++; return }
+    // Backlog shedding (scrcpy-style): under queue pressure drop delta
+    // frames instead of letting latency grow; keyframes always go through
+    // so the receiver resyncs at the next keyframe (<=2s away).
+    if (!isKey && current.queueSize() > 512_000L) { statFramesDropped++; return }
     val key = e2eKey
     val sid = e2eSessionId
     if (key == null || sid == null) {
@@ -527,6 +539,7 @@ class ScreenCaptureService : Service() {
           .put("enc", "aes-gcm-p256")
           .put("h264", true)
           .put("key", isKey)
+          .put("pts", ptsUs)
           .put("width", captureWidth)
           .put("height", captureHeight)
           .put("at", System.currentTimeMillis())
@@ -542,6 +555,7 @@ class ScreenCaptureService : Service() {
           .put("enc", "aes-gcm-p256")
           .put("h264", true)
           .put("key", isKey)
+          .put("pts", ptsUs)
           .put("width", captureWidth)
           .put("height", captureHeight)
           .put("at", System.currentTimeMillis())
@@ -581,13 +595,19 @@ class ScreenCaptureService : Service() {
         setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, repeatAfterUs)
       }
 
-    // Prefer High profile (needed for 1080p30-class streams); fall back to
-    // the previous Baseline L3.1 config on encoders that reject it. Any
-    // failure here propagates to createVirtualDisplay's JPEG fallback.
-    val attempts = listOf(
-      MediaCodecInfo.CodecProfileLevel.AVCProfileHigh to MediaCodecInfo.CodecProfileLevel.AVCLevel41,
-      MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline to MediaCodecInfo.CodecProfileLevel.AVCLevel31,
-    )
+    // Prefer High profile; fall back to the previous Baseline L3.1 config
+    // on encoders that reject it. Large frames (e.g. 1080x2220 phones at
+    // "1080p" width) exceed L4.1 macroblock limits, so try L5.1 first
+    // there. Any failure here propagates to createVirtualDisplay's JPEG
+    // fallback for this display only.
+    val high41 = MediaCodecInfo.CodecProfileLevel.AVCProfileHigh to MediaCodecInfo.CodecProfileLevel.AVCLevel41
+    val high51 = MediaCodecInfo.CodecProfileLevel.AVCProfileHigh to MediaCodecInfo.CodecProfileLevel.AVCLevel51
+    val baseline31 = MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline to MediaCodecInfo.CodecProfileLevel.AVCLevel31
+    val attempts = if (width.toLong() * height.toLong() > 1920L * 1080L) {
+      listOf(high51, high41, baseline31)
+    } else {
+      listOf(high41, high51, baseline31)
+    }
     var lastError: Exception? = null
     var codec: MediaCodec? = null
     for ((profile, level) in attempts) {
@@ -628,7 +648,7 @@ class ScreenCaptureService : Service() {
                 sendH264Config(bytes)
               } else {
                 val encodeStart = SystemClock.elapsedRealtime()
-                sendH264Frame(bytes, flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0)
+                sendH264Frame(bytes, flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0, info.presentationTimeUs)
                 statEncodeMsTotal += SystemClock.elapsedRealtime() - encodeStart
               }
             }
@@ -904,6 +924,7 @@ class ScreenCaptureService : Service() {
   private fun sendFrame(bytes: ByteArray, width: Int, height: Int): Boolean {
     val current = socket ?: return false
     if (current.queueSize() > MAX_QUEUED_BYTES) { statFramesDropped++; return false }
+    val ptsUs = SystemClock.elapsedRealtime() * 1000
     val key = e2eKey
     val sid = e2eSessionId
     if (key != null && sid != null) {
@@ -916,6 +937,7 @@ class ScreenCaptureService : Service() {
             .put("sessionId", sid)
             .put("seq", seq)
             .put("enc", "aes-gcm-p256")
+            .put("pts", ptsUs)
             .put("width", width)
             .put("height", height)
             .put("at", System.currentTimeMillis())
@@ -929,6 +951,7 @@ class ScreenCaptureService : Service() {
             .put("sessionId", sid)
             .put("seq", seq)
             .put("enc", "aes-gcm-p256")
+            .put("pts", ptsUs)
             .put("width", width)
             .put("height", height)
             .put("at", System.currentTimeMillis())
@@ -947,6 +970,7 @@ class ScreenCaptureService : Service() {
     }
     val payload = JSONObject()
       .put("t", "frame")
+      .put("pts", ptsUs)
       .put("width", width)
       .put("height", height)
       .put("at", System.currentTimeMillis())

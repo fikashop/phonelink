@@ -134,6 +134,13 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const audioNextTimeRef = useRef(0);
   const audioLastSeqRef = useRef(-1);
   const decodeFailuresRef = useRef(0);
+  // PTS tracking (microseconds, agent encoder clock): newest pts seen,
+  // last timestamp handed to the decoder (must be strictly increasing),
+  // decrypt/decode backlog depth, and count of shed stale delta frames.
+  const latestPtsRef = useRef(0);
+  const lastDecodedTsRef = useRef(0);
+  const pendingVideoRef = useRef(0);
+  const droppedVideoRef = useRef(0);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const decoderKeyRef = useRef<string | null>(null);
   const pendingSpsRef = useRef<{ sps?: Uint8Array; pps?: Uint8Array }>({});
@@ -282,44 +289,67 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       return;
     }
     if (kind === 1) {
+      const pts = Number(header.pts) || 0;
+      if (pts) latestPtsRef.current = Math.max(latestPtsRef.current, pts);
+      // Backlog policy: when decrypt/decode is running deep, shed stale
+      // delta frames (keyframe resync is at most ~2s away) instead of
+      // piling up latency. Keyframes always go through.
+      if (
+        header.h264 === true && header.key !== true &&
+        pendingVideoRef.current > 8 && pts > 0 &&
+        latestPtsRef.current - pts > 500_000
+      ) {
+        droppedVideoRef.current += 1;
+        return;
+      }
+      pendingVideoRef.current += 1;
       decryptChainRef.current = decryptChainRef.current.then(async () => {
-        const sess = e2eRef.current;
-        if (!sess || !sess.aesKey || header.sessionId !== sess.sessionId) return;
-        const seq = Number(header.seq) || 0;
-        if (seq <= sess.lastSeq) return;
         try {
-          const plain = await decryptChunkBytes(sess, 'frame', seq, b64ToBytes(String(header.iv || '')), cipher);
-          sess.lastSeq = seq;
-          if (header.h264 === true) {
-            noteFrame(plain.byteLength);
-            if (!ensureDecoder(header, plain)) return; // waiting for SPS/PPS or keyframe setup
-            const avcc = annexbToAvcc(plain);
-            if (!avcc.length) return;
-            try {
-              const dec = decoderRef.current;
-              // Some browsers throw when decoding on a closed/unconfigured
-              // decoder (e.g. first chunk racing configure). Skip quietly
-              // and let the next keyframe reconfigure instead of alarming.
-              if (!dec || (dec as any).state !== 'configured') return;
-              dec.decode(new EncodedVideoChunk({
-                type: header.key === true ? 'key' : 'delta',
-                timestamp: Math.round(performance.now() * 1000),
-                data: avcc as BufferSource,
-              }));
-            } catch {
-              decodeFailuresRef.current += 1;
-              try { decoderRef.current?.close(); } catch { /* ignore */ }
-              decoderRef.current = null;
-              decoderKeyRef.current = null;
-              if (decodeFailuresRef.current >= 3) {
-                setStatus('H.264 decode failed — waiting for next keyframe');
+          const sess = e2eRef.current;
+          if (!sess || !sess.aesKey || header.sessionId !== sess.sessionId) return;
+          const seq = Number(header.seq) || 0;
+          if (seq <= sess.lastSeq) return;
+          try {
+            const plain = await decryptChunkBytes(sess, 'frame', seq, b64ToBytes(String(header.iv || '')), cipher);
+            sess.lastSeq = seq;
+            if (header.h264 === true) {
+              noteFrame(plain.byteLength);
+              if (!ensureDecoder(header, plain)) return; // waiting for SPS/PPS or keyframe setup
+              const avcc = annexbToAvcc(plain);
+              if (!avcc.length) return;
+              try {
+                const dec = decoderRef.current;
+                // Some browsers throw when decoding on a closed/unconfigured
+                // decoder (e.g. first chunk racing configure). Skip quietly
+                // and let the next keyframe reconfigure instead of alarming.
+                if (!dec || (dec as any).state !== 'configured') return;
+                // Prefer the encoder PTS; WebCodecs requires strictly
+                // increasing timestamps, so clamp against the last used.
+                const rawTs = pts > 0 ? Math.round(pts) : Math.round(performance.now() * 1000);
+                const ts = Math.max(rawTs, lastDecodedTsRef.current + 1);
+                lastDecodedTsRef.current = ts;
+                dec.decode(new EncodedVideoChunk({
+                  type: header.key === true ? 'key' : 'delta',
+                  timestamp: ts,
+                  data: avcc as BufferSource,
+                }));
+              } catch {
+                decodeFailuresRef.current += 1;
+                try { decoderRef.current?.close(); } catch { /* ignore */ }
+                decoderRef.current = null;
+                decoderKeyRef.current = null;
+                if (decodeFailuresRef.current >= 3) {
+                  setStatus('H.264 decode failed — waiting for next keyframe');
+                }
               }
+              return;
             }
-            return;
+            renderDecrypted(plain, header.width, header.height);
+          } catch {
+            setStatus('E2E decryption failed — stream key mismatch, restart mirror');
           }
-          renderDecrypted(plain, header.width, header.height);
-        } catch {
-          setStatus('E2E decryption failed — stream key mismatch, restart mirror');
+        } finally {
+          pendingVideoRef.current = Math.max(0, pendingVideoRef.current - 1);
         }
       });
     }
@@ -422,6 +452,10 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const ensureE2E = useCallback(async () => {
     if (!e2eRef.current) {
       e2eRef.current = await createE2eSession();
+      latestPtsRef.current = 0;
+      lastDecodedTsRef.current = 0;
+      pendingVideoRef.current = 0;
+      droppedVideoRef.current = 0;
       e2eStartedAtRef.current = Date.now();
       setE2eState('negotiating');
       if (helloRetryRef.current) clearInterval(helloRetryRef.current);
