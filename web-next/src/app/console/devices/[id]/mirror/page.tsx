@@ -133,6 +133,12 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioNextTimeRef = useRef(0);
   const audioLastSeqRef = useRef(-1);
+  // Separate decrypt queue for audio so it never waits behind video
+  // decrypts (and vice versa). Key derivation stays on the video chain;
+  // audio callbacks await keyReadyRef, resolved once derivation finishes.
+  const audioChainRef = useRef<Promise<void>>(Promise.resolve());
+  const keyReadyRef = useRef<Promise<void> | null>(null);
+  const keyResolveRef = useRef<(() => void) | null>(null);
   const decodeFailuresRef = useRef(0);
   // PTS tracking (microseconds, agent encoder clock): newest pts seen,
   // last timestamp handed to the decoder (must be strictly increasing),
@@ -354,8 +360,10 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       });
     }
     if (kind === 2) {
-      // Audio: decrypt PCM16 and play it in sequence order (deduped by seq).
-      decryptChainRef.current = decryptChainRef.current.then(async () => {
+      // Audio: decrypt PCM16 and play it in sequence order (deduped by seq)
+      // on its own queue — never blocked behind video decrypts.
+      audioChainRef.current = audioChainRef.current.then(async () => {
+        if (keyReadyRef.current) await keyReadyRef.current;
         const sess = e2eRef.current;
         if (!sess || !sess.aesKey || header.sessionId !== sess.sessionId) return;
         const seq = Number(header.seq) || 0;
@@ -456,6 +464,9 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       lastDecodedTsRef.current = 0;
       pendingVideoRef.current = 0;
       droppedVideoRef.current = 0;
+      keyReadyRef.current = null;
+      keyResolveRef.current = null;
+      audioChainRef.current = Promise.resolve();
       e2eStartedAtRef.current = Date.now();
       setE2eState('negotiating');
       if (helloRetryRef.current) clearInterval(helloRetryRef.current);
@@ -501,6 +512,9 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         if (!sess || msg.sessionId !== sess.sessionId) return;
         const phonePub = String(msg.pub || '');
         if (sess.aesKey && sess.phonePubB64 === phonePub) return; // duplicate ack, same key epoch
+        if (!keyReadyRef.current) {
+          keyReadyRef.current = new Promise<void>((resolve) => { keyResolveRef.current = resolve; });
+        }
         decryptChainRef.current = decryptChainRef.current.then(async () => {
           try {
             sess.aesKey = await deriveSessionKey(sess, phonePub);
@@ -512,6 +526,8 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           } catch {
             setStatus('E2E handshake failed');
             setE2eState('negotiating');
+          } finally {
+            keyResolveRef.current?.();
           }
         });
       } else if (msg.t === 'screen_frame_enc') {
@@ -519,7 +535,8 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       } else if (msg.t === 'screen_audio_enc') {
         if (e2eRef.current?.aesKey) setE2eState('encrypted');
         // Text-path fallback (non-binary sessions): decrypt + play too.
-        decryptChainRef.current = decryptChainRef.current.then(async () => {
+        audioChainRef.current = audioChainRef.current.then(async () => {
+          if (keyReadyRef.current) await keyReadyRef.current;
           const sess = e2eRef.current;
           if (!sess || !sess.aesKey || msg.sessionId !== sess.sessionId) return;
           const seq = Number(msg.seq) || 0;
