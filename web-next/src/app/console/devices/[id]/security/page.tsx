@@ -101,73 +101,41 @@ export default function DeviceSecurityPage({ params }: { params: Promise<{ id: s
     setWipePassword('');
   };
 
+  const posture: { label: string; ok: boolean }[] = [];
+  if (device.grants) {
+    const g: any = device.grants;
+    const add = (label: string, key: string) => {
+      if (typeof g[key] === 'boolean') posture.push({ label, ok: g[key] });
+    };
+    add('Device Owner', 'deviceOwner');
+    add('Device Admin', 'admin');
+    add('Accessibility', 'accessibility');
+    add('File access', 'storage');
+    add('Location', 'location');
+    add('Microphone', 'microphone');
+  }
+
   return (
-    <div>
-      <div className="cards">
-        <div className="card">
-          <h3>Set Lock Screen Password Rules</h3>
-          <div className="field">
-            <label htmlFor="sec-min-length">Minimum Length</label>
-            <input id="sec-min-length" type="number" min={4} max={16} value={minLength} onChange={(e) => setMinLength(Number(e.target.value))} />
+    <div className="sec-stack">
+      <section className="card sec-panel">
+        <div className="sec-head">
+          <div>
+            <h3>Posture</h3>
+            <p className="small dim hint">Grants reported by the agent, plus live Device Owner status.</p>
           </div>
-          <div className="field checkbox-field">
-            <label>
-              <input type="checkbox" checked={pinOnly} onChange={(e) => setPinOnly(e.target.checked)} /> PIN-only (numeric only)
-            </label>
-          </div>
-          <button className="primary" onClick={applyRules}>Apply Password Rules</button>
+          <button className="ghost" onClick={loadDpcStatus}>Refresh policy status</button>
         </div>
-
-        <div className="card">
-          <h3>Change Screen Lock PIN / Password</h3>
-          <div className="field">
-            <label htmlFor="sec-new-pin">New Screen Lock PIN</label>
-            <input id="sec-new-pin" type="password" placeholder="min 4 characters" value={newPin} onChange={(e) => setNewPin(e.target.value)} />
+        {posture.length ? (
+          <div className="grant-grid">
+            {posture.map((p) => (
+              <span key={p.label} className={`grant-badge ${p.ok ? 'grant-ok' : 'grant-no'}`}>{p.label}: {p.ok ? 'Yes' : 'No'}</span>
+            ))}
           </div>
-          <div className="row">
-            <button className="primary" onClick={setPin}>Set Screen Lock</button>
-            <button className="warn-btn" onClick={lockPassword}>Lock &amp; Freeze Password</button>
-            <button onClick={unlockPassword}>Unlock Password</button>
-          </div>
-          <p className="small dim">Freeze requires Device Owner. It locks the phone and makes the screen lock password managed so the client cannot change it. Enter a new PIN above first if needed. Unlock Password releases that freeze so the client can change it again.</p>
-        </div>
-
-        <div className="card">
-          <h3>Power &amp; Emergency</h3>
-          <div className="row">
-            <button className="warn-btn" onClick={async () => { if (window.confirm('Shut down the phone?')) await runCommand(id, 'shutdown', {}, { timeoutMs: 60000 }); }}>Shut Down Phone</button>
-            <button className="warn-btn" onClick={async () => { if (window.confirm('Restart the phone?')) await runCommand(id, 'reboot', {}, { timeoutMs: 60000 }); }}>Restart Phone</button>
-            <button className="danger-btn" onClick={() => { setWipeName(''); setWipePassword(''); setWipeOpen(true); }}>Erase All Data (Factory Wipe)</button>
-          </div>
-          <p className="small dim">Wipe requires admin password confirmation + typed device name.</p>
-        </div>
-
-        <div className="card">
-          <h3>Send Toast to Client Phone</h3>
-          <div className="field">
-            <label htmlFor="sec-toast">Message</label>
-            <input id="sec-toast" type="text" placeholder="Show message on phone screen…" value={toastMessage} onChange={(e) => setToastMessage(e.target.value)} />
-          </div>
-          <button className="primary" onClick={async () => {
-            const message = toastMessage.trim();
-            if (!message) return;
-            const data = await runCommand(id, 'toast', { message });
-            if (data) setToastMessage('');
-          }}>Show Toast</button>
-        </div>
-      </div>
-
-      <div className="card" style={{ marginTop: 14 }}>
-        <h3>Device Owner Policies (DPC)</h3>
-        <div className="row" style={{ marginBottom: 12 }}>
-          <button className="ghost" onClick={loadDpcStatus}>Refresh Policy Status</button>
-          <button className="ghost" onClick={loadProvisionCmd}>Show Provisioning Command</button>
-          <button className="ghost" onClick={loadAuditLogs}>Show On-Device Audit Log</button>
-          <button className="ghost" onClick={() => void runCommand(id, 'storage_grant', { successMessage: 'Storage permissions granted' })}>Grant Storage Access</button>
-        </div>
-
+        ) : (
+          <p className="small dim hint">No grant report from this device yet.</p>
+        )}
         {dpcStatus ? (
-          <dl className="kv" style={{ marginBottom: 14 }}>
+          <dl className="kv" style={{ marginTop: 10 }}>
             <dt>Device Owner</dt><dd>{dpcStatus.deviceOwner ? 'Yes' : 'No'}</dd>
             <dt>Device Admin</dt><dd>{dpcStatus.admin ? 'Yes' : 'No'}</dd>
             <dt>Provisioned</dt><dd>{dpcStatus.provisioned ? 'Yes' : 'No'}</dd>
@@ -175,82 +143,213 @@ export default function DeviceSecurityPage({ params }: { params: Promise<{ id: s
             {dpcStatus.recoveryToken ? <><dt>Recovery Token</dt><dd><code>{dpcStatus.recoveryToken}</code></dd></> : null}
           </dl>
         ) : (
-          <p className="small dim">Load policy status to see Device Owner state, accessibility policy, and recovery token.</p>
+          <p className="small dim hint" style={{ marginTop: 8 }}>Load live policy status to see Device Owner state, accessibility policy, and the recovery token.</p>
         )}
+      </section>
 
-        <div className="cards" style={{ marginTop: 6 }}>
-          <div className="card">
-            <h4>Accessibility Service Policy</h4>
-            <p className="small dim">ON blocks all accessibility services through Device Owner (including PhoneLink itself). OFF clears the restriction.</p>
-            <div className="row">
-              <button className="warn-btn" onClick={() => void dpcToggle('dpc_permit_accessibility', { enable: true }, 'Accessibility blocked')}>Block Accessibility</button>
-              <button onClick={() => void dpcToggle('dpc_permit_accessibility', { enable: false }, 'Accessibility restriction cleared')}>Allow Accessibility</button>
+      <section className="card sec-panel">
+        <h3>Screen lock</h3>
+        <p className="small dim hint">Password rules, the lock PIN, and the Device Owner freeze.</p>
+        <div>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Password rules</span>
+              <span className="sec-desc">Minimum length 4–16. PIN-only allows digits only.</span>
+            </div>
+            <div className="sec-controls">
+              <label className="small dim" htmlFor="sec-min-length">Min length</label>
+              <input id="sec-min-length" type="number" min={4} max={16} value={minLength} onChange={(e) => setMinLength(Number(e.target.value))} />
+              <label className="small" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                <input type="checkbox" checked={pinOnly} onChange={(e) => setPinOnly(e.target.checked)} /> PIN-only
+              </label>
+              <button className="primary" onClick={applyRules}>Apply rules</button>
             </div>
           </div>
-          <div className="card">
-            <h4>Restrictions &amp; Installs</h4>
-            <div className="row">
-              <button className="warn-btn" onClick={() => void dpcToggle('dpc_apply_restrictions', {}, 'Restrictions applied')}>Apply Restrictions</button>
-              <button onClick={() => void dpcToggle('dpc_clear_restrictions', {}, 'Restrictions cleared')}>Clear Restrictions</button>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Lock PIN</span>
+              <span className="sec-desc">Set or replace the screen lock PIN (minimum 4 characters).</span>
             </div>
-            <div className="row" style={{ marginTop: 8 }}>
-              <button className="ghost" onClick={() => void dpcToggle('dpc_set_install_blocked', { blocked: true }, 'Installs blocked')}>Block Installs</button>
-              <button className="ghost" onClick={() => void dpcToggle('dpc_set_install_blocked', { blocked: false }, 'Installs allowed')}>Allow Installs</button>
-              <button className="ghost" onClick={() => void dpcToggle('dpc_set_uninstall_blocked', { blocked: true }, 'Uninstalls blocked')}>Block Uninstalls</button>
-              <button className="ghost" onClick={() => void dpcToggle('dpc_set_uninstall_blocked', { blocked: false }, 'Uninstalls allowed')}>Allow Uninstalls</button>
+            <div className="sec-controls">
+              <input id="sec-new-pin" type="password" placeholder="New PIN" aria-label="New screen lock PIN" value={newPin} onChange={(e) => setNewPin(e.target.value)} />
+              <button className="primary" onClick={setPin}>Set PIN</button>
             </div>
-            <p className="small dim" style={{ marginTop: 8 }}>PhoneLink itself stays protected from uninstall either way.</p>
           </div>
-          <div className="card">
-            <h4>Password Complexity &amp; Length</h4>
-            <div className="field">
-              <label htmlFor="dpc-complexity">Complexity</label>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Freeze password</span>
+              <span className="sec-desc">Device Owner only. Locks the phone and blocks the client from changing its password; unlock releases the freeze.</span>
+            </div>
+            <div className="sec-controls">
+              <button className="warn-btn" onClick={lockPassword}>Lock &amp; freeze</button>
+              <button onClick={unlockPassword}>Unlock</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="card sec-panel">
+        <h3>Device Owner policies</h3>
+        <p className="small dim hint">Restrictions and password policy enforced by the Device Owner app.</p>
+        <div>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Accessibility service</span>
+              <span className="sec-desc">Block stops every accessibility service through Device Owner, including PhoneLink itself. Allow clears the restriction.</span>
+            </div>
+            <div className="sec-controls">
+              <button className="warn-btn" onClick={() => void dpcToggle('dpc_permit_accessibility', { enable: true }, 'Accessibility blocked')}>Block accessibility</button>
+              <button onClick={() => void dpcToggle('dpc_permit_accessibility', { enable: false }, 'Accessibility restriction cleared')}>Allow accessibility</button>
+            </div>
+          </div>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Restrictions</span>
+              <span className="sec-desc">Apply or clear the standard Device Owner restriction set.</span>
+            </div>
+            <div className="sec-controls">
+              <button className="warn-btn" onClick={() => void dpcToggle('dpc_apply_restrictions', {}, 'Restrictions applied')}>Apply restrictions</button>
+              <button onClick={() => void dpcToggle('dpc_clear_restrictions', {}, 'Restrictions cleared')}>Clear restrictions</button>
+            </div>
+          </div>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Installs &amp; uninstalls</span>
+              <span className="sec-desc">PhoneLink itself stays protected from uninstall either way.</span>
+            </div>
+            <div className="sec-controls">
+              <button className="ghost" onClick={() => void dpcToggle('dpc_set_install_blocked', { blocked: true }, 'Installs blocked')}>Block installs</button>
+              <button className="ghost" onClick={() => void dpcToggle('dpc_set_install_blocked', { blocked: false }, 'Installs allowed')}>Allow installs</button>
+              <button className="ghost" onClick={() => void dpcToggle('dpc_set_uninstall_blocked', { blocked: true }, 'Uninstalls blocked')}>Block uninstalls</button>
+              <button className="ghost" onClick={() => void dpcToggle('dpc_set_uninstall_blocked', { blocked: false }, 'Uninstalls allowed')}>Allow uninstalls</button>
+            </div>
+          </div>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Password complexity</span>
+              <span className="sec-desc">Minimum complexity level enforced by Device Owner.</span>
+            </div>
+            <div className="sec-controls">
+              <label className="small dim" htmlFor="dpc-complexity">Complexity</label>
               <select id="dpc-complexity" value={complexity} onChange={(e) => setComplexity(Number(e.target.value))}>
                 {COMPLEXITY_LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
               </select>
+              <button className="ghost" onClick={() => void runCommand(id, 'dpc_set_password_complexity', { complexity })}>Set complexity</button>
             </div>
-            <button className="ghost" onClick={() => void runCommand(id, 'dpc_set_password_complexity', { complexity })}>Set Complexity</button>
-            <div className="field" style={{ marginTop: 12 }}>
-              <label htmlFor="dpc-min-length">Minimum Password Length (1–16)</label>
-              <input id="dpc-min-length" type="number" min={1} max={16} value={dpcMinLength} onChange={(e) => setDpcMinLength(Number(e.target.value))} />
-            </div>
-            <button className="ghost" onClick={() => void runCommand(id, 'dpc_set_min_password_length', { length: dpcMinLength })}>Set Min Length</button>
           </div>
-          <div className="card">
-            <h4>Device Owner Management</h4>
-            <p className="small dim">Provisioning command (ADB) and unenroll require Device Owner signals from the device; failures are reported by the device.</p>
-            <div className="row">
-              <button className="ghost" onClick={loadProvisionCmd}>Provisioning Command</button>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Minimum password length</span>
+              <span className="sec-desc">Enforced length, 1–16 characters.</span>
+            </div>
+            <div className="sec-controls">
+              <label className="small dim" htmlFor="dpc-min-length">Min length</label>
+              <input id="dpc-min-length" type="number" min={1} max={16} value={dpcMinLength} onChange={(e) => setDpcMinLength(Number(e.target.value))} />
+              <button className="ghost" onClick={() => void runCommand(id, 'dpc_set_min_password_length', { length: dpcMinLength })}>Set min length</button>
+            </div>
+          </div>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Provisioning &amp; recovery</span>
+              <span className="sec-desc">ADB command for already-set-up phones, or unenroll Device Owner with the recovery token.</span>
+            </div>
+            <div className="sec-controls">
+              <button className="ghost" onClick={loadProvisionCmd}>Show provisioning command</button>
               <button className="warn-btn" onClick={unenroll}>Unenroll Device Owner…</button>
             </div>
-            {provisionCmd ? <pre style={{ marginTop: 10 }}>{provisionCmd}</pre> : null}
+          </div>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Device session</span>
+              <span className="sec-desc">Grant storage access, or read the on-device policy audit log.</span>
+            </div>
+            <div className="sec-controls">
+              <button className="ghost" onClick={() => void runCommand(id, 'storage_grant', { successMessage: 'Storage permissions granted' })}>Grant storage access</button>
+              <button className="ghost" onClick={loadAuditLogs}>Show audit log</button>
+            </div>
           </div>
         </div>
-
+        {provisionCmd ? <pre className="sec-pre">{provisionCmd}</pre> : null}
         {auditLogs ? (
           <div style={{ marginTop: 14 }}>
-            <h4>On-Device Audit Log</h4>
+            <h4>On-device audit log</h4>
             {auditLogs.length ? (
               <div className="log">{auditLogs.map((line, i) => <div key={i} className="log-entry"><span className="log-detail">{line}</span></div>)}</div>
             ) : <p className="small dim">No audit entries.</p>}
           </div>
         ) : null}
-      </div>
+      </section>
+
+      <section className="card sec-panel">
+        <h3>Power &amp; message</h3>
+        <p className="small dim hint">Show a toast on the phone screen, or restart / shut it down.</p>
+        <div>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Toast message</span>
+              <span className="sec-desc">Shows a message on the phone screen.</span>
+            </div>
+            <div className="sec-controls" style={{ flex: '1 1 320px' }}>
+              <input
+                id="sec-toast" type="text" placeholder="Show message on phone screen…" aria-label="Toast message"
+                style={{ flex: '1 1 200px', width: 'auto', minWidth: 0 }}
+                value={toastMessage} onChange={(e) => setToastMessage(e.target.value)}
+              />
+              <button className="primary" onClick={async () => {
+                const message = toastMessage.trim();
+                if (!message) return;
+                const data = await runCommand(id, 'toast', { message });
+                if (data) setToastMessage('');
+              }}>Show toast</button>
+            </div>
+          </div>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Restart</span>
+              <span className="sec-desc">Restarts the phone.</span>
+            </div>
+            <div className="sec-controls">
+              <button onClick={async () => { if (window.confirm('Restart the phone?')) await runCommand(id, 'reboot', {}, { timeoutMs: 60000 }); }}>Restart phone</button>
+            </div>
+          </div>
+          <div className="sec-row">
+            <div className="sec-label">
+              <span className="sec-name">Shut down</span>
+              <span className="sec-desc">Shuts the phone down.</span>
+            </div>
+            <div className="sec-controls">
+              <button className="warn-btn" onClick={async () => { if (window.confirm('Shut down the phone?')) await runCommand(id, 'shutdown', {}, { timeoutMs: 60000 }); }}>Shut down phone</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="card sec-panel sec-danger">
+        <div className="sec-row">
+          <div className="sec-label">
+            <h3>Factory wipe</h3>
+            <span className="sec-desc">Erases all data on this phone. Requires the device name and your admin password.</span>
+          </div>
+          <div className="sec-controls">
+            <button className="danger-btn" onClick={() => { setWipeName(''); setWipePassword(''); setWipeOpen(true); }}>Erase all data…</button>
+          </div>
+        </div>
+      </section>
 
       {wipeOpen && (
-        <Modal title="Confirm Factory Wipe" onClose={() => setWipeOpen(false)}>
+        <Modal title="Confirm factory wipe" onClose={() => setWipeOpen(false)}>
           <p className="small">This will erase all data on the client device. Type the device name and your admin password to confirm:</p>
           <div className="field">
-            <label htmlFor="wipe-device-name">Device Name</label>
+            <label htmlFor="wipe-device-name">Device name</label>
             <input id="wipe-device-name" type="text" placeholder="Type device name exactly" value={wipeName} onChange={(e) => setWipeName(e.target.value)} />
           </div>
           <div className="field">
-            <label htmlFor="wipe-admin-password">Admin Password</label>
+            <label htmlFor="wipe-admin-password">Admin password</label>
             <input id="wipe-admin-password" type="password" placeholder="Your admin password" value={wipePassword} onChange={(e) => setWipePassword(e.target.value)} />
           </div>
           <div className="row">
             <button className="ghost" onClick={() => setWipeOpen(false)}>Cancel</button>
-            <button className="danger-btn" onClick={confirmWipe}>Erase Now</button>
+            <button className="danger-btn" onClick={confirmWipe}>Erase now</button>
           </div>
         </Modal>
       )}

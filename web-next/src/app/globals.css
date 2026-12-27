@@ -198,6 +198,22 @@ select.inline { width: auto; }
 .method-chevron { flex: none; color: var(--dim); transition: transform 0.15s ease, color 0.15s ease; }
 .method-card.selected .method-chevron { transform: rotate(180deg); color: var(--accent); }
 .method-body { padding: 14px 18px 18px; border-top: 1px solid var(--border); }
+/* Device security: grouped panels with label-left / control-right rows. */
+.sec-stack { display: grid; gap: 14px; }
+.sec-panel h3 { margin-bottom: 4px; }
+.sec-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+.sec-row { display: flex; justify-content: space-between; align-items: center; gap: 18px; padding: 12px 0; border-top: 1px solid var(--border); }
+.sec-row:first-child { border-top: 0; }
+.sec-label { min-width: 0; }
+.sec-name { display: block; font-weight: 600; font-size: 13.5px; margin-bottom: 3px; }
+.sec-desc { display: block; font-size: 12.5px; color: var(--dim); }
+.sec-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; flex: none; }
+.sec-controls input[type="number"] { width: 92px; }
+.sec-controls input[type="password"] { width: 190px; }
+.sec-controls select { width: 170px; }
+.sec-danger { border-color: var(--err); }
+.sec-danger h3 { color: var(--err); }
+.sec-pre { margin: 10px 0 0; padding: 10px 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; white-space: pre; font-size: 12px; }
 .card h4 { margin: 16px 0 8px; font-size: 13px; color: var(--dim); }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
 .stat {
@@ -497,6 +513,11 @@ tr.clickable { cursor: pointer; }
   .table-wrap thead th:first-child { background: var(--bg-input); z-index: 2; }
   .table-wrap tbody tr:hover td:first-child { background: var(--bg-hover); }
   th, td { padding: 8px 10px; }
+  .sec-row { flex-direction: column; align-items: stretch; }
+  .sec-controls { justify-content: flex-start; }
+  .sec-controls input[type="password"],
+  .sec-controls select { width: 100%; }
+  .sec-controls input[type="number"] { width: 120px; }
 
   /* Prevent iOS focus zoom; friendlier touch targets */
   input, select, textarea { font-size: 16px; }
