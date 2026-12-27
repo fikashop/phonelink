@@ -133,6 +133,9 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioNextTimeRef = useRef(0);
   const audioLastSeqRef = useRef(-1);
+  const audioDecoderRef = useRef<AudioDecoder | null>(null);
+  const audioDecKeyRef = useRef('');
+  const audioTsRef = useRef(0);
   // Separate decrypt queue for audio so it never waits behind video
   // decrypts (and vice versa). Key derivation stays on the video chain;
   // audio callbacks await keyReadyRef, resolved once derivation finishes.
@@ -235,14 +238,37 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     audioCtxRef.current = null;
     audioNextTimeRef.current = 0;
     audioLastSeqRef.current = -1;
+    try {
+      if (audioDecoderRef.current && audioDecoderRef.current.state !== 'closed') audioDecoderRef.current.close();
+    } catch { /* ignore */ }
+    audioDecoderRef.current = null;
+    audioDecKeyRef.current = '';
+    audioTsRef.current = 0;
   }, []);
+
+  const scheduleAudioBuffer = useCallback((buffer: AudioBuffer) => {
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      let t = audioNextTimeRef.current;
+      // (Re)prime the jitter buffer when idle or badly behind/ahead.
+      if (!t || t < now || t - now > 0.6) t = now + 0.12;
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(ctx.destination);
+      src.start(t);
+      audioNextTimeRef.current = t + buffer.duration;
+    } catch {
+      // Playback hiccup: drop this chunk, the stream continues.
+    }
+  }, [ensureAudioCtx]);
 
   const playPcmChunk = useCallback((plain: Uint8Array, sampleRate = 48000, channels = 2) => {
     const ctx = ensureAudioCtx();
     if (!ctx) return;
     const ch = Math.max(1, Math.min(2, channels || 2));
-    const bytesPerFrame = 2 * ch;
-    const frames = Math.floor(plain.byteLength / bytesPerFrame);
+    const frames = Math.floor(plain.byteLength / (2 * ch));
     if (frames <= 0) return;
     try {
       const view = new DataView(plain.buffer, plain.byteOffset, plain.byteLength);
@@ -253,19 +279,83 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           out[i] = view.getInt16((i * ch + c) * 2, true) / 32768;
         }
       }
-      const now = ctx.currentTime;
-      let t = audioNextTimeRef.current;
-      // (Re)prime the jitter buffer when idle or badly behind/ahead.
-      if (!t || t < now || t - now > 0.6) t = now + 0.12;
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      src.connect(ctx.destination);
-      src.start(t);
-      audioNextTimeRef.current = t + frames / (sampleRate || 48000);
+      scheduleAudioBuffer(buffer);
     } catch {
       // Playback hiccup: drop this chunk, the stream continues.
     }
-  }, [ensureAudioCtx]);
+  }, [ensureAudioCtx, scheduleAudioBuffer]);
+
+  const ensureAudioDecoder = useCallback((meta: { sampleRate?: number; channels?: number; opusHead?: unknown }) => {
+    if (typeof AudioDecoder === 'undefined') return null;
+    const sampleRate = Number(meta.sampleRate) || 48000;
+    const channels = Math.max(1, Math.min(2, Number(meta.channels) || 2));
+    const headB64 = meta.opusHead ? String(meta.opusHead) : '';
+    const key = `${sampleRate}|${channels}|${headB64}`;
+    const existing = audioDecoderRef.current;
+    if (existing && audioDecKeyRef.current === key && existing.state !== 'closed') return existing;
+    try {
+      if (existing && existing.state !== 'closed') existing.close();
+    } catch { /* ignore */ }
+    const dec = new AudioDecoder({
+      output: (data) => {
+        try {
+          const ctx = ensureAudioCtx();
+          if (!ctx) { data.close(); return; }
+          const frames = data.numberOfFrames;
+          const buffer = ctx.createBuffer(data.numberOfChannels, frames, data.sampleRate);
+          for (let c = 0; c < data.numberOfChannels; c += 1) {
+            const chData = buffer.getChannelData(c);
+            try {
+              const tmp = new Float32Array(frames);
+              data.copyTo(tmp, { planeIndex: c, format: 'f32-planar' });
+              chData.set(tmp);
+            } catch {
+              const tmp = new Int16Array(frames);
+              data.copyTo(tmp, { planeIndex: c, format: 's16-planar' });
+              for (let i = 0; i < frames; i += 1) chData[i] = tmp[i] / 32768;
+            }
+          }
+          scheduleAudioBuffer(buffer);
+        } catch {
+          // drop decoded chunk
+        } finally {
+          try { data.close(); } catch { /* ignore */ }
+        }
+      },
+      error: () => {
+        try { audioDecoderRef.current?.close(); } catch { /* ignore */ }
+        audioDecoderRef.current = null;
+        audioDecKeyRef.current = '';
+      },
+    });
+    try {
+      const config: AudioDecoderConfig = { codec: 'opus', sampleRate, numberOfChannels: channels };
+      if (headB64) config.description = b64ToBytes(headB64);
+      dec.configure(config);
+    } catch {
+      try { dec.close(); } catch { /* ignore */ }
+      return null;
+    }
+    audioDecoderRef.current = dec;
+    audioDecKeyRef.current = key;
+    audioTsRef.current = 0;
+    return dec;
+  }, [ensureAudioCtx, scheduleAudioBuffer]);
+
+  const playOpusChunk = useCallback((plain: Uint8Array, meta: { sampleRate?: number; channels?: number; opusHead?: unknown }) => {
+    const dec = ensureAudioDecoder(meta);
+    if (!dec || dec.state !== 'configured') return;
+    try {
+      dec.decode(new EncodedAudioChunk({
+        type: 'key',
+        timestamp: audioTsRef.current,
+        data: plain as BufferSource,
+      }));
+      audioTsRef.current += 20000; // 20ms capture chunks
+    } catch {
+      // drop chunk
+    }
+  }, [ensureAudioDecoder]);
 
   const handleBinaryPacket = useCallback((buf: Uint8Array) => {
     if (buf.length < 3) return;
@@ -371,7 +461,11 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         audioLastSeqRef.current = seq;
         try {
           const plain = await decryptChunkBytes(sess, 'audio', seq, b64ToBytes(String(header.iv || '')), cipher);
-          playPcmChunk(plain, Number(header.sampleRate) || 48000, Number(header.channels) || 2);
+          if (header.codec === 'opus') {
+            playOpusChunk(plain, header);
+          } else {
+            playPcmChunk(plain, Number(header.sampleRate) || 48000, Number(header.channels) || 2);
+          }
         } catch {
           // Audio decrypt hiccup: drop the chunk, video is unaffected.
         }
@@ -464,6 +558,8 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       lastDecodedTsRef.current = 0;
       pendingVideoRef.current = 0;
       droppedVideoRef.current = 0;
+      audioTsRef.current = 0;
+      audioDecKeyRef.current = '';
       keyReadyRef.current = null;
       keyResolveRef.current = null;
       audioChainRef.current = Promise.resolve();
@@ -543,13 +639,17 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           if (seq <= audioLastSeqRef.current) return;
           audioLastSeqRef.current = seq;
           try {
-            const enc = msg as unknown as { seq?: number; iv?: string; data?: string; sampleRate?: number; channels?: number };
+            const enc = msg as unknown as { seq?: number; iv?: string; data?: string; codec?: string; opusHead?: string; sampleRate?: number; channels?: number };
             const plain = await decryptChunk(sess, 'audio', {
               seq: Number(enc.seq) || 0,
               iv: String(enc.iv || ''),
               data: String(enc.data || ''),
             });
-            playPcmChunk(plain, Number(enc.sampleRate) || 48000, Number(enc.channels) || 2);
+            if (enc.codec === 'opus') {
+              playOpusChunk(plain, enc);
+            } else {
+              playPcmChunk(plain, Number(enc.sampleRate) || 48000, Number(enc.channels) || 2);
+            }
           } catch {
             // drop chunk
           }

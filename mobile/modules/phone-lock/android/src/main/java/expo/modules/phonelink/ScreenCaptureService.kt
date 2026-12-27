@@ -113,12 +113,14 @@ class ScreenCaptureService : Service() {
     @Volatile var audioEnabled = false
       private set
 
+    @Volatile var audioCodecName = "pcm16"
+
     fun audioStatus(): Map<String, Any?> = mapOf(
       "supported" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q),
       "enabled" to audioEnabled,
       "sampleRate" to AUDIO_SAMPLE_RATE,
       "channels" to AUDIO_CHANNELS,
-      "encoding" to "pcm16"
+      "encoding" to audioCodecName
     )
   }
 
@@ -131,6 +133,8 @@ class ScreenCaptureService : Service() {
   private var audioThread: HandlerThread? = null
   private var audioHandler: Handler? = null
   private var audioSequence = 0L
+  private var opusEncoder: MediaCodec? = null
+  private var opusHead: ByteArray? = null
 
   // End-to-end encryption state (see ScreenCrypto). Set only after a browser
   // handshake (e2e_hello) completes; while set, frames/audio are NEVER sent
@@ -178,7 +182,19 @@ class ScreenCaptureService : Service() {
       } catch (_: Exception) {
         -1
       }
-      if (read > 0) sendAudio(buffer.copyOf(read))
+      if (read > 0) {
+        val pcm = buffer.copyOf(read)
+        if (opusEncoder != null) {
+          val packets = encodePcmToOpus(pcm)
+          if (packets.isNotEmpty()) {
+            for (packet in packets) sendAudio(packet)
+          } else if (opusEncoder == null) {
+            sendAudio(pcm) // encoder died mid-chunk: PCM fallback for this chunk
+          }
+        } else {
+          sendAudio(pcm)
+        }
+      }
       if (!shuttingDown) audioHandler?.post(this)
     }
   }
@@ -408,6 +424,7 @@ class ScreenCaptureService : Service() {
       audioRecord = record
       audioThread = HandlerThread("PhoneLinkAudio").also { it.start() }
       audioHandler = Handler(audioThread!!.looper)
+      initOpusEncoder()
       record.startRecording()
       audioEnabled = true
       audioHandler?.post(audioRunnable)
@@ -415,6 +432,79 @@ class ScreenCaptureService : Service() {
       audioEnabled = false
       cleanupAudio()
     }
+  }
+
+  private fun initOpusEncoder() {
+    try {
+      val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
+      val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, AUDIO_SAMPLE_RATE, AUDIO_CHANNELS).apply {
+        setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
+      }
+      encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+      encoder.start()
+      opusEncoder = encoder
+      try {
+        val csd = encoder.outputFormat.getByteBuffer("csd-0")
+        if (csd != null) {
+          csd.rewind()
+          opusHead = ByteArray(csd.remaining()).also { csd.get(it) }
+        }
+      } catch (_: Exception) {
+        // OpusHead may only arrive via the first output buffer's format.
+      }
+      audioCodecName = "opus"
+    } catch (_: Exception) {
+      try { opusEncoder?.release() } catch (_: Exception) { /* ignore */ }
+      opusEncoder = null
+      opusHead = null
+      audioCodecName = "pcm16"
+    }
+  }
+
+  private fun encodePcmToOpus(pcm: ByteArray): List<ByteArray> {
+    val enc = opusEncoder ?: return emptyList()
+    val out = mutableListOf<ByteArray>()
+    try {
+      val inIdx = enc.dequeueInputBuffer(0)
+      if (inIdx >= 0) {
+        val buf = enc.getInputBuffer(inIdx)!!
+        buf.clear()
+        val n = minOf(pcm.size, buf.capacity())
+        buf.put(pcm, 0, n)
+        enc.queueInputBuffer(inIdx, 0, n, System.nanoTime() / 1000, 0)
+      }
+      val info = MediaCodec.BufferInfo()
+      while (true) {
+        val outIdx = enc.dequeueOutputBuffer(info, 0)
+        if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+          try {
+            val csd = enc.outputFormat.getByteBuffer("csd-0")
+            if (csd != null) {
+              csd.rewind()
+              opusHead = ByteArray(csd.remaining()).also { csd.get(it) }
+            }
+          } catch (_: Exception) { /* ignore */ }
+          continue
+        }
+        if (outIdx < 0) break
+        val ob = enc.getOutputBuffer(outIdx)
+        if (ob != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+          val bytes = ByteArray(info.size)
+          ob.position(info.offset)
+          ob.get(bytes)
+          out.add(bytes)
+        }
+        enc.releaseOutputBuffer(outIdx, false)
+      }
+    } catch (_: Exception) {
+      // Encoder died mid-stream: fall back to raw PCM from the next chunk.
+      try { opusEncoder?.stop() } catch (_: Exception) { /* ignore */ }
+      try { opusEncoder?.release() } catch (_: Exception) { /* ignore */ }
+      opusEncoder = null
+      opusHead = null
+      audioCodecName = "pcm16"
+    }
+    return out
   }
 
   private fun clearE2E() {
@@ -790,10 +880,14 @@ class ScreenCaptureService : Service() {
             .put("sessionId", sid)
             .put("seq", seq)
             .put("enc", "aes-gcm-p256")
+            .put("codec", audioCodecName)
             .put("sampleRate", AUDIO_SAMPLE_RATE)
             .put("channels", AUDIO_CHANNELS)
             .put("at", System.currentTimeMillis())
             .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
+          if (audioCodecName == "opus") {
+            opusHead?.let { header.put("opusHead", Base64.encodeToString(it, Base64.NO_WRAP)) }
+          }
           val packet = binaryPacket(2, header, enc.data)
           current.send(packet.toByteString())
           statBytesSent += packet.size
@@ -804,7 +898,8 @@ class ScreenCaptureService : Service() {
             .put("enc", "aes-gcm-p256")
             .put("sampleRate", AUDIO_SAMPLE_RATE)
             .put("channels", AUDIO_CHANNELS)
-            .put("encoding", "pcm16")
+            .put("encoding", audioCodecName)
+            .put("opusHead", opusHead?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: "")
             .put("seq", seq)
             .put("at", System.currentTimeMillis())
             .put("iv", Base64.encodeToString(enc.iv, Base64.NO_WRAP))
@@ -823,7 +918,7 @@ class ScreenCaptureService : Service() {
       .put("t", "audio")
       .put("sampleRate", AUDIO_SAMPLE_RATE)
       .put("channels", AUDIO_CHANNELS)
-      .put("encoding", "pcm16")
+      .put("encoding", audioCodecName)
       .put("seq", seq)
       .put("at", System.currentTimeMillis())
       .put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
@@ -835,6 +930,11 @@ class ScreenCaptureService : Service() {
 
   private fun cleanupAudio() {
     audioEnabled = false
+    try { opusEncoder?.stop() } catch (_: Exception) { /* ignore */ }
+    try { opusEncoder?.release() } catch (_: Exception) { /* ignore */ }
+    opusEncoder = null
+    opusHead = null
+    audioCodecName = "pcm16"
     audioHandler?.removeCallbacks(audioRunnable)
     audioRecord?.let { record ->
       try {

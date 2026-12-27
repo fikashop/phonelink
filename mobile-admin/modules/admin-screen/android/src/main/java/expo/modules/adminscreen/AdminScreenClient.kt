@@ -1,5 +1,10 @@
 package expo.modules.adminscreen
 
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaFormat
 import android.os.Handler
 import android.os.Looper
 import okhttp3.OkHttpClient
@@ -9,6 +14,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONObject
+import java.nio.ByteBuffer
 import java.security.KeyPair
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -37,6 +43,14 @@ class AdminScreenClient(private val decoder: H264Decoder) {
   @Volatile private var targetDeviceId: String = ""
   private val mainHandler = Handler(Looper.getMainLooper())
   private var helloRetry: Runnable? = null
+  private var opusDecoder: MediaCodec? = null
+  private var audioTrack: AudioTrack? = null
+  @Volatile private var audioLastSeq = -1L
+  private val audioLock = Any()
+  private var opusConfigKey = ""
+  private var audioSampleRate = 48000
+  private var audioChannels = 2
+  private var opusTimestampUs = 0L
 
   @Volatile var onStatus: ((state: String, message: String) -> Unit)? = null
 
@@ -109,6 +123,7 @@ class AdminScreenClient(private val decoder: H264Decoder) {
             val peer = ScreenCryptoAdmin.decodePublicKey(peerPub)
             val shared = ScreenCryptoAdmin.agree(kp.private, peer)
             aesKey = ScreenCryptoAdmin.deriveKey(shared, sid)
+            resetAudioDecode()
             lastSeq = -1L
             helloRetry?.let { mainHandler.removeCallbacks(it) }
             onStatus?.invoke("encrypted", "")
@@ -143,6 +158,7 @@ class AdminScreenClient(private val decoder: H264Decoder) {
 
   private fun stopInternal() {
     stopped = true
+    resetAudioDecode()
     helloRetry?.let { mainHandler.removeCallbacks(it) }
     helloRetry = null
     try { socket?.cancel() } catch (_: Exception) { /* ignore */ }
@@ -181,12 +197,189 @@ class AdminScreenClient(private val decoder: H264Decoder) {
           lastSeq = seq
           decoder.feed(plain, header.optBoolean("key"), header.optInt("width"), header.optInt("height"))
         }
+        2 -> {
+          val seq = header.optLong("seq", -1L)
+          if (seq < 0 || seq <= audioLastSeq) return
+          audioLastSeq = seq
+          val plain = ScreenCryptoAdmin.decrypt(key, ScreenCryptoAdmin.aad("audio", sid, seq), iv, cipher)
+          if (header.optString("codec") == "opus") {
+            feedOpus(plain, header)
+          } else {
+            ensureAudioTrack(header.optInt("sampleRate", 48000), maxOf(1, header.optInt("channels", 2)))?.let { writePcm(it, plain) }
+          }
+        }
         else -> {
-          // kind 2 = audio: not played by the admin app (matches web console).
+          // Unknown kind: ignore.
         }
       }
     } catch (_: Exception) {
       // Malformed/decrypt-failed packet: drop it, stream continues.
     }
+  }
+
+  private fun resetAudioDecode() {
+    synchronized(audioLock) {
+      releaseOpusLocked()
+      releaseAudioTrackLocked()
+      audioLastSeq = -1L
+      opusConfigKey = ""
+      audioSampleRate = 48000
+      audioChannels = 2
+      opusTimestampUs = 0L
+    }
+  }
+
+  private fun feedOpus(packet: ByteArray, header: JSONObject) {
+    val sampleRate = header.optInt("sampleRate", 48000).takeIf { it > 0 } ?: 48000
+    val channels = maxOf(1, header.optInt("channels", 2))
+    val opusHead = header.optString("opusHead")
+    val configKey = "$sampleRate|$channels|$opusHead"
+    synchronized(audioLock) {
+      try {
+        if (opusDecoder == null || opusConfigKey != configKey) {
+          releaseOpusLocked()
+          val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, sampleRate, channels)
+          if (opusHead.isNotBlank()) {
+            try {
+              format.setByteBuffer("csd-0", ByteBuffer.wrap(ScreenCryptoAdmin.decodeB64(opusHead)))
+            } catch (_: Exception) {
+              // Some decoders accept the bare format; ignore a bad OpusHead.
+            }
+          }
+          val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
+          decoder.configure(format, null, null, 0)
+          decoder.start()
+          opusDecoder = decoder
+          opusConfigKey = configKey
+          opusTimestampUs = 0L
+        }
+        val decoder = opusDecoder ?: return
+        val inputIndex = decoder.dequeueInputBuffer(0)
+        if (inputIndex < 0) return
+        val input = decoder.getInputBuffer(inputIndex) ?: return
+        if (packet.size > input.capacity()) return
+        input.clear()
+        input.put(packet)
+        val timestamp = opusTimestampUs
+        opusTimestampUs += 20_000L
+        decoder.queueInputBuffer(inputIndex, 0, packet.size, timestamp, 0)
+        drainOpusLocked(decoder, sampleRate, channels)
+      } catch (_: Exception) {
+        // Recreated on the next packet; one bad packet must not kill video.
+        releaseOpusLocked()
+      }
+    }
+  }
+
+  private fun drainOpusLocked(decoder: MediaCodec, fallbackSampleRate: Int, fallbackChannels: Int) {
+    val info = MediaCodec.BufferInfo()
+    while (true) {
+      val outputIndex = decoder.dequeueOutputBuffer(info, 0)
+      if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+        try {
+          val format = decoder.outputFormat
+          val outputSampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+          val outputChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+          if (outputSampleRate > 0 && outputChannels > 0) {
+            ensureAudioTrack(outputSampleRate, outputChannels)
+          }
+        } catch (_: Exception) {
+          // Fall back to the header's format when the codec omits it.
+        }
+        continue
+      }
+      if (outputIndex < 0) return
+      val output = decoder.getOutputBuffer(outputIndex)
+      val pcm = if (output != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+        ByteArray(info.size).also { bytes ->
+          output.position(info.offset)
+          output.limit(info.offset + info.size)
+          output.get(bytes)
+        }
+      } else {
+        null
+      }
+      decoder.releaseOutputBuffer(outputIndex, false)
+      if (pcm != null) {
+        val track = ensureAudioTrack(fallbackSampleRate, fallbackChannels) ?: continue
+        writePcmLocked(track, pcm)
+      }
+    }
+  }
+
+  private fun ensureAudioTrack(sampleRate: Int, channels: Int): AudioTrack? {
+    val safeSampleRate = sampleRate.takeIf { it > 0 } ?: 48000
+    val safeChannels = maxOf(1, channels)
+    synchronized(audioLock) {
+      val existing = audioTrack
+      if (existing != null && audioSampleRate == safeSampleRate && audioChannels == safeChannels && existing.state == AudioTrack.STATE_INITIALIZED) {
+        return existing
+      }
+      releaseAudioTrackLocked()
+      return try {
+        val channelMask = if (safeChannels >= 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
+        val minBuffer = AudioTrack.getMinBufferSize(safeSampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+        if (minBuffer <= 0) return null
+        val track = AudioTrack.Builder()
+          .setAudioAttributes(
+            AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_MEDIA)
+              .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+              .build(),
+          )
+          .setAudioFormat(
+            AudioFormat.Builder()
+              .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+              .setSampleRate(safeSampleRate)
+              .setChannelMask(channelMask)
+              .build(),
+          )
+          .setBufferSizeInBytes(maxOf(minBuffer * 2, safeSampleRate * safeChannels * 2 / 10))
+          .setTransferMode(AudioTrack.MODE_STREAM)
+          .build()
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+          try { track.release() } catch (_: Exception) { /* ignore */ }
+          return null
+        }
+        track.play()
+        audioTrack = track
+        audioSampleRate = safeSampleRate
+        audioChannels = safeChannels
+        track
+      } catch (_: Exception) {
+        null
+      }
+    }
+  }
+
+  private fun writePcm(track: AudioTrack, pcm: ByteArray) {
+    synchronized(audioLock) { writePcmLocked(track, pcm) }
+  }
+
+  private fun writePcmLocked(track: AudioTrack, pcm: ByteArray) {
+    var offset = 0
+    while (offset < pcm.size && track.state == AudioTrack.STATE_INITIALIZED) {
+      val written = try {
+        track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+      } catch (_: Exception) {
+        -1
+      }
+      if (written <= 0) return
+      offset += written
+    }
+  }
+
+  private fun releaseOpusLocked() {
+    try { opusDecoder?.stop() } catch (_: Exception) { /* ignore */ }
+    try { opusDecoder?.release() } catch (_: Exception) { /* ignore */ }
+    opusDecoder = null
+    opusConfigKey = ""
+    opusTimestampUs = 0L
+  }
+
+  private fun releaseAudioTrackLocked() {
+    try { audioTrack?.stop() } catch (_: Exception) { /* ignore */ }
+    try { audioTrack?.release() } catch (_: Exception) { /* ignore */ }
+    audioTrack = null
   }
 }
