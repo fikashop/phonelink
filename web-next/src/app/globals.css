@@ -1844,6 +1844,26 @@ a.ent-nav-button { text-decoration: none; }
 .mkt-lede { font-size: 19px; line-height: 1.55; color: #3D4F66; margin: 0 0 14px; max-width: 56ch; }
 .mkt-hero-sub { font-size: 16.5px; line-height: 1.65; color: #64748B; margin: 0; max-width: 54ch; }
 .mkt-hero-note { margin-top: 26px; color: #64748B; font-size: 15px; }
+.mkt-hero-accent { color: #2878D0; }
+.mkt-hero-steps {
+  list-style: none; counter-reset: hero-step;
+  display: flex; flex-wrap: wrap; gap: 10px;
+  margin: 26px 0 0; padding: 0;
+}
+.mkt-hero-steps li {
+  counter-increment: hero-step;
+  display: flex; align-items: center; gap: 8px;
+  background: #fff; border: 1px solid #DCE6F2; border-radius: 999px;
+  padding: 7px 14px 7px 8px;
+  font-size: 13.5px; font-weight: 600; color: #263545;
+}
+.mkt-hero-steps li::before {
+  content: counter(hero-step);
+  width: 22px; height: 22px; border-radius: 50%;
+  background: #2878D0; color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; flex: none;
+}
 
 .mkt-section { padding: 76px 0; }
 .mkt-section--pale { background: #F5F7FA; }
