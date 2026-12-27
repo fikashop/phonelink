@@ -104,14 +104,14 @@ export default function PoliciesPage() {
       <p className="page-sub">Fleet security posture at a glance — live compliance from device-reported grants, plus one-click policy presets.</p>
 
       <div className="table-wrap" style={{ marginBottom: 14 }}>
-        <table>
+        <table style={{ minWidth: 620 }}>
           <thead>
             <tr>
-              <th>Control</th>
-              <th style={{ textAlign: 'right' }}>Compliant</th>
-              <th style={{ textAlign: 'right' }}>Non-compliant</th>
-              <th style={{ textAlign: 'right' }}>Unknown</th>
-              <th>Review</th>
+              <th style={{ whiteSpace: 'nowrap' }}>Control</th>
+              <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Compliant</th>
+              <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Non-compliant</th>
+              <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Unknown</th>
+              <th style={{ whiteSpace: 'nowrap' }}>Review</th>
             </tr>
           </thead>
           <tbody>
@@ -121,13 +121,13 @@ export default function PoliciesPage() {
                   <strong>{rule.label}</strong>
                   <div className="small dim">{rule.description}</div>
                 </td>
-                <td style={{ textAlign: 'right' }}>
+                <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                   <span style={{ color: passing.length ? 'var(--ok)' : 'var(--dim)', fontWeight: 700 }}>{passing.length}</span>
                 </td>
-                <td style={{ textAlign: 'right' }}>
+                <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                   <span style={{ color: failing.length ? 'var(--err)' : 'var(--dim)', fontWeight: 700 }}>{failing.length}</span>
                 </td>
-                <td style={{ textAlign: 'right' }}>
+                <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                   <span style={{ color: unknown.length ? 'var(--warn)' : 'var(--dim)', fontWeight: 700 }}>{unknown.length}</span>
                 </td>
                 <td>
