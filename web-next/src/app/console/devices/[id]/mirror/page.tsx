@@ -99,7 +99,13 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const [resolution, setResolution] = useState(720);
   const [fps, setFps] = useState(8);
   const [quality, setQuality] = useState(70);
-  const [audio, setAudio] = useState(false);
+  const [audio, setAudio] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('phonelink_mirror_audio') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [status, setStatus] = useState('screen sharing off — click Start Mirror and approve on phone');
   const [streaming, setStreaming] = useState(false);
   const [hasFrame, setHasFrame] = useState(false);
@@ -594,6 +600,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     // Create/resume the AudioContext inside the click gesture so browser
     // autoplay policies let scheduled audio playback start immediately.
     if (audio) ensureAudioCtx();
+    else toast('Audio is OFF — no sound will play. Turn on Audio before Start to hear the device.', 'warn');
     await ensureE2E();
     const data = await runCommand(id, 'screen_start', { width: resolution, fps, quality, audio, h264: webCodecsSupported() }, { silent: true });
     if (!data) return;
@@ -730,7 +737,15 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
               role="switch"
               aria-checked={audio}
               aria-label="Capture audio"
-              onClick={() => setAudio(!audio)}
+              onClick={() => {
+                const next = !audio;
+                setAudio(next);
+                try { window.localStorage.setItem('phonelink_mirror_audio', next ? '1' : '0'); } catch { /* ignore */ }
+                ensureAudioCtx();
+                if (next && streamingRef.current) {
+                  toast('Audio capture starts on the next Start Mirror', 'warn');
+                }
+              }}
             >
               <span className="mirror-switch-knob" />
             </button>
