@@ -485,10 +485,12 @@ tr.clickable { cursor: pointer; }
      crushing: rows keep a minimum width, momentum scrolling on touch,
      and the first column stays pinned while the rest scrolls. */
   .table-wrap { -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
-  .table-wrap table { min-width: 640px; }
+  .table-wrap table { min-width: 720px; }
+  .table-wrap th { white-space: nowrap; }
   .table-wrap th:first-child,
   .table-wrap td:first-child {
     position: sticky; left: 0; z-index: 1;
+    min-width: 180px;
     background: var(--bg-card);
     box-shadow: 1px 0 0 var(--border);
   }
