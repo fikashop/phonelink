@@ -339,6 +339,22 @@ async function main() {
 
     await wait(300);
 
+    // 4b. Fast control path: admin WS {t:'control'} reaches the device
+    // socket directly (negative id), with no command-log row.
+    const fastReceived = [];
+    phone1Ws.on('message', (d) => {
+      try {
+        const m = JSON.parse(d.toString());
+        if (m.t === 'cmd') fastReceived.push(m);
+      } catch { /* ignore */ }
+    });
+    const auditBefore = await api('GET', '/api/top-admin/audit?limit=500', null, topToken);
+    admin1Ws.send(JSON.stringify({ t: 'control', deviceId: claim1.body.device.id, cmd: 'tap', args: { x: 0.5, y: 0.5, normalized: true } }));
+    await wait(600);
+    const auditAfter = await api('GET', '/api/top-admin/audit?limit=500', null, topToken);
+    check('fast control tap reaches device with negative id', fastReceived.some((m) => m.cmd === 'tap' && typeof m.id === 'number' && m.id < 0), JSON.stringify(fastReceived));
+    check('fast control writes no command log', (auditAfter.body?.audit || []).length === (auditBefore.body?.audit || []).length);
+
     // 5. Isolation checks
     const admin2Devices = await api('GET', '/api/devices', null, admin2Token);
     check('admin 2 sees 0 devices (tenant isolation)', admin2Devices.body?.devices?.length === 0);

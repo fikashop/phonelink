@@ -117,8 +117,8 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const imgRef = useRef<HTMLImageElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const streamingRef = useRef(false);
-  const sendCommandRef = useRef(sendCommand);
-  sendCommandRef.current = sendCommand;
+  const sendRawRef = useRef(sendRaw);
+  sendRawRef.current = sendRaw;
   const idRef = useRef(id);
   idRef.current = id;
   const e2eRef = useRef<E2eSession | null>(null);
@@ -615,11 +615,11 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     const onUp = (e: PointerEvent) => {
       if (!dragStart) return;
       const p = normalizedPoint(img, e.clientX, e.clientY);
-      const cmd = sendCommandRef.current;
+      const ctl = sendRawRef.current;
       if (dragging) {
-        void cmd(idRef.current, 'swipe', { x1: dragStart.x, y1: dragStart.y, x2: p.x, y2: p.y, normalized: true, durationMs: 250 }).catch(() => {});
+        ctl({ t: 'control', deviceId: idRef.current, cmd: 'swipe', args: { x1: dragStart.x, y1: dragStart.y, x2: p.x, y2: p.y, normalized: true, durationMs: 250 } });
       } else {
-        void cmd(idRef.current, 'tap', { x: p.x, y: p.y, normalized: true }).catch(() => {});
+        ctl({ t: 'control', deviceId: idRef.current, cmd: 'tap', args: { x: p.x, y: p.y, normalized: true } });
       }
       dragStart = null;
       dragging = false;
@@ -628,7 +628,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const p = normalizedPoint(img, e.clientX, e.clientY);
-      void sendCommandRef.current(idRef.current, 'scroll', { x: p.x, y: p.y, normalized: true, direction: e.deltaY > 0 ? -1 : 1 }).catch(() => {});
+      sendRawRef.current({ t: 'control', deviceId: idRef.current, cmd: 'scroll', args: { x: p.x, y: p.y, normalized: true, direction: e.deltaY > 0 ? -1 : 1 } });
     };
 
     img.addEventListener('pointerdown', onDown);
@@ -653,12 +653,18 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       const map: Record<string, string> = { Escape: 'back', Home: 'home' };
       if (map[e.key]) {
         e.preventDefault();
-        void runCommand(id, 'key', { key: map[e.key] }, { silent: true });
+        sendRaw({ t: 'control', deviceId: id, cmd: 'key', args: { key: map[e.key] } });
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [id, runCommand]);
+  }, [id, sendRaw]);
+
+  // Fast control channel: gestures/keys go straight over the admin
+  // WebSocket to the device (no HTTP round trip, no command log).
+  const control = (cmdName: string, args: Record<string, unknown>) => {
+    sendRaw({ t: 'control', deviceId: id, cmd: cmdName, args });
+  };
 
   const startMirror = async () => {
     // Create/resume the AudioContext inside the click gesture so browser
@@ -821,10 +827,10 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         <section className="mirror-group">
           <h3>Navigation</h3>
           <div className="mirror-navgrid">
-            <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'back' }, { silent: true })}>Back</button>
-            <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'home' }, { silent: true })}>Home</button>
-            <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'recents' }, { silent: true })}>Recents</button>
-            <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'notifications' }, { silent: true })}>Notifications</button>
+            <button className="ghost" onClick={() => control('key', { key: 'back' })}>Back</button>
+            <button className="ghost" onClick={() => control('key', { key: 'home' })}>Home</button>
+            <button className="ghost" onClick={() => control('key', { key: 'recents' })}>Recents</button>
+            <button className="ghost" onClick={() => control('key', { key: 'notifications' })}>Notifications</button>
           </div>
         </section>
 
@@ -866,8 +872,8 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
               style={{ flex: '1 1 180px', minWidth: 0 }}
             />
             <button className="primary" onClick={sendText}>Type</button>
-            <button className="ghost" onClick={() => void runCommand(id, 'key_code', { code: 66 }, { silent: true })}>Enter</button>
-            <button className="ghost" onClick={() => void runCommand(id, 'key_code', { code: 67 }, { silent: true })}>Backspace</button>
+            <button className="ghost" onClick={() => control('key_code', { code: 66 })}>Enter</button>
+            <button className="ghost" onClick={() => control('key_code', { code: 67 })}>Backspace</button>
           </div>
         </section>
 

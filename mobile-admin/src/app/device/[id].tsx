@@ -463,6 +463,16 @@ export default function DeviceControlScreen() {
     if (Math.abs(dx) > 12 || Math.abs(dy) > 12) gesture.moved = true;
   };
 
+  // Fast control channel: gestures go straight over the admin WebSocket
+  // to the device socket (no HTTP round trip, no command log).
+  const sendControl = (cmdName: string, args: Record<string, unknown>) => {
+    try {
+      wsRef.current?.send(JSON.stringify({ t: 'control', deviceId, cmd: cmdName, args }));
+    } catch {
+      // socket closing — gesture is dropped, mirror keeps running
+    }
+  };
+
   const onMirrorTouchEnd = (evt: GestureResponderEvent) => {
     const gesture = mirrorGestureRef.current;
     mirrorGestureRef.current = null;
@@ -471,13 +481,13 @@ export default function DeviceControlScreen() {
     const from = mirrorPoint(gesture.start.x, gesture.start.y);
     if (!from) return;
     if (!gesture.moved) {
-      void runCmd('tap', { x: from.x, y: from.y, normalized: true });
+      sendControl('tap', { x: from.x, y: from.y, normalized: true });
       return;
     }
     const to = mirrorPoint(locationX, locationY);
     if (!to) return;
     const durationMs = Math.max(100, Math.min(1200, Date.now() - gesture.at));
-    void runCmd('swipe', {
+    sendControl('swipe', {
       x1: from.x,
       y1: from.y,
       x2: to.x,

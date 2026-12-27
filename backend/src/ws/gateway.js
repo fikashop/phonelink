@@ -16,6 +16,11 @@ const dispatcher = require('../services/commandDispatcher');
 // points at a particular one.
 const deviceConnectionSets = new Map(); // deviceId -> Set<WebSocket>
 
+// Fast-path control ids are negative and monotonically decreasing; device
+// results carrying them are dropped at the relay (fire-and-forget).
+let fastControlSeq = 0;
+const FAST_CONTROL_CMDS = new Set(['tap', 'swipe', 'scroll', 'key', 'key_code']);
+
 function pruneSockets(deviceId) {
   const set = deviceConnectionSets.get(deviceId);
   if (!set) return null;
@@ -256,7 +261,10 @@ async function attachDeviceSocket(ws, initialToken) {
         break;
       }
       case 'res':
-        await dispatcher.handleDeviceResult(deviceId, msg);
+        // Negative ids are fast-path control messages: no log, no reply.
+        if (!(typeof msg.id === 'number' && msg.id < 0)) {
+          await dispatcher.handleDeviceResult(deviceId, msg);
+        }
         break;
       default:
         break;
@@ -632,11 +640,45 @@ async function attachAdminSocket(ws, user) {
   const meta = { user, subscribedScreenDeviceId: null };
   registry.adminSockets.set(ws, meta);
 
+  // Per-socket fast-control rate limit (token bucket, 120/s burst-refill).
+  let controlTokens = 120;
+  let controlRefilledAt = Date.now();
+  const takeControlToken = () => {
+    const now = Date.now();
+    if (now - controlRefilledAt >= 1000) {
+      controlTokens = 120;
+      controlRefilledAt = now;
+    }
+    if (controlTokens <= 0) return false;
+    controlTokens -= 1;
+    return true;
+  };
+
   async function onAdminMessage(raw) {
     let msg;
     try {
       msg = JSON.parse(raw.toString());
     } catch {
+      return;
+    }
+
+    if (msg.t === 'control') {
+      // Fast path for gestures/keys: relay straight to the device socket,
+      // skipping HTTP and command-log writes. Fire-and-forget.
+      const cmdName = typeof msg.cmd === 'string' ? msg.cmd : '';
+      const targetId = msg.deviceId ? String(msg.deviceId) : null;
+      if (targetId && FAST_CONTROL_CMDS.has(cmdName) && takeControlToken()) {
+        const dev = await devicesRepo.findById(targetId);
+        if (dev && (user.role === 'top_admin' || dev.admin_id === user.id)) {
+          const deviceWs = registry.getLiveDeviceSocket(targetId);
+          if (deviceWs) {
+            const rawArgs = msg.args && typeof msg.args === 'object' ? msg.args : {};
+            const { cmd: resolvedCmd, args } = dispatcher.resolveCmd(cmdName, rawArgs);
+            fastControlSeq -= 1;
+            registry.sendWs(deviceWs, { t: 'cmd', id: fastControlSeq, cmd: resolvedCmd, args });
+          }
+        }
+      }
       return;
     }
 
