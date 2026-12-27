@@ -133,6 +133,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioNextTimeRef = useRef(0);
   const audioLastSeqRef = useRef(-1);
+  const decodeFailuresRef = useRef(0);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const decoderKeyRef = useRef<string | null>(null);
   const pendingSpsRef = useRef<{ sps?: Uint8Array; pps?: Uint8Array }>({});
@@ -295,16 +296,24 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
             const avcc = annexbToAvcc(plain);
             if (!avcc.length) return;
             try {
-              decoderRef.current?.decode(new EncodedVideoChunk({
+              const dec = decoderRef.current;
+              // Some browsers throw when decoding on a closed/unconfigured
+              // decoder (e.g. first chunk racing configure). Skip quietly
+              // and let the next keyframe reconfigure instead of alarming.
+              if (!dec || (dec as any).state !== 'configured') return;
+              dec.decode(new EncodedVideoChunk({
                 type: header.key === true ? 'key' : 'delta',
                 timestamp: Math.round(performance.now() * 1000),
                 data: avcc as BufferSource,
               }));
             } catch {
-              setStatus('H.264 decode failed — waiting for next keyframe');
+              decodeFailuresRef.current += 1;
               try { decoderRef.current?.close(); } catch { /* ignore */ }
               decoderRef.current = null;
               decoderKeyRef.current = null;
+              if (decodeFailuresRef.current >= 3) {
+                setStatus('H.264 decode failed — waiting for next keyframe');
+              }
             }
             return;
           }
@@ -365,6 +374,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     try { decoderRef.current?.close(); } catch { /* ignore */ }
     const decoder = new VideoDecoder({
       output: (frame) => {
+        decodeFailuresRef.current = 0;
         const canvas = canvasRef.current;
         if (canvas) {
           canvas.width = frame.displayWidth || frame.codedWidth;
@@ -380,7 +390,10 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         frame.close();
       },
       error: (err) => {
-        setStatus(`H.264 decoder error (${err.message || 'decode failed'}) — waiting for next keyframe`);
+        decodeFailuresRef.current += 1;
+        if (decodeFailuresRef.current >= 3) {
+          setStatus(`H.264 decoder error (${err.message || 'decode failed'}) — waiting for next keyframe`);
+        }
         try { decoderRef.current?.close(); } catch { /* ignore */ }
         decoderRef.current = null;
         decoderKeyRef.current = null;
