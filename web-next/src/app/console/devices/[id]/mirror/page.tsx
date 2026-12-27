@@ -573,91 +573,134 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   };
 
   return (
-    <div>
-      <div className="toolbar">
-        <button className="primary" onClick={startMirror}>Start Mirror</button>
-        <button className="ghost" onClick={stopMirror}>Stop</button>
-        <span className="spacer" />
-        <label className="small dim" htmlFor="screen-resolution">Size</label>
-        <select id="screen-resolution" className="inline" value={resolution} onChange={(e) => setResolution(Number(e.target.value))}>
-          <option value={480}>480p</option>
-          <option value={720}>720p</option>
-          <option value={1080}>1080p</option>
-        </select>
-        <label className="small dim" htmlFor="screen-fps">FPS</label>
-        <select id="screen-fps" className="inline" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
-          <option value={2}>2</option>
-          <option value={5}>5</option>
-          <option value={8}>8</option>
-          <option value={15}>15</option>
-        </select>
-        <label className="small dim" htmlFor="screen-quality">Quality</label>
-        <select id="screen-quality" className="inline" value={quality} onChange={(e) => setQuality(Number(e.target.value))}>
-          <option value={45}>low</option>
-          <option value={70}>medium</option>
-          <option value={90}>high</option>
-        </select>
-        <label className="small dim checkbox-label">
-          <input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} /> Audio
-        </label>
-        <button className="ghost" onClick={applyOptions}>Apply</button>
-        <button className="ghost" onClick={takeScreenshot}>Screenshot</button>
-        <button className="ghost" onClick={() => wrapRef.current?.requestFullscreen?.().catch(() => {})}>Fullscreen</button>
-        {streaming ? <span className="badge ok">streaming</span> : null}
-        {e2eState === 'encrypted' ? <span className="badge ok">🔒 E2E encrypted</span> : null}
-        {e2eState === 'negotiating' ? <span className="badge warn">negotiating E2E…</span> : null}
-        {e2eState === 'unsupported' ? <span className="badge off">client app too old for E2E — update PhoneLink client</span> : null}
-        {h264Active ? <span className="badge ok">H.264</span> : null}
-      </div>
+    <div className="mirror-workspace">
+      <aside className="mirror-panel" aria-label="Remote controls">
+        <section className="mirror-group">
+          <h3>Session</h3>
+          <div className="screen-controls" style={{ marginTop: 0 }}>
+            <button className="primary" onClick={startMirror}>Start Mirror</button>
+            <button className="ghost" onClick={stopMirror}>Stop</button>
+          </div>
+          <div className="mirror-badges">
+            {streaming ? <span className="badge ok">streaming</span> : null}
+            {e2eState === 'encrypted' ? <span className="badge ok">🔒 E2E encrypted</span> : null}
+            {e2eState === 'negotiating' ? <span className="badge warn">negotiating E2E…</span> : null}
+            {e2eState === 'unsupported' ? <span className="badge off">client app too old for E2E — update PhoneLink client</span> : null}
+            {h264Active ? <span className="badge ok">H.264</span> : null}
+          </div>
+          <div className="small dim">
+            {status}
+            {streamStats ? ` · ${streamStats.fps} fps · ${streamStats.kbps} kbps` : ''}
+          </div>
+        </section>
 
-      <div className="small dim" style={{ marginBottom: 8 }}>
-        {status}
-        {streamStats ? ` · ${streamStats.fps} fps · ${streamStats.kbps} kbps` : ''}
-      </div>
+        <section className="mirror-group">
+          <h3>Stream settings</h3>
+          <div className="mirror-field">
+            <label className="small dim" htmlFor="screen-resolution">Size</label>
+            <select id="screen-resolution" className="inline" value={resolution} onChange={(e) => setResolution(Number(e.target.value))}>
+              <option value={480}>480p</option>
+              <option value={720}>720p</option>
+              <option value={1080}>1080p</option>
+            </select>
+          </div>
+          <div className="mirror-field">
+            <label className="small dim" htmlFor="screen-fps">FPS</label>
+            <select id="screen-fps" className="inline" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
+              <option value={2}>2</option>
+              <option value={5}>5</option>
+              <option value={8}>8</option>
+              <option value={15}>15</option>
+            </select>
+          </div>
+          <div className="mirror-field">
+            <label className="small dim" htmlFor="screen-quality">Quality</label>
+            <select id="screen-quality" className="inline" value={quality} onChange={(e) => setQuality(Number(e.target.value))}>
+              <option value={45}>low</option>
+              <option value={70}>medium</option>
+              <option value={90}>high</option>
+            </select>
+          </div>
+          <div className="mirror-field">
+            <label className="small dim checkbox-label">
+              <input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} /> Audio
+            </label>
+            <button className="ghost" onClick={applyOptions}>Apply</button>
+          </div>
+        </section>
 
-      <div className="mirror-wrap" ref={wrapRef}>
-        <div className="phone-frame">
+        <section className="mirror-group">
+          <h3>Navigation</h3>
+          <div className="screen-controls" style={{ marginTop: 0 }}>
+            <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'back' }, { silent: true })}>Back</button>
+            <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'home' }, { silent: true })}>Home</button>
+            <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'recents' }, { silent: true })}>Recents</button>
+            <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'notifications' }, { silent: true })}>Notifications</button>
+          </div>
+        </section>
+
+        <section className="mirror-group">
+          <h3>Audio</h3>
+          <div className="screen-controls" style={{ marginTop: 0 }}>
+            <label className="small dim checkbox-label">
+              <input
+                type="checkbox"
+                onChange={(e) => void runCommand(id, 'audio_mute', { mute: e.target.checked }, { silent: true })}
+              /> Mute
+            </label>
+            <button className="ghost" title="Volume down" onClick={() => void runCommand(id, 'audio_volume_step', { step: -1 }, { silent: true })}>🔉</button>
+            <input
+              type="range" min={0} max={1} step={0.05} value={volume} aria-label="Audio volume"
+              onChange={(e) => setVolume(Number(e.target.value))}
+              onMouseUp={(e) => void runCommand(id, 'audio_volume', { volume: Number((e.target as HTMLInputElement).value) }, { silent: true })}
+            />
+            <button className="ghost" title="Volume up" onClick={() => void runCommand(id, 'audio_volume_step', { step: 1 }, { silent: true })}>🔊</button>
+          </div>
+        </section>
+
+        <section className="mirror-group">
+          <h3>Input</h3>
+          <div className="screen-controls" style={{ marginTop: 0 }}>
+            <input
+              type="text"
+              placeholder="text to type on the phone"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void sendText(); }}
+              style={{ flex: '1 1 180px', minWidth: 0 }}
+            />
+            <button className="primary" onClick={sendText}>Type</button>
+            <button className="ghost" onClick={() => void runCommand(id, 'key_code', { code: 66 }, { silent: true })}>Enter</button>
+            <button className="ghost" onClick={() => void runCommand(id, 'key_code', { code: 67 }, { silent: true })}>Backspace</button>
+          </div>
+        </section>
+
+        <section className="mirror-group">
+          <h3>Actions</h3>
+          <div className="screen-controls" style={{ marginTop: 0 }}>
+            <button className="ghost" onClick={takeScreenshot}>Screenshot</button>
+            <button className="ghost" onClick={() => wrapRef.current?.requestFullscreen?.().catch(() => {})}>Fullscreen</button>
+          </div>
+          <p className="small dim" style={{ marginTop: 10 }}>
+            Click = tap · drag = swipe · mouse wheel = scroll. Requires PhoneLink accessibility
+            service enabled on phone. Screen frames and audio are encrypted end-to-end
+            (phone ↔ this browser) with AES-256-GCM; the relay only forwards ciphertext.
+          </p>
+        </section>
+      </aside>
+
+      <section className="mirror-stage-wrap" ref={wrapRef} aria-label="Live device screen">
+        <div className="mirror-stage">
           <canvas ref={canvasRef} className="mirror-img hidden" aria-label="live phone screen" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img ref={imgRef} className="mirror-img hidden" alt="live phone screen" draggable={false} />
-          {!hasFrame ? <div className="empty">no live screen yet</div> : null}
+          {!hasFrame ? (
+            <div className="mirror-empty">
+              {streaming ? 'Connecting — waiting for the first frame…' : 'No live screen — press Start Mirror'}
+            </div>
+          ) : null}
         </div>
-      </div>
-
-      <div className="screen-controls">
-        <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'back' }, { silent: true })}>Back</button>
-        <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'home' }, { silent: true })}>Home</button>
-        <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'recents' }, { silent: true })}>Recents</button>
-        <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'notifications' }, { silent: true })}>Notifications</button>
-        <label className="small dim checkbox-label">
-          <input
-            type="checkbox"
-            onChange={(e) => void runCommand(id, 'audio_mute', { mute: e.target.checked }, { silent: true })}
-          /> Mute
-        </label>
-        <button className="ghost" title="Volume down" onClick={() => void runCommand(id, 'audio_volume_step', { step: -1 }, { silent: true })}>🔉</button>
-        <input
-          type="range" min={0} max={1} step={0.05} value={volume} aria-label="Audio volume"
-          onChange={(e) => setVolume(Number(e.target.value))}
-          onMouseUp={(e) => void runCommand(id, 'audio_volume', { volume: Number((e.target as HTMLInputElement).value) }, { silent: true })}
-        />
-        <button className="ghost" title="Volume up" onClick={() => void runCommand(id, 'audio_volume_step', { step: 1 }, { silent: true })}>🔊</button>
-      </div>
-
-      <div className="screen-controls">
-        <input
-          type="text"
-          placeholder="text to type on the phone"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') void sendText(); }}
-          style={{ width: 320, maxWidth: '100%' }}
-        />
-        <button className="primary" onClick={sendText}>Type</button>
-        <button className="ghost" onClick={() => void runCommand(id, 'key_code', { code: 66 }, { silent: true })}>Enter</button>
-        <button className="ghost" onClick={() => void runCommand(id, 'key_code', { code: 67 }, { silent: true })}>Backspace</button>
-      </div>
-      <p className="small dim">Click = tap · drag = swipe · mouse wheel = scroll. Requires PhoneLink accessibility service enabled on phone. Screen frames and audio are encrypted end-to-end (phone ↔ this browser) with AES-256-GCM; the relay only forwards ciphertext.</p>
+      </section>
     </div>
   );
 }
