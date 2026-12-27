@@ -121,6 +121,12 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const helloRetryRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const plainSeenRef = useRef(false);
   const e2eStartedAtRef = useRef(0);
+  // Audio playback: the phone captures 48kHz stereo PCM16 and streams it
+  // E2E-encrypted (kind 2). Decrypted chunks are scheduled sample-accurately
+  // on the AudioContext timeline with a small jitter buffer.
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioNextTimeRef = useRef(0);
+  const audioLastSeqRef = useRef(-1);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const decoderKeyRef = useRef<string | null>(null);
   const pendingSpsRef = useRef<{ sps?: Uint8Array; pps?: Uint8Array }>({});
@@ -187,6 +193,60 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     void drawBytes(bytes, width, height, true);
   }, [drawBytes, noteFrame]);
 
+  const ensureAudioCtx = useCallback((): AudioContext | null => {
+    try {
+      if (!audioCtxRef.current) {
+        const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+        if (!Ctor) return null;
+        audioCtxRef.current = new Ctor({ latencyHint: 'playback' });
+        audioNextTimeRef.current = 0;
+        audioLastSeqRef.current = -1;
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+      return ctx;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const closeAudio = useCallback(() => {
+    try { void audioCtxRef.current?.close().catch(() => undefined); } catch { /* ignore */ }
+    audioCtxRef.current = null;
+    audioNextTimeRef.current = 0;
+    audioLastSeqRef.current = -1;
+  }, []);
+
+  const playPcmChunk = useCallback((plain: Uint8Array, sampleRate = 48000, channels = 2) => {
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    const ch = Math.max(1, Math.min(2, channels || 2));
+    const bytesPerFrame = 2 * ch;
+    const frames = Math.floor(plain.byteLength / bytesPerFrame);
+    if (frames <= 0) return;
+    try {
+      const view = new DataView(plain.buffer, plain.byteOffset, plain.byteLength);
+      const buffer = ctx.createBuffer(ch, frames, sampleRate || 48000);
+      for (let c = 0; c < ch; c += 1) {
+        const out = buffer.getChannelData(c);
+        for (let i = 0; i < frames; i += 1) {
+          out[i] = view.getInt16((i * ch + c) * 2, true) / 32768;
+        }
+      }
+      const now = ctx.currentTime;
+      let t = audioNextTimeRef.current;
+      // (Re)prime the jitter buffer when idle or badly behind/ahead.
+      if (!t || t < now || t - now > 0.6) t = now + 0.12;
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(ctx.destination);
+      src.start(t);
+      audioNextTimeRef.current = t + frames / (sampleRate || 48000);
+    } catch {
+      // Playback hiccup: drop this chunk, the stream continues.
+    }
+  }, [ensureAudioCtx]);
+
   const handleBinaryPacket = useCallback((buf: Uint8Array) => {
     if (buf.length < 3) return;
     const kind = buf[0];
@@ -248,8 +308,23 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         }
       });
     }
-    // kind 2 (audio) is relayed but not played in the browser, as before.
-  }, [renderDecrypted]);
+    if (kind === 2) {
+      // Audio: decrypt PCM16 and play it in sequence order (deduped by seq).
+      decryptChainRef.current = decryptChainRef.current.then(async () => {
+        const sess = e2eRef.current;
+        if (!sess || !sess.aesKey || header.sessionId !== sess.sessionId) return;
+        const seq = Number(header.seq) || 0;
+        if (seq <= audioLastSeqRef.current) return;
+        audioLastSeqRef.current = seq;
+        try {
+          const plain = await decryptChunkBytes(sess, 'audio', seq, b64ToBytes(String(header.iv || '')), cipher);
+          playPcmChunk(plain, Number(header.sampleRate) || 48000, Number(header.channels) || 2);
+        } catch {
+          // Audio decrypt hiccup: drop the chunk, video is unaffected.
+        }
+      });
+    }
+  }, [renderDecrypted, playPcmChunk]);
 
   const sendHello = useCallback(() => {
     const sess = e2eRef.current;
@@ -390,6 +465,25 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         handleEncryptedFrame(msg);
       } else if (msg.t === 'screen_audio_enc') {
         if (e2eRef.current?.aesKey) setE2eState('encrypted');
+        // Text-path fallback (non-binary sessions): decrypt + play too.
+        decryptChainRef.current = decryptChainRef.current.then(async () => {
+          const sess = e2eRef.current;
+          if (!sess || !sess.aesKey || msg.sessionId !== sess.sessionId) return;
+          const seq = Number(msg.seq) || 0;
+          if (seq <= audioLastSeqRef.current) return;
+          audioLastSeqRef.current = seq;
+          try {
+            const enc = msg as unknown as { seq?: number; iv?: string; data?: string; sampleRate?: number; channels?: number };
+            const plain = await decryptChunk(sess, 'audio', {
+              seq: Number(enc.seq) || 0,
+              iv: String(enc.iv || ''),
+              data: String(enc.data || ''),
+            });
+            playPcmChunk(plain, Number(enc.sampleRate) || 48000, Number(enc.channels) || 2);
+          } catch {
+            // drop chunk
+          }
+        });
       } else if (msg.t === 'screen_frame') {
         if (e2eRef.current) {
           // E2E was requested: never render plaintext stream data.
@@ -400,6 +494,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       } else if (msg.t === 'screen_state') {
         streamingRef.current = Boolean(msg.streaming);
         setStreaming(Boolean(msg.streaming));
+        if (!msg.streaming) closeAudio();
         setStatus(msg.streaming ? 'screen streaming active' : 'screen sharing off');
         if (msg.streaming && e2eRef.current && !e2eRef.current.aesKey) sendHello();
       } else if (msg.t === 'screen_audio_state' && msg.enabled) {
@@ -412,6 +507,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       sendRaw({ t: 'subscribe_screen', deviceId: null });
       if (helloRetryRef.current) { clearInterval(helloRetryRef.current); helloRetryRef.current = null; }
       closeDecoder();
+      closeAudio();
       e2eRef.current = null;
       if (objectUrlRef.current) { URL.revokeObjectURL(objectUrlRef.current); objectUrlRef.current = null; }
     };
@@ -495,6 +591,9 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   }, [id, runCommand]);
 
   const startMirror = async () => {
+    // Create/resume the AudioContext inside the click gesture so browser
+    // autoplay policies let scheduled audio playback start immediately.
+    if (audio) ensureAudioCtx();
     await ensureE2E();
     const data = await runCommand(id, 'screen_start', { width: resolution, fps, quality, audio, h264: webCodecsSupported() }, { silent: true });
     if (!data) return;
@@ -514,6 +613,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     if (canvas) { canvas.classList.add('hidden'); canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height); }
     if (objectUrlRef.current) { URL.revokeObjectURL(objectUrlRef.current); objectUrlRef.current = null; }
     closeDecoder();
+    closeAudio();
     setHasFrame(false);
     setStatus('screen sharing off');
     toast('Screen stopped', 'ok');
