@@ -148,6 +148,18 @@ select.inline { width: auto; }
 .cards > * { min-width: 0; }
 .card pre { max-width: 100%; overflow-x: auto; }
 .card h3 { margin: 0 0 12px; font-size: 14.5px; }
+/* Enrollment method picker: stacked selectable blocks, one expands at a time. */
+.method-list { display: grid; gap: 12px; max-width: 760px; }
+.method-card { padding: 0; overflow: hidden; }
+.method-card.selected { border-color: var(--accent); }
+.method-head { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 18px; background: transparent; border: 0; border-radius: 12px; text-align: left; }
+.method-head:hover:not(:disabled) { filter: none; background: var(--bg-hover); }
+.method-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.method-title { display: block; font-size: 15px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+.method-desc { display: block; font-size: 12.5px; color: var(--dim); }
+.method-chevron { flex: none; color: var(--dim); transition: transform 0.15s ease, color 0.15s ease; }
+.method-card.selected .method-chevron { transform: rotate(180deg); color: var(--accent); }
+.method-body { padding: 14px 18px 18px; border-top: 1px solid var(--border); }
 .card h4 { margin: 16px 0 8px; font-size: 13px; color: var(--dim); }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
 .stat {

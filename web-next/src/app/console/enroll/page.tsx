@@ -6,12 +6,23 @@ import { useConsole } from '@/lib/console';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
+type MethodKey = 'qr' | 'token' | 'provisioning';
+
+function MethodChevron() {
+  return (
+    <svg className="method-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
 export default function EnrollPage() {
   const { toast, upsertDevice } = useConsole();
   const router = useRouter();
+  const [method, setMethod] = useState<MethodKey | null>(null);
+  const toggleMethod = (next: MethodKey) => setMethod((cur) => (cur === next ? null : next));
   const [alias, setAlias] = useState('');
   const [qr, setQr] = useState<{ src: string; text: string } | null>(null);
-  const [showTokenForm, setShowTokenForm] = useState(false);
   const [pairingToken, setPairingToken] = useState('');
   const [tokenAlias, setTokenAlias] = useState('');
   const [tokenError, setTokenError] = useState('');
@@ -91,23 +102,49 @@ export default function EnrollPage() {
       <h1 className="page-title">Enrollment &amp; Provisioning</h1>
       <p className="page-sub">Link new client phones to your administrator account.</p>
 
-      <div className="cards" style={{ alignItems: 'start' }}>
-        <div className="card">
-          <h3>Link by QR code</h3>
-          <p className="small dim hint">Generate a QR code and scan it with the client phone to link it.</p>
-          <div className="field" style={{ marginTop: 12 }}>
-            <label htmlFor="invite-alias">Device alias (optional)</label>
-            <input id="invite-alias" type="text" placeholder="Optional device alias" value={alias} onChange={(e) => setAlias(e.target.value)} />
-          </div>
-          <button className="primary" disabled={busy} onClick={createInvite}>Create pairing QR</button>
-        </div>
+      <div className="method-list">
+        <section className={`card method-card${method === 'qr' ? ' selected' : ''}`}>
+          <button
+            type="button"
+            className="method-head"
+            aria-expanded={method === 'qr'}
+            aria-controls="method-qr-body"
+            onClick={() => toggleMethod('qr')}
+          >
+            <span>
+              <span className="method-title">Link by QR</span>
+              <span className="method-desc">Generate a code the client phone scans to link.</span>
+            </span>
+            <MethodChevron />
+          </button>
+          {method === 'qr' && (
+            <div id="method-qr-body" className="method-body">
+              <div className="field">
+                <label htmlFor="invite-alias">Device alias (optional)</label>
+                <input id="invite-alias" type="text" placeholder="Optional device alias" value={alias} onChange={(e) => setAlias(e.target.value)} />
+              </div>
+              <button className="primary" disabled={busy} onClick={createInvite}>Create pairing QR</button>
+            </div>
+          )}
+        </section>
 
-        <div className="card">
-          <h3>Link by client token</h3>
-          {showTokenForm ? (
-            <>
-              <p className="small dim hint">Enter the pairing token from the client device.</p>
-              <div className="field" style={{ marginTop: 12 }}>
+        <section className={`card method-card${method === 'token' ? ' selected' : ''}`}>
+          <button
+            type="button"
+            className="method-head"
+            aria-expanded={method === 'token'}
+            aria-controls="method-token-body"
+            onClick={() => toggleMethod('token')}
+          >
+            <span>
+              <span className="method-title">Link by token</span>
+              <span className="method-desc">Enter a pairing token from the client device.</span>
+            </span>
+            <MethodChevron />
+          </button>
+          {method === 'token' && (
+            <div id="method-token-body" className="method-body">
+              <div className="field">
                 <label htmlFor="pairing-token">Pairing token</label>
                 <input
                   id="pairing-token" type="text" placeholder="Paste pairing token…" autoComplete="off" spellCheck={false}
@@ -122,42 +159,52 @@ export default function EnrollPage() {
               {tokenError ? <p className="small hint" style={{ color: 'var(--err)' }}>{tokenError}</p> : null}
               <div className="row">
                 <button className="primary" disabled={busy} onClick={linkByToken}>Link</button>
-                <button className="ghost" onClick={() => { setShowTokenForm(false); setPairingToken(''); setTokenAlias(''); setTokenError(''); }}>Cancel</button>
+                <button className="ghost" onClick={() => { setMethod(null); setPairingToken(''); setTokenAlias(''); setTokenError(''); }}>Cancel</button>
               </div>
-            </>
-          ) : (
-            <>
-              <p className="small dim hint">Create a token for the phone to link with.</p>
-              <button className="ghost" onClick={() => setShowTokenForm(true)}>Link by client token…</button>
-            </>
+            </div>
           )}
-        </div>
+        </section>
 
-        <div className="card">
-          <h3>Factory-reset Device Owner QR</h3>
-          <p className="small dim hint">Scan in the Android <strong>Setup Wizard</strong> on a factory-reset phone — <strong>not</strong> inside PhoneLink.</p>
-          <p className="small dim hint">The phone installs PhoneLink, becomes Device Owner, and links automatically.</p>
-          <p className="small dim hint">Already set up? Use ADB instead → Security &amp; Policies → <em>Provisioning Command</em>.</p>
-          <div className="field" style={{ marginTop: 12 }}>
-            <label htmlFor="prov-alias">Device alias (optional)</label>
-            <input id="prov-alias" type="text" placeholder="Optional device alias" value={provAlias} onChange={(e) => setProvAlias(e.target.value)} />
-          </div>
-          <div className="field">
-            <label htmlFor="prov-wifi-ssid">Wi-Fi network (optional)</label>
-            <input id="prov-wifi-ssid" type="text" placeholder="SSID the phone should join during setup" value={provWifiSsid} onChange={(e) => setProvWifiSsid(e.target.value)} />
-          </div>
-          <div className="field">
-            <label htmlFor="prov-wifi-password">Wi-Fi password (optional)</label>
-            <input id="prov-wifi-password" type="password" placeholder="Leave blank for open networks" value={provWifiPassword} onChange={(e) => setProvWifiPassword(e.target.value)} />
-          </div>
-          <div className="field checkbox-field">
-            <label className="small">
-              <input type="checkbox" checked={provWifiHidden} onChange={(e) => setProvWifiHidden(e.target.checked)} />
-              Hidden network
-            </label>
-          </div>
-          <button className="primary" disabled={busy} onClick={createProvisioningQr}>Create Device Owner QR</button>
-        </div>
+        <section className={`card method-card${method === 'provisioning' ? ' selected' : ''}`}>
+          <button
+            type="button"
+            className="method-head"
+            aria-expanded={method === 'provisioning'}
+            aria-controls="method-provisioning-body"
+            onClick={() => toggleMethod('provisioning')}
+          >
+            <span>
+              <span className="method-title">QR code provisioning</span>
+              <span className="method-desc">Factory-reset phones only — enroll as Device Owner via the Setup Wizard.</span>
+            </span>
+            <MethodChevron />
+          </button>
+          {method === 'provisioning' && (
+            <div id="method-provisioning-body" className="method-body">
+              <p className="small dim hint">Scan in the Android <strong>Setup Wizard</strong> — <strong>not</strong> inside PhoneLink. The phone installs PhoneLink, becomes Device Owner, and links automatically.</p>
+              <p className="small dim hint">Already set up? Use ADB instead → Security &amp; Policies → <em>Provisioning Command</em>.</p>
+              <div className="field" style={{ marginTop: 12 }}>
+                <label htmlFor="prov-alias">Device alias (optional)</label>
+                <input id="prov-alias" type="text" placeholder="Optional device alias" value={provAlias} onChange={(e) => setProvAlias(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="prov-wifi-ssid">Wi-Fi network (optional)</label>
+                <input id="prov-wifi-ssid" type="text" placeholder="SSID the phone should join during setup" value={provWifiSsid} onChange={(e) => setProvWifiSsid(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="prov-wifi-password">Wi-Fi password (optional)</label>
+                <input id="prov-wifi-password" type="password" placeholder="Leave blank for open networks" value={provWifiPassword} onChange={(e) => setProvWifiPassword(e.target.value)} />
+              </div>
+              <div className="field checkbox-field">
+                <label className="small">
+                  <input type="checkbox" checked={provWifiHidden} onChange={(e) => setProvWifiHidden(e.target.checked)} />
+                  Hidden network
+                </label>
+              </div>
+              <button className="primary" disabled={busy} onClick={createProvisioningQr}>Create Device Owner QR</button>
+            </div>
+          )}
+        </section>
       </div>
 
       {qr && (
