@@ -279,7 +279,10 @@ tr.clickable { cursor: pointer; }
 }
 .mirror-field { gap: 12px; margin-bottom: 10px; }
 .mirror-field-label { min-width: 62px; font-size: 12px; color: var(--dim); }
-.mirror-panel .mirror-field select { flex: 1; min-width: 0; height: 36px; cursor: pointer; }
+.mirror-panel .mirror-field select {
+  flex: none; width: 168px; min-width: 0; height: 32px;
+  padding: 4px 8px; font-size: 13px; cursor: pointer;
+}
 .mirror-switch {
   width: 40px; height: 22px; border-radius: 999px; border: 1px solid var(--border);
   background: var(--bg-input); position: relative; cursor: pointer; padding: 0; flex: none;
