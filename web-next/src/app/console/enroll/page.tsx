@@ -93,22 +93,22 @@ export default function EnrollPage() {
 
       <div className="cards">
         <div className="card">
-          <h3>Link by QR Code</h3>
-          <p className="small dim">QR Code generated should be scanned with the client phone.</p>
+          <h3>Link by QR code</h3>
+          <p className="small dim">Generate a QR code and scan it with the client phone to link it.</p>
           <div className="field" style={{ marginTop: 12 }}>
-            <label htmlFor="invite-alias">Device Alias (optional)</label>
+            <label htmlFor="invite-alias">Device alias (optional)</label>
             <input id="invite-alias" type="text" placeholder="Optional device alias (leave blank for phone model)" value={alias} onChange={(e) => setAlias(e.target.value)} />
           </div>
-          <button className="primary" disabled={busy} onClick={createInvite}>Create Pairing QR</button>
+          <button className="primary" disabled={busy} onClick={createInvite}>Create pairing QR</button>
         </div>
 
         <div className="card">
-          <h3>Link by Client Token</h3>
+          <h3>Link by client token</h3>
           {showTokenForm ? (
             <>
               <p className="small dim">Enter the pairing token from the client device.</p>
               <div className="field">
-                <label htmlFor="pairing-token">Pairing Token</label>
+                <label htmlFor="pairing-token">Pairing token</label>
                 <input
                   id="pairing-token" type="text" placeholder="Paste pairing token…" autoComplete="off" spellCheck={false}
                   value={pairingToken} onChange={(e) => setPairingToken(e.target.value)}
@@ -116,7 +116,7 @@ export default function EnrollPage() {
                 />
               </div>
               <div className="field">
-                <label htmlFor="pairing-alias">Device Alias (optional)</label>
+                <label htmlFor="pairing-alias">Device alias (optional)</label>
                 <input id="pairing-alias" type="text" placeholder="e.g. My Phone" value={tokenAlias} onChange={(e) => setTokenAlias(e.target.value)} />
               </div>
               {tokenError ? <p className="small" style={{ color: 'var(--err)' }}>{tokenError}</p> : null}
@@ -127,34 +127,34 @@ export default function EnrollPage() {
             </>
           ) : (
             <>
-              <p className="small dim"></p>
-              <button className="ghost" onClick={() => setShowTokenForm(true)}>Link by Client Token…</button>
+              <p className="small dim">Create a token for the phone to link with.</p>
+              <button className="ghost" onClick={() => setShowTokenForm(true)}>Link by client token…</button>
             </>
           )}
         </div>
 
         <div className="card">
-          <h3>Factory-Reset Device Owner QR</h3>
+          <h3>Factory-reset Device Owner QR</h3>
           <p className="small dim">
-            For a <strong>new or factory-reset</strong> phone: generate this QR, then on the phone
-            scan it from the Android <strong>Setup Wizard</strong> (the welcome-screen QR option —
-            not from inside PhoneLink). The phone downloads the agent, enrolls as Device Owner with
-            no USB/ADB, and links to your account automatically.
+            For a <strong>new or factory-reset</strong> phone: generate this QR, then scan it from
+            the Android <strong>Setup Wizard</strong>’s welcome screen — <strong>not</strong> from
+            inside PhoneLink. The phone downloads the agent, enrolls as Device Owner with no
+            USB/ADB, and links to your account automatically.
           </p>
           <p className="small dim">
-            Prefer ADB? That still works on already-set-up phones: open the device →
+            Prefer ADB? On already-set-up phones it still works: open the device →
             Security &amp; Policies → <em>Provisioning Command</em> and run the command shown there.
           </p>
           <div className="field" style={{ marginTop: 12 }}>
-            <label htmlFor="prov-alias">Device Alias (optional)</label>
+            <label htmlFor="prov-alias">Device alias (optional)</label>
             <input id="prov-alias" type="text" placeholder="Optional device alias" value={provAlias} onChange={(e) => setProvAlias(e.target.value)} />
           </div>
           <div className="field">
-            <label htmlFor="prov-wifi-ssid">Wi-Fi Network (optional)</label>
+            <label htmlFor="prov-wifi-ssid">Wi-Fi network (optional)</label>
             <input id="prov-wifi-ssid" type="text" placeholder="SSID the phone should join during setup" value={provWifiSsid} onChange={(e) => setProvWifiSsid(e.target.value)} />
           </div>
           <div className="field">
-            <label htmlFor="prov-wifi-password">Wi-Fi Password (optional)</label>
+            <label htmlFor="prov-wifi-password">Wi-Fi password (optional)</label>
             <input id="prov-wifi-password" type="password" placeholder="Leave blank for open networks" value={provWifiPassword} onChange={(e) => setProvWifiPassword(e.target.value)} />
           </div>
           <label className="small dim" style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
@@ -166,7 +166,7 @@ export default function EnrollPage() {
       </div>
 
       {qr && (
-        <Modal title="Link New Client Phone" onClose={() => setQr(null)}>
+        <Modal title="Link new client phone" onClose={() => setQr(null)}>
           <div className="qr-box">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={qr.src} alt="pairing QR" />
@@ -177,7 +177,7 @@ export default function EnrollPage() {
       )}
 
       {provQr && (
-        <Modal title="Device Owner QR — Factory-Reset Phone" onClose={() => setProvQr(null)}>
+        <Modal title="Device Owner QR — factory-reset phone" onClose={() => setProvQr(null)}>
           <div className="qr-box">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={provQr.src} alt="device owner provisioning QR" />
