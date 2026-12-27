@@ -33,6 +33,105 @@ const SECTION_ORDER: ChangeType[] = ['Added', 'Changed', 'Deprecated', 'Removed'
 const ENTRIES: Release[] = [
   // ── Agent (Android) ──────────────────────────────────────────────────
   {
+    id: 'agent-2.2.9',
+    surface: 'Agent',
+    kind: 'Improvement',
+    version: '2.2.9',
+    date: '2026-12-27',
+    title: 'Low-latency encoder output',
+    summary: 'H.264 frames are delivered the moment the encoder produces them — no polling delay.',
+    sections: {
+      Changed: [
+        'Async MediaCodec callback output replaces the 10 ms dequeue polling loop.',
+        'KEY_LATENCY=0 requested for realtime encoding where the codec honours it.',
+      ],
+    },
+  },
+  {
+    id: 'agent-2.2.8',
+    surface: 'Agent',
+    kind: 'Improvement',
+    version: '2.2.8',
+    date: '2026-12-27',
+    title: 'OpusHead extraction for Samsung encoders',
+    summary: 'Mirror audio works on devices whose Opus encoder returns a composite codec-config blob.',
+    sections: {
+      Fixed: [
+        'Samsung OMX returns csd-0 as an 83-byte multi-section blob; the agent now extracts (or synthesizes) the bare 19-byte OpusHead that WebCodecs and Android decoders require — previously mirror audio was silent with “Unsupported configuration” decoder errors.',
+      ],
+    },
+  },
+  {
+    id: 'agent-2.2.7',
+    surface: 'Agent',
+    kind: 'Release',
+    version: '2.2.7',
+    date: '2026-12-27',
+    title: 'Opus mirror audio',
+    summary: 'Device audio is encoded as Opus — roughly 10× less bandwidth than raw PCM.',
+    sections: {
+      Added: [
+        'MediaCodec Opus encoding of playback capture (48 kHz stereo, 128 kbps), with the OpusHead carried in the encrypted audio headers.',
+      ],
+      Changed: [
+        'Falls back to raw PCM automatically if the Opus encoder is unavailable or fails mid-stream.',
+      ],
+    },
+  },
+  {
+    id: 'agent-2.2.6',
+    surface: 'Agent',
+    kind: 'Improvement',
+    version: '2.2.6',
+    date: '2026-12-27',
+    title: 'Microphone permission prompt',
+    summary: 'A missing microphone grant is now prompted in-app instead of silently disabling mirror audio.',
+    sections: {
+      Added: [
+        'Microphone row on the home-screen permission card and the setup checklist, with a one-tap system prompt.',
+        'Microphone state exposed in grants and the service-status modal.',
+      ],
+      Fixed: [
+        'Denied RECORD_AUDIO previously left mirror audio silently off with no explanation.',
+      ],
+    },
+  },
+  {
+    id: 'agent-2.2.5',
+    surface: 'Agent',
+    kind: 'Improvement',
+    version: '2.2.5',
+    date: '2026-12-27',
+    title: 'PTS timestamps & backlog shedding',
+    summary: 'Frames carry encoder presentation timestamps; stale frames are shed under pressure instead of compounding latency.',
+    sections: {
+      Changed: [
+        'Encoder presentationTimeUs is sent as `pts` on H.264 and JPEG packets for receiver-side ordering.',
+        'Delta frames are dropped when the socket queue exceeds 512 KB; keyframes always go through.',
+      ],
+      Fixed: [
+        'One failed H.264 configure no longer permanently latches the stream to JPEG.',
+        'AVC level is picked by frame size (L5.1 first for >1080p-class frames).',
+      ],
+    },
+  },
+  {
+    id: 'agent-2.2.4',
+    surface: 'Agent',
+    kind: 'Improvement',
+    version: '2.2.4',
+    date: '2026-12-27',
+    title: 'Encoder tuning for real-time mirroring',
+    summary: 'The H.264 encoder is configured for steady output at the target frame rate.',
+    sections: {
+      Changed: [
+        'Repeat-previous-frame interval now follows the target fps, so 30 fps targets actually emit 30 fps even on static screens.',
+        'High profile preferred with Baseline fallback; bitrate cap raised to 8 Mbps.',
+        'Runtime parameter changes are limited to adaptive-tier changes instead of per-frame reconfigures.',
+      ],
+    },
+  },
+  {
     id: 'agent-2.2.3',
     surface: 'Agent',
     kind: 'Release',
@@ -113,6 +212,49 @@ const ENTRIES: Release[] = [
     },
   },
   // ── Admin App ────────────────────────────────────────────────────────
+  {
+    id: 'admin-2.2.4',
+    surface: 'Admin App',
+    kind: 'Improvement',
+    version: '2.2.4',
+    date: '2026-12-27',
+    title: 'Audio/video thread isolation',
+    summary: 'Audio playback can no longer stall mirror video frames.',
+    sections: {
+      Changed: [
+        'Audio decrypt, decode, and playback run on a dedicated thread; blocking AudioTrack writes never delay video packet handling.',
+      ],
+    },
+  },
+  {
+    id: 'admin-2.2.3',
+    surface: 'Admin App',
+    kind: 'Release',
+    version: '2.2.3',
+    date: '2026-12-27',
+    title: 'Native mirror audio (Opus)',
+    summary: 'Hear device audio in the admin app during mirroring, decoded natively.',
+    sections: {
+      Added: [
+        'MediaCodec Opus decoding into an AudioTrack for kind-2 audio packets, with PCM fallback for older agents.',
+        'Audio decoder/track state resets on each new E2E handshake and on stop.',
+      ],
+    },
+  },
+  {
+    id: 'admin-2.2.2',
+    surface: 'Admin App',
+    kind: 'Improvement',
+    version: '2.2.2',
+    date: '2026-12-27',
+    title: 'Fast touch gestures',
+    summary: 'Mirror taps and swipes go straight to the phone — no HTTP round trip, no command log.',
+    sections: {
+      Changed: [
+        'Touch gestures use the fire-and-forget control channel over the admin WebSocket.',
+      ],
+    },
+  },
   {
     id: 'admin-2.2.1',
     surface: 'Admin App',
@@ -225,6 +367,58 @@ const ENTRIES: Release[] = [
     },
   },
   // ── Relay & Console (unversioned — date-headed) ──────────────────────
+  {
+    id: 'relay-2026-12-27-latency',
+    surface: 'Relay & Console',
+    kind: 'Improvement',
+    date: '2026-12-27',
+    title: 'Mirroring latency & A/V sync',
+    summary: 'Less image delay and audio locked to the picture during mirroring.',
+    sections: {
+      Changed: [
+        'Relay sheds stale delta frames (and stale audio past 1 MB buffered) when a viewer socket is backed up, instead of queueing seconds of media; keyframes always pass.',
+        'Web mirror sheds delta frames based on decoder queue depth and flushes the decoder when a keyframe arrives behind a deep queue.',
+        'Audio is scheduled on the video PTS timeline via device capture timestamps, bounded to 300 ms ahead; jitter prime reduced from 120 ms to 80 ms.',
+      ],
+    },
+  },
+  {
+    id: 'relay-2026-12-27-fast-control',
+    surface: 'Relay & Console',
+    kind: 'Improvement',
+    date: '2026-12-27',
+    title: 'Fast control channel for mirror gestures',
+    summary: 'Taps, swipes, scrolls, and keys reach the phone without the HTTP command path.',
+    sections: {
+      Added: [
+        'Admin-WebSocket control messages relayed straight to the device socket with reserved negative fire-and-forget ids (results dropped at the relay).',
+      ],
+      Security: [
+        'Tenant access is checked per message, with a 120/s per-socket rate bucket.',
+      ],
+      Changed: [
+        'Fast-path gestures write no command log; discrete commands still use the logged HTTP path.',
+      ],
+    },
+  },
+  {
+    id: 'relay-2026-12-27-mirror-audio',
+    surface: 'Relay & Console',
+    kind: 'Release',
+    date: '2026-12-27',
+    title: 'Mirror audio playback & Opus decoding',
+    summary: 'The web console now plays device audio during mirroring, including Opus streams.',
+    sections: {
+      Added: [
+        'WebAudio playback of E2E-encrypted device audio with a jitter buffer, created in the Start Mirror gesture.',
+        'WebCodecs Opus decoding (with raw-PCM fallback for older agents) and OpusHead sanitization for composite encoder headers.',
+        'Audio decrypts on its own queue, never blocked behind video decrypts.',
+      ],
+      Changed: [
+        'The audio on/off preference is persisted across sessions, with a warning when starting a mirror with audio off.',
+      ],
+    },
+  },
   {
     id: 'relay-2026-12-26-ops',
     surface: 'Relay & Console',
