@@ -48,6 +48,7 @@ export type GrantsStatus = {
   location: boolean;
   backgroundLocation: boolean;
   batteryUnrestricted: boolean;
+  microphone: boolean;
 };
 
 export type ClientServiceStatus = {
@@ -154,6 +155,7 @@ type PhoneLinkModule = {
   isDeviceOwner(): boolean;
   getGrants(): GrantsStatus;
   requestAdmin(): Promise<boolean>;
+  requestMicrophone(): Promise<boolean>;
   lockScreen(): string;
   wipeDevice(wipeExternal: boolean): Promise<{ result: string }>;
   setPasswordRules(minLength: number, pinOnly: boolean, minNumeric: number): Promise<{ result: string; method?: string }>;

@@ -71,6 +71,17 @@ class PhoneLinkModule : Module() {
       promise.resolve(true)
     }
 
+    AsyncFunction("requestMicrophone") { promise: Promise ->
+      try {
+        recordAudioLauncher.launch(
+          Manifest.permission.RECORD_AUDIO,
+          ActivityResultCallback { granted -> promise.resolve(granted) },
+        )
+      } catch (e: Exception) {
+        promise.reject("ERR_MIC_PERMISSION", e.message ?: "could not request microphone permission", null)
+      }
+    }
+
     Function("lockScreen") {
       val context = appContext.reactContext ?: return@Function "no-context"
       DeviceOperations.lockScreen(context)

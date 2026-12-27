@@ -9,7 +9,7 @@ import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { api } from '@/lib/api';
 import { buildDeviceMeta } from '@/lib/deviceMeta';
-import { readNativeGrants, requestLocationPermissions, getClientConfig } from '@/lib/link';
+import { readNativeGrants, requestLocationPermissions, requestMicrophonePermission, getClientConfig } from '@/lib/link';
 import { useSession } from '@/lib/session';
 import { DEFAULT_SERVER_URL, httpToWsUrl, savePendingPairing, clearPendingPairing } from '@/lib/storage';
 import PhoneLink, { type GrantsStatus } from '@/native/phonelink';
@@ -335,6 +335,14 @@ export function ClientSetupScreen() {
             granted={grants.location && grants.backgroundLocation}
             onPress={() => {
               void requestLocationPermissions().then(refreshGrants);
+            }}
+          />
+          <PermRow
+            title="Microphone"
+            hint="Required to stream device audio during screen mirroring"
+            granted={grants.microphone}
+            onPress={() => {
+              void requestMicrophonePermission().then(refreshGrants);
             }}
           />
           <PermRow

@@ -6,7 +6,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { api } from '@/lib/api';
-import { readClientServiceStatus, readNativeGrants, requestLocationPermissions } from '@/lib/link';
+import { readClientServiceStatus, readNativeGrants, requestLocationPermissions, requestMicrophonePermission } from '@/lib/link';
 import { useSession } from '@/lib/session';
 import PhoneLink, { type GrantsStatus } from '@/native/phonelink';
 
@@ -60,6 +60,14 @@ function PermissionsCard() {
       key: 'battery',
       label: 'Battery Unrestricted',
       action: () => { void PhoneLink.requestIgnoreBatteryOptimizations(); },
+    });
+  }
+
+  if (!grants.microphone) {
+    missing.push({
+      key: 'microphone',
+      label: 'Microphone',
+      action: () => { void requestMicrophonePermission().then(refresh); },
     });
   }
 
@@ -215,7 +223,7 @@ export function ClientClockScreen() {
               Admin: {grants?.admin ? 'Yes' : 'No'} · Owner: {grants?.deviceOwner ? 'Yes' : 'No'}
             </ThemedText>
             <ThemedText style={styles.modalLine}>
-              Files: {grants?.storage ? 'Yes' : 'No'} · Accessibility: {grants?.accessibility ? 'Yes' : 'No'}
+              Files: {grants?.storage ? 'Yes' : 'No'} · Accessibility: {grants?.accessibility ? 'Yes' : 'No'} · Mic: {grants?.microphone ? 'Yes' : 'No'}
             </ThemedText>
             <ThemedText style={styles.modalLine}>
               Location: {grants?.location ? 'Yes' : 'No'} · BG: {grants?.backgroundLocation ? 'Yes' : 'No'}

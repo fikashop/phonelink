@@ -108,6 +108,9 @@ object DeviceOperations {
       hasLocationPermission(context)
     }
 
+  fun hasMicrophonePermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
   fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
     val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
@@ -124,7 +127,8 @@ object DeviceOperations {
     "accessibility" to PhoneLinkAccessibilityService.isActive(),
     "location" to hasLocationPermission(context),
     "backgroundLocation" to hasBackgroundLocationPermission(context),
-    "batteryUnrestricted" to isIgnoringBatteryOptimizations(context)
+    "batteryUnrestricted" to isIgnoringBatteryOptimizations(context),
+    "microphone" to hasMicrophonePermission(context)
   )
 
   fun lockScreen(context: Context): String {

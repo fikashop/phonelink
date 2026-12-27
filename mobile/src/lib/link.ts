@@ -12,6 +12,7 @@ const EMPTY_GRANTS: GrantsStatus = {
   location: false,
   backgroundLocation: false,
   batteryUnrestricted: false,
+  microphone: false,
 };
 
 export function readNativeGrants(): GrantsStatus {
@@ -107,6 +108,15 @@ export function stopNativeClientService() {
     PhoneLink.clearClientServiceConfig();
   } catch {
     // ignore if native module missing
+  }
+}
+
+export async function requestMicrophonePermission(): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  try {
+    return await PhoneLink.requestMicrophone();
+  } catch {
+    return false;
   }
 }
 
