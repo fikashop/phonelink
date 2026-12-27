@@ -272,7 +272,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       if (deviceAtMs > 0 && vAt.atMs > 0 && vAt.ptsUs > 0 && vOut.ptsUs > 0) {
         const targetPtsUs = vAt.ptsUs + (deviceAtMs - vAt.atMs) * 1000;
         const m = vOut.ctxTime + (targetPtsUs - vOut.ptsUs) / 1e6;
-        if (Number.isFinite(m) && m > now - 0.5 && m < now + 1.0) mapped = m;
+        if (Number.isFinite(m) && m > now - 0.5 && m < now + 0.3) mapped = m;
       }
       if (mapped !== null) {
         if (!t) {
