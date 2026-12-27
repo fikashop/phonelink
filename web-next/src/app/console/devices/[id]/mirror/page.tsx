@@ -152,6 +152,14 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const droppedVideoRef = useRef(0);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const decoderKeyRef = useRef<string | null>(null);
+  // A/V sync anchors: latest video frame's (encoder pts, device wall at)
+  // and the AudioContext time at which that frame was actually rendered.
+  // Audio packets carry the same device wall clock, so their target pts
+  // can be mapped onto the render timeline and scheduled sample-aligned
+  // with the picture instead of free-running on a jitter clock.
+  const videoAnchorRef = useRef({ ptsUs: 0, atMs: 0 });
+  const videoOutputAnchorRef = useRef({ ptsUs: 0, ctxTime: 0 });
+  const audioAtQueueRef = useRef<number[]>([]);
   const pendingSpsRef = useRef<{ sps?: Uint8Array; pps?: Uint8Array }>({});
   const h264ActiveRef = useRef(false);
   const [h264Active, setH264Active] = useState(false);
@@ -244,16 +252,40 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     audioDecoderRef.current = null;
     audioDecKeyRef.current = '';
     audioTsRef.current = 0;
+    audioAtQueueRef.current = [];
   }, []);
 
-  const scheduleAudioBuffer = useCallback((buffer: AudioBuffer) => {
+  const scheduleAudioBuffer = useCallback((buffer: AudioBuffer, deviceAtMs = 0) => {
     const ctx = ensureAudioCtx();
     if (!ctx) return;
     try {
       const now = ctx.currentTime;
       let t = audioNextTimeRef.current;
-      // (Re)prime the jitter buffer when idle or badly behind/ahead.
-      if (!t || t < now || t - now > 0.6) t = now + 0.12;
+      // A/V sync: map this chunk's device capture time onto the video pts
+      // timeline, then onto the AudioContext clock via the last rendered
+      // frame's anchor. Keeps audio locked to the picture instead of
+      // drifting on an independent jitter clock. Falls back to plain
+      // jitter buffering when no anchor exists yet or the mapping is off.
+      let mapped: number | null = null;
+      const vAt = videoAnchorRef.current;
+      const vOut = videoOutputAnchorRef.current;
+      if (deviceAtMs > 0 && vAt.atMs > 0 && vAt.ptsUs > 0 && vOut.ptsUs > 0) {
+        const targetPtsUs = vAt.ptsUs + (deviceAtMs - vAt.atMs) * 1000;
+        const m = vOut.ctxTime + (targetPtsUs - vOut.ptsUs) / 1e6;
+        if (Number.isFinite(m) && m > now - 0.5 && m < now + 1.0) mapped = m;
+      }
+      if (mapped !== null) {
+        if (!t) {
+          t = Math.max(mapped, now + 0.03);
+        } else if (mapped > t + 0.25) {
+          t = mapped; // fallen behind the video clock: jump back into sync
+        } else {
+          t = Math.max(t, now + 0.01); // keep sequence, never schedule in the past
+        }
+      } else if (!t || t < now || t - now > 0.6) {
+        // (Re)prime the jitter buffer when idle or badly behind/ahead.
+        t = now + 0.08;
+      }
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       src.connect(ctx.destination);
@@ -264,7 +296,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     }
   }, [ensureAudioCtx]);
 
-  const playPcmChunk = useCallback((plain: Uint8Array, sampleRate = 48000, channels = 2) => {
+  const playPcmChunk = useCallback((plain: Uint8Array, sampleRate = 48000, channels = 2, deviceAtMs = 0) => {
     const ctx = ensureAudioCtx();
     if (!ctx) return;
     const ch = Math.max(1, Math.min(2, channels || 2));
@@ -279,7 +311,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           out[i] = view.getInt16((i * ch + c) * 2, true) / 32768;
         }
       }
-      scheduleAudioBuffer(buffer);
+      scheduleAudioBuffer(buffer, deviceAtMs);
     } catch {
       // Playback hiccup: drop this chunk, the stream continues.
     }
@@ -340,7 +372,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
               for (let i = 0; i < frames; i += 1) chData[i] = tmp[i] / 32768;
             }
           }
-          scheduleAudioBuffer(buffer);
+          scheduleAudioBuffer(buffer, audioAtQueueRef.current.shift() || 0);
         } catch {
           // drop decoded chunk
         } finally {
@@ -367,9 +399,10 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     return dec;
   }, [ensureAudioCtx, scheduleAudioBuffer]);
 
-  const playOpusChunk = useCallback((plain: Uint8Array, meta: { sampleRate?: number; channels?: number; opusHead?: unknown }) => {
+  const playOpusChunk = useCallback((plain: Uint8Array, meta: { sampleRate?: number; channels?: number; opusHead?: unknown; at?: unknown }) => {
     const dec = ensureAudioDecoder(meta);
     if (!dec || dec.state !== 'configured') return;
+    audioAtQueueRef.current.push(Number(meta.at) || 0);
     try {
       dec.decode(new EncodedAudioChunk({
         type: 'key',
@@ -378,6 +411,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       }));
       audioTsRef.current += 20000; // 20ms capture chunks
     } catch {
+      audioAtQueueRef.current.pop();
       // drop chunk
     }
   }, [ensureAudioDecoder]);
@@ -411,14 +445,26 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     }
     if (kind === 1) {
       const pts = Number(header.pts) || 0;
+      const atMs = Number(header.at) || 0;
       if (pts) latestPtsRef.current = Math.max(latestPtsRef.current, pts);
-      // Backlog policy: when decrypt/decode is running deep, shed stale
-      // delta frames (keyframe resync is at most ~2s away) instead of
-      // piling up latency. Keyframes always go through.
-      if (
-        header.h264 === true && header.key !== true &&
-        pendingVideoRef.current > 8 && pts > 0 &&
-        latestPtsRef.current - pts > 500_000
+      if (pts > 0 && atMs > 0) videoAnchorRef.current = { ptsUs: pts, atMs };
+      // Backlog policy: shed stale delta frames when the decoder queue or
+      // decrypt chain is deep instead of piling up latency (keyframe
+      // resync is at most ~2s away). Keyframes always go through; a
+      // keyframe arriving behind a huge decoder queue flushes the decoder
+      // so the fresh frame renders immediately.
+      const decNow = decoderRef.current;
+      let decodeQueue = 0;
+      try { decodeQueue = decNow && decNow.state === 'configured' ? decNow.decodeQueueSize : 0; } catch { decodeQueue = 0; }
+      if (header.h264 === true && header.key === true && decodeQueue > 16 && decNow) {
+        try { decNow.close(); } catch { /* ignore */ }
+        if (decoderRef.current === decNow) {
+          decoderRef.current = null;
+          decoderKeyRef.current = null;
+        }
+      } else if (
+        header.h264 === true && header.key !== true && pts > 0 &&
+        (decodeQueue > 4 || (pendingVideoRef.current > 8 && latestPtsRef.current - pts > 500_000))
       ) {
         droppedVideoRef.current += 1;
         return;
@@ -489,7 +535,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           if (header.codec === 'opus') {
             playOpusChunk(plain, header);
           } else {
-            playPcmChunk(plain, Number(header.sampleRate) || 48000, Number(header.channels) || 2);
+            playPcmChunk(plain, Number(header.sampleRate) || 48000, Number(header.channels) || 2, Number(header.at) || 0);
           }
         } catch {
           // Audio decrypt hiccup: drop the chunk, video is unaffected.
@@ -544,6 +590,10 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           setHasFrame(true);
           setStatus('streaming (E2E encrypted · H.264)');
         }
+        const actx = audioCtxRef.current;
+        if (actx && frame.timestamp) {
+          videoOutputAnchorRef.current = { ptsUs: frame.timestamp, ctxTime: actx.currentTime };
+        }
         frame.close();
       },
       error: (err) => {
@@ -585,6 +635,9 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       droppedVideoRef.current = 0;
       audioTsRef.current = 0;
       audioDecKeyRef.current = '';
+      videoAnchorRef.current = { ptsUs: 0, atMs: 0 };
+      videoOutputAnchorRef.current = { ptsUs: 0, ctxTime: 0 };
+      audioAtQueueRef.current = [];
       keyReadyRef.current = null;
       keyResolveRef.current = null;
       audioChainRef.current = Promise.resolve();
@@ -664,7 +717,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           if (seq <= audioLastSeqRef.current) return;
           audioLastSeqRef.current = seq;
           try {
-            const enc = msg as unknown as { seq?: number; iv?: string; data?: string; codec?: string; opusHead?: string; sampleRate?: number; channels?: number };
+            const enc = msg as unknown as { seq?: number; iv?: string; data?: string; codec?: string; opusHead?: string; at?: number; sampleRate?: number; channels?: number };
             const plain = await decryptChunk(sess, 'audio', {
               seq: Number(enc.seq) || 0,
               iv: String(enc.iv || ''),
@@ -673,7 +726,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
             if (enc.codec === 'opus') {
               playOpusChunk(plain, enc);
             } else {
-              playPcmChunk(plain, Number(enc.sampleRate) || 48000, Number(enc.channels) || 2);
+              playPcmChunk(plain, Number(enc.sampleRate) || 48000, Number(enc.channels) || 2, Number(enc.at) || 0);
             }
           } catch {
             // drop chunk

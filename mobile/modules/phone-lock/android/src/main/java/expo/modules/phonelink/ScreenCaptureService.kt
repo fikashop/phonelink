@@ -713,6 +713,9 @@ class ScreenCaptureService : Service() {
         setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
         setInteger(MediaFormat.KEY_PROFILE, profile)
         setInteger(MediaFormat.KEY_LEVEL, level)
+        // Realtime/low-latency encoder mode where the codec honours it
+        // (ignored harmlessly where unsupported).
+        try { setInteger(MediaFormat.KEY_LATENCY, 0) } catch (_: Exception) { /* ignore */ }
         setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, repeatAfterUs)
       }
 
@@ -745,43 +748,56 @@ class ScreenCaptureService : Service() {
     }
     val started = codec ?: throw (lastError ?: IllegalStateException("no H.264 encoder available"))
     encoderSurface = started.createInputSurface()
-    started.start()
     encoder = started
     currentBitrate = bitrate
     lastBitrateFactor = 1.0
     encoderThread = HandlerThread("PhoneLinkH264").also { it.start() }
     encoderHandler = Handler(encoderThread!!.looper)
-    val loop = object : Runnable {
-      override fun run() {
-        val enc = encoder ?: return
-        if (shuttingDown) return
+    // Async callback mode: output buffers are delivered the moment the
+    // encoder produces them, instead of a 10ms dequeue polling loop that
+    // adds up to a frame of latency. Surface input needs no input buffers.
+    started.setCallback(object : MediaCodec.Callback() {
+      override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {
+        // Surface-fed encoder: nothing to queue manually.
+      }
+
+      override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {
+        // SPS/PPS arrives as a BUFFER_FLAG_CODEC_CONFIG output buffer.
+      }
+
+      override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
+        // Transient: wedged frames surface as gaps; the next keyframe (<=2s)
+        // resyncs receivers. Avoid killing the stream on a single error.
+      }
+
+      override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+        if (shuttingDown) {
+          try { codec.releaseOutputBuffer(index, false) } catch (_: Exception) { /* ignore */ }
+          return
+        }
         try {
-          val info = MediaCodec.BufferInfo()
-          val idx = enc.dequeueOutputBuffer(info, 10_000)
-          if (idx >= 0) {
-            val outBuf = enc.getOutputBuffer(idx)
-            if (outBuf != null && info.size > 0) {
-              val bytes = ByteArray(info.size)
-              outBuf.position(info.offset)
-              outBuf.get(bytes)
-              val flags = info.flags
-              if (flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                sendH264Config(bytes)
-              } else {
-                val encodeStart = SystemClock.elapsedRealtime()
-                sendH264Frame(bytes, flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0, info.presentationTimeUs)
-                statEncodeMsTotal += SystemClock.elapsedRealtime() - encodeStart
-              }
+          val outBuf = codec.getOutputBuffer(index)
+          if (outBuf != null && info.size > 0) {
+            val bytes = ByteArray(info.size)
+            outBuf.position(info.offset)
+            outBuf.get(bytes)
+            val flags = info.flags
+            if (flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+              sendH264Config(bytes)
+            } else {
+              val encodeStart = SystemClock.elapsedRealtime()
+              sendH264Frame(bytes, flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0, info.presentationTimeUs)
+              statEncodeMsTotal += SystemClock.elapsedRealtime() - encodeStart
             }
-            enc.releaseOutputBuffer(idx, false)
           }
         } catch (_: Exception) {
-          // Transient encoder errors: drop this tick, loop continues.
+          // Transient encoder errors: drop this buffer, stream continues.
+        } finally {
+          try { codec.releaseOutputBuffer(index, false) } catch (_: Exception) { /* ignore */ }
         }
-        if (!shuttingDown && encoder != null) encoderHandler?.post(this)
       }
-    }
-    encoderHandler?.post(loop)
+    }, encoderHandler)
+    started.start()
   }
 
   private fun stopEncoder() {

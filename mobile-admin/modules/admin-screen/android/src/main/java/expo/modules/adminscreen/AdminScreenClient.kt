@@ -34,6 +34,11 @@ class AdminScreenClient(private val decoder: H264Decoder) {
   private val worker = Executors.newSingleThreadExecutor { r ->
     Thread(r, "AdminScreenWorker").apply { isDaemon = true }
   }
+  // Audio decrypt/decode/playback runs on its own thread: AudioTrack writes
+  // block in real time, and must never stall video packet handling.
+  private val audioWorker = Executors.newSingleThreadExecutor { r ->
+    Thread(r, "AdminScreenAudio").apply { isDaemon = true }
+  }
 
   @Volatile private var sessionId: String = ""
   @Volatile private var keyPair: KeyPair? = null
@@ -199,13 +204,20 @@ class AdminScreenClient(private val decoder: H264Decoder) {
         }
         2 -> {
           val seq = header.optLong("seq", -1L)
-          if (seq < 0 || seq <= audioLastSeq) return
-          audioLastSeq = seq
-          val plain = ScreenCryptoAdmin.decrypt(key, ScreenCryptoAdmin.aad("audio", sid, seq), iv, cipher)
-          if (header.optString("codec") == "opus") {
-            feedOpus(plain, header)
-          } else {
-            ensureAudioTrack(header.optInt("sampleRate", 48000), maxOf(1, header.optInt("channels", 2)))?.let { writePcm(it, plain) }
+          if (seq < 0) return
+          audioWorker.execute {
+            try {
+              if (stopped || seq <= audioLastSeq) return@execute
+              audioLastSeq = seq
+              val plain = ScreenCryptoAdmin.decrypt(key, ScreenCryptoAdmin.aad("audio", sid, seq), iv, cipher)
+              if (header.optString("codec") == "opus") {
+                feedOpus(plain, header)
+              } else {
+                ensureAudioTrack(header.optInt("sampleRate", 48000), maxOf(1, header.optInt("channels", 2)))?.let { writePcm(it, plain) }
+              }
+            } catch (_: Exception) {
+              // Dropped audio chunk: video is unaffected.
+            }
           }
         }
         else -> {
