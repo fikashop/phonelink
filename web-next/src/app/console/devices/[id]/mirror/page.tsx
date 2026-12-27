@@ -279,6 +279,10 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           t = Math.max(mapped, now + 0.03);
         } else if (mapped > t + 0.25) {
           t = mapped; // fallen behind the video clock: jump back into sync
+        } else if (t > now + 0.3) {
+          // Sequence ran ahead after bursty arrivals: pull back toward the
+          // sync point (bounded small gap) instead of compounding latency.
+          t = Math.max(mapped, now + 0.03);
         } else {
           t = Math.max(t, now + 0.01); // keep sequence, never schedule in the past
         }
