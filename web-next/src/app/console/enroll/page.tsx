@@ -175,7 +175,7 @@ export default function EnrollPage() {
           >
             <span>
               <span className="method-title">QR code provisioning</span>
-              <span className="method-desc">Factory-reset phones only — enroll as Device Owner via the Setup Wizard.</span>
+              <span className="method-desc">New or factory-reset phone? We offer QR provisioning — enroll as Device Owner via the Setup Wizard, no USB/ADB needed.</span>
             </span>
             <MethodChevron />
           </button>
