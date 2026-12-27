@@ -168,6 +168,9 @@ select.inline { width: auto; }
 }
 .stat-value { font-size: 21px; font-weight: 700; }
 .stat-value.online { color: var(--ok); }
+.stat-value.bad { color: var(--err); }
+.stat-value.warn { color: var(--warn); }
+.stat-grid.compact { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .stat-label { font-size: 11.5px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; overflow-wrap: anywhere; }
 .card h3, .page-title, .page-sub { overflow-wrap: break-word; }
 a.stat:hover { text-decoration: none; filter: brightness(1.15); }

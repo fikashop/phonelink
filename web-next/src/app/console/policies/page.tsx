@@ -13,11 +13,11 @@ interface Rule {
 }
 
 const RULES: Rule[] = [
-  { key: 'deviceOwner', label: 'Device Owner Enrolled', description: 'Phone is managed as Device Owner (full policy control, protected from uninstall).', grantKey: 'deviceOwner' },
-  { key: 'admin', label: 'Device Admin Active', description: 'Device Admin is enabled for lock/wipe/password policies.', grantKey: 'admin' },
-  { key: 'accessibility', label: 'Accessibility Service On', description: 'Remote control (tap/swipe/type/mirror gestures) requires the Accessibility service.', grantKey: 'accessibility' },
+  { key: 'deviceOwner', label: 'Device Owner Enrolled', description: 'Managed as Device Owner — full policy control, protected from uninstall.', grantKey: 'deviceOwner' },
+  { key: 'admin', label: 'Device Admin Active', description: 'Enabled for lock, wipe, and password policies.', grantKey: 'admin' },
+  { key: 'accessibility', label: 'Accessibility Service On', description: 'Required for remote tap, swipe, typing, and mirror gestures.', grantKey: 'accessibility' },
   { key: 'storage', label: 'File Access Granted', description: 'All-files access for the file explorer and uploads.', grantKey: 'storage' },
-  { key: 'location', label: 'Location Permission', description: 'Location permission granted so fixes can be collected.', grantKey: 'location' },
+  { key: 'location', label: 'Location Permission', description: 'Granted so location fixes can be collected.', grantKey: 'location' },
 ];
 
 const PRESETS: {
@@ -27,14 +27,14 @@ const PRESETS: {
 }[] = [
   {
     name: 'Standard Managed',
-    description: 'Baseline lock-screen rules: minimum 6-digit PIN/password, PIN-only.',
+    description: 'Lock-screen baseline: minimum 6-digit PIN, PIN-only.',
     steps: [
       { cmd: 'password_rules', args: { minLength: 6, pinOnly: true }, label: 'password rules (min 6, PIN-only)' },
     ],
   },
   {
     name: 'Lockdown',
-    description: 'Standard rules + Device Owner restrictions + block app installs/uninstalls. Reversible from the device Security tab.',
+    description: 'Standard rules plus Device Owner restrictions and install/uninstall blocks. Reversible per device.',
     steps: [
       { cmd: 'password_rules', args: { minLength: 6, pinOnly: true }, label: 'password rules (min 6, PIN-only)' },
       { cmd: 'dpc_apply_restrictions', args: {}, label: 'apply restrictions' },
@@ -71,18 +71,18 @@ function PresetApplier({ preset }: { preset: (typeof PRESETS)[number] }) {
   return (
     <div className="card">
       <h3>{preset.name}</h3>
-      <p className="small dim">{preset.description}</p>
-      <p className="small dim">Steps: {preset.steps.map((s) => s.label).join(' → ')}</p>
-      <div className="field">
-        <label htmlFor={`preset-device-${preset.name}`}>Target Device</label>
+      <p className="small dim hint">{preset.description}</p>
+      <p className="small dim hint">Applies: {preset.steps.map((s) => s.label).join(' → ')}</p>
+      <div className="field" style={{ marginTop: 12 }}>
+        <label htmlFor={`preset-device-${preset.name}`}>Apply to</label>
         <select id={`preset-device-${preset.name}`} value={deviceId} onChange={(e) => setDeviceId(e.target.value)}>
-          <option value="">First online device…</option>
+          <option value="">First online device</option>
           {devices.map((d) => (
             <option key={d.id} value={d.id}>{deviceName(d)}{d.isOnline ? ' · online' : ' · offline'}</option>
           ))}
         </select>
       </div>
-      <button className="primary" disabled={busy} onClick={apply}>{busy ? 'Applying…' : 'Apply Preset'}</button>
+      <button className="primary" disabled={busy} onClick={apply}>{busy ? 'Applying…' : 'Apply preset'}</button>
     </div>
   );
 }
@@ -101,23 +101,23 @@ export default function PoliciesPage() {
   return (
     <div>
       <h1 className="page-title">Policies &amp; Compliance</h1>
-      <p className="page-sub">Central security posture for your fleet: compliance rules computed from reported device grants, plus reusable policy presets you assign per device.</p>
+      <p className="page-sub">Fleet security posture at a glance — live compliance from device-reported grants, plus one-click policy presets.</p>
 
-      <div className="cards" style={{ marginBottom: 14 }}>
+      <div className="cards" style={{ marginBottom: 14, alignItems: 'start' }}>
         {ruleStats.map(({ rule, passing, failing, unknown }) => (
           <div className="card" key={rule.key}>
             <h3>{rule.label}</h3>
-            <p className="small dim">{rule.description}</p>
-            <div className="stat-grid" style={{ marginTop: 10 }}>
-              <div className="stat"><span className="stat-value online">{passing.length}</span><span className="stat-label">Compliant</span></div>
-              <div className="stat"><span className="stat-value">{failing.length}</span><span className="stat-label">Non-Compliant</span></div>
-              <div className="stat"><span className="stat-value">{unknown.length}</span><span className="stat-label">Unknown</span></div>
+            <p className="small dim hint">{rule.description}</p>
+            <div className="stat-grid compact" style={{ marginTop: 10 }}>
+              <div className="stat"><span className={`stat-value ${passing.length ? 'online' : 'dim'}`}>{passing.length}</span><span className="stat-label">Compliant</span></div>
+              <div className="stat"><span className={`stat-value ${failing.length ? 'bad' : 'dim'}`}>{failing.length}</span><span className="stat-label">Non-compliant</span></div>
+              <div className="stat"><span className={`stat-value ${unknown.length ? 'warn' : 'dim'}`}>{unknown.length}</span><span className="stat-label">Unknown</span></div>
             </div>
             {failing.length ? (
-              <p className="small" style={{ marginTop: 10 }}>
-                Failing:{' '}
-                {failing.map((d) => (
-                  <span key={d.id}><Link href={`/console/devices/${d.id}/security`}>{deviceName(d)}</Link>{' '}</span>
+              <p className="small dim hint" style={{ marginTop: 8 }}>
+                Non-compliant:{' '}
+                {failing.map((d, i) => (
+                  <span key={d.id}>{i > 0 ? ' · ' : ''}<Link href={`/console/devices/${d.id}/security`}>{deviceName(d)}</Link></span>
                 ))}
               </p>
             ) : null}
@@ -125,11 +125,10 @@ export default function PoliciesPage() {
         ))}
       </div>
 
-      <h2 style={{ fontSize: 17, margin: '22px 0 6px' }}>Policy Presets</h2>
-      <p className="small dim" style={{ marginBottom: 12 }}>
-        Presets in this release are console-side bundles of existing device commands, applied per device.
-        Server-persisted profile objects and group assignment are a Phase 2 backend item; per-device
-        controls remain available under each device&apos;s Security &amp; Policies tab.
+      <h2 style={{ fontSize: 17, margin: '22px 0 6px' }}>Policy presets</h2>
+      <p className="small dim hint" style={{ marginBottom: 12 }}>
+        One-click bundles of existing device commands, applied to a single phone.
+        Fine-grained controls live on each device&apos;s Security &amp; Policies tab.
       </p>
       <div className="cards">
         {PRESETS.map((p) => <PresetApplier key={p.name} preset={p} />)}
