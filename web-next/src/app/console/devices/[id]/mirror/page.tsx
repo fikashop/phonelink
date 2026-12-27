@@ -285,6 +285,31 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     }
   }, [ensureAudioCtx, scheduleAudioBuffer]);
 
+  // WebCodecs descriptions must be the bare 19-byte OpusHead. Some OMX
+  // encoders send a longer csd-0 blob with the OpusHead embedded; extract
+  // it, or synthesize a canonical head from the stream format.
+  const sanitizeOpusHead = (raw: Uint8Array, sampleRate: number, channels: number): Uint8Array => {
+    const magic = new TextEncoder().encode('OpusHead');
+    let idx = -1;
+    if (raw.length >= magic.length) {
+      outer: for (let i = 0; i <= raw.length - magic.length; i += 1) {
+        for (let j = 0; j < magic.length; j += 1) {
+          if (raw[i + j] !== magic[j]) continue outer;
+        }
+        idx = i;
+        break;
+      }
+    }
+    if (idx >= 0 && raw.length - idx >= 19) return raw.slice(idx, idx + 19);
+    if (raw.length === 19) return raw;
+    const head = new Uint8Array(19);
+    head.set(magic, 0);
+    head[8] = 1;
+    head[9] = channels;
+    new DataView(head.buffer).setUint32(12, sampleRate, true);
+    return head;
+  };
+
   const ensureAudioDecoder = useCallback((meta: { sampleRate?: number; channels?: number; opusHead?: unknown }) => {
     if (typeof AudioDecoder === 'undefined') return null;
     const sampleRate = Number(meta.sampleRate) || 48000;
@@ -330,7 +355,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     });
     try {
       const config: AudioDecoderConfig = { codec: 'opus', sampleRate, numberOfChannels: channels };
-      if (headB64) config.description = b64ToBytes(headB64);
+      if (headB64) config.description = sanitizeOpusHead(b64ToBytes(headB64), sampleRate, channels);
       dec.configure(config);
     } catch {
       try { dec.close(); } catch { /* ignore */ }

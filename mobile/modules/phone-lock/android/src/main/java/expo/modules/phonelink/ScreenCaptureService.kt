@@ -434,6 +434,37 @@ class ScreenCaptureService : Service() {
     }
   }
 
+  // Some OMX Opus encoders (Samsung) return csd-0 as a multi-section blob
+  // ("AOpusHEADR"... "OpusDLY"... "OpusPRL"...) with the standard 19-byte
+  // OpusHead embedded. WebCodecs descriptions and stock Android decoders
+  // require the bare 19-byte OpusHead, so extract/synthesize it here.
+  private fun normalizeOpusHead(csd: ByteArray): ByteArray {
+    val magic = "OpusHead".toByteArray(Charsets.US_ASCII)
+    var idx = -1
+    if (csd.size >= magic.size) {
+      var i = 0
+      while (i <= csd.size - magic.size && idx < 0) {
+        var match = true
+        for (j in magic.indices) {
+          if (csd[i + j] != magic[j]) { match = false; break }
+        }
+        if (match) idx = i
+        i += 1
+      }
+    }
+    if (idx >= 0 && csd.size - idx >= 19) return csd.copyOfRange(idx, idx + 19)
+    if (csd.size == 19) return csd
+    val head = ByteArray(19)
+    System.arraycopy(magic, 0, head, 0, magic.size)
+    head[8] = 1
+    head[9] = AUDIO_CHANNELS.toByte()
+    head[12] = (AUDIO_SAMPLE_RATE and 0xFF).toByte()
+    head[13] = ((AUDIO_SAMPLE_RATE shr 8) and 0xFF).toByte()
+    head[14] = ((AUDIO_SAMPLE_RATE shr 16) and 0xFF).toByte()
+    head[15] = ((AUDIO_SAMPLE_RATE shr 24) and 0xFF).toByte()
+    return head
+  }
+
   private fun initOpusEncoder() {
     try {
       val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
@@ -447,7 +478,7 @@ class ScreenCaptureService : Service() {
         val csd = encoder.outputFormat.getByteBuffer("csd-0")
         if (csd != null) {
           csd.rewind()
-          opusHead = ByteArray(csd.remaining()).also { csd.get(it) }
+          opusHead = normalizeOpusHead(ByteArray(csd.remaining()).also { csd.get(it) })
         }
       } catch (_: Exception) {
         // OpusHead may only arrive via the first output buffer's format.
@@ -481,7 +512,7 @@ class ScreenCaptureService : Service() {
             val csd = enc.outputFormat.getByteBuffer("csd-0")
             if (csd != null) {
               csd.rewind()
-              opusHead = ByteArray(csd.remaining()).also { csd.get(it) }
+              opusHead = normalizeOpusHead(ByteArray(csd.remaining()).also { csd.get(it) })
             }
           } catch (_: Exception) { /* ignore */ }
           continue
