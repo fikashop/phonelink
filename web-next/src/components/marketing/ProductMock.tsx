@@ -12,7 +12,7 @@ const SHOTS: Record<MockVariant, { src: string; alt: string }> = {
   },
   enrollment: {
     src: '/marketing/enrollment.webp',
-    alt: 'PhoneLink Enrollment page for linking Android devices by invite or pairing claim',
+    alt: 'PhoneLink Enrollment page with Link by QR, Link by token, and QR code provisioning options for linking Android devices',
   },
   command: {
     src: '/marketing/activity.webp',
@@ -20,11 +20,11 @@ const SHOTS: Record<MockVariant, { src: string; alt: string }> = {
   },
   screen: {
     src: '/marketing/mirror.webp',
-    alt: 'PhoneLink Screen Mirror showing a live encrypted phone screen in the console',
+    alt: 'PhoneLink Screen Mirror workspace with session, stream settings, navigation, and audio controls beside the live screen stage',
   },
   policies: {
     src: '/marketing/security.webp',
-    alt: 'PhoneLink device Security and Policies tab showing permissions reported by the device',
+    alt: 'PhoneLink device Security and Policies tab showing reported posture grants and grouped screen lock and Device Owner controls',
   },
   apps: {
     src: '/marketing/apps.webp',
@@ -40,7 +40,7 @@ const SHOTS: Record<MockVariant, { src: string; alt: string }> = {
   },
   audit: {
     src: '/marketing/audit.webp',
-    alt: 'PhoneLink Reports page showing per-device activity records',
+    alt: 'PhoneLink Reports page showing fleet and per-device report downloads',
   },
 };
 
