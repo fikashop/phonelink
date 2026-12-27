@@ -442,8 +442,11 @@ class ScreenCaptureService : Service() {
 
   private fun baseBitrate(): Int {
     val px = maxOf(1, captureWidth) * maxOf(1, captureHeight)
-    return (px.toDouble() * targetFps.coerceAtLeast(1) * 0.18).toInt().coerceIn(400_000, 3_000_000)
+    // scrcpy-style headroom: the old 3 Mbps cap starved 720p+ streams.
+    return (px.toDouble() * targetFps.coerceAtLeast(1) * 0.18).toInt().coerceIn(400_000, 8_000_000)
   }
+
+  private var lastBitrateFactor = -1.0
 
   private fun updateEncoderBitrate() {
     val enc = encoder ?: return
@@ -453,14 +456,22 @@ class ScreenCaptureService : Service() {
       62 -> 0.85
       else -> 1.0
     }
+    // MediaCodec.setParameters can stall the encoder pipeline (~100ms on
+    // some SoCs). The adaptive tier flaps around the 128KB queue threshold
+    // during motion, which previously called it on nearly every frame and
+    // capped output at ~7fps regardless of target. Only re-apply when the
+    // tier actually changes, with a wider hysteresis band.
+    if (factor == lastBitrateFactor) return
+    lastBitrateFactor = factor
     val target = (baseBitrate() * factor).toInt().coerceAtLeast(200_000)
-    if (currentBitrate > 0 && kotlin.math.abs(target - currentBitrate) < currentBitrate * 0.15) return
+    if (currentBitrate > 0 && kotlin.math.abs(target - currentBitrate) < currentBitrate * 0.25) return
     try {
       val params = android.os.Bundle()
       params.putInt(MediaFormat.KEY_BIT_RATE, target)
       enc.setParameters(params)
       currentBitrate = target
     } catch (_: Exception) {
+      lastBitrateFactor = -1.0
       // Some encoders reject runtime bitrate changes; initial bitrate stands.
     }
   }
@@ -549,21 +560,54 @@ class ScreenCaptureService : Service() {
 
   private fun startEncoder(width: Int, height: Int) {
     val bitrate = baseBitrate()
-    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-      setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-      setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
-      setInteger(MediaFormat.KEY_FRAME_RATE, targetFps.coerceAtLeast(1))
-      setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-      setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
-      setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
-      setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+    val fps = targetFps.coerceAtLeast(1)
+    // Repeat the previous frame when the surface is static (scrcpy parity):
+    // without this the encoder only emits on pixel changes, so achieved
+    // fps collapses to the content-change rate regardless of target fps.
+    // Interval follows the target fps exactly (repeats are near-free for
+    // the encoder: mostly skipped macroblocks), so 30fps targets actually
+    // emit 30fps and 2fps targets stay cheap.
+    val repeatAfterUs = maxOf(5_000L, 1_000_000L / fps)
+
+    fun buildFormat(profile: Int, level: Int): MediaFormat =
+      MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+        setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+        setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+        setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+        setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+        setInteger(MediaFormat.KEY_PROFILE, profile)
+        setInteger(MediaFormat.KEY_LEVEL, level)
+        setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, repeatAfterUs)
+      }
+
+    // Prefer High profile (needed for 1080p30-class streams); fall back to
+    // the previous Baseline L3.1 config on encoders that reject it. Any
+    // failure here propagates to createVirtualDisplay's JPEG fallback.
+    val attempts = listOf(
+      MediaCodecInfo.CodecProfileLevel.AVCProfileHigh to MediaCodecInfo.CodecProfileLevel.AVCLevel41,
+      MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline to MediaCodecInfo.CodecProfileLevel.AVCLevel31,
+    )
+    var lastError: Exception? = null
+    var codec: MediaCodec? = null
+    for ((profile, level) in attempts) {
+      var candidate: MediaCodec? = null
+      try {
+        candidate = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        candidate.configure(buildFormat(profile, level), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        codec = candidate
+        break
+      } catch (e: Exception) {
+        lastError = e
+        try { candidate?.release() } catch (_: Exception) { /* ignore */ }
+      }
     }
-    val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-    encoderSurface = codec.createInputSurface()
-    codec.start()
-    encoder = codec
+    val started = codec ?: throw (lastError ?: IllegalStateException("no H.264 encoder available"))
+    encoderSurface = started.createInputSurface()
+    started.start()
+    encoder = started
     currentBitrate = bitrate
+    lastBitrateFactor = 1.0
     encoderThread = HandlerThread("PhoneLinkH264").also { it.start() }
     encoderHandler = Handler(encoderThread!!.looper)
     val loop = object : Runnable {
