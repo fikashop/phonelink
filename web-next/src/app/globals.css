@@ -481,9 +481,19 @@ tr.clickable { cursor: pointer; }
   .group-item { width: auto; flex: none; white-space: nowrap; border: 1px solid var(--border); }
   .group-item.active { border-color: var(--accent); }
 
-  /* Tables scroll horizontally instead of crushing */
-  .table-wrap { -webkit-overflow-scrolling: touch; }
-  .table-wrap table { min-width: 560px; }
+  /* Tables hold their row data and scroll horizontally instead of
+     crushing: rows keep a minimum width, momentum scrolling on touch,
+     and the first column stays pinned while the rest scrolls. */
+  .table-wrap { -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+  .table-wrap table { min-width: 640px; }
+  .table-wrap th:first-child,
+  .table-wrap td:first-child {
+    position: sticky; left: 0; z-index: 1;
+    background: var(--bg-card);
+    box-shadow: 1px 0 0 var(--border);
+  }
+  .table-wrap thead th:first-child { background: var(--bg-input); z-index: 2; }
+  .table-wrap tbody tr:hover td:first-child { background: var(--bg-hover); }
   th, td { padding: 8px 10px; }
 
   /* Prevent iOS focus zoom; friendlier touch targets */

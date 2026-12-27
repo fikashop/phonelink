@@ -477,6 +477,7 @@ export default function DeploymentsPage() {
         ) : !deployments.length ? (
           <p className="small dim">No deployments yet. Create one from the library or the button above.</p>
         ) : (
+          <div className="table-wrap">
           <table>
             <thead>
               <tr><th>Application</th><th>Action</th><th>Status</th><th>Progress</th><th>Created</th><th /></tr>
@@ -532,6 +533,7 @@ export default function DeploymentsPage() {
                             {depBusy === 'cancel' ? 'Cancelling…' : 'Cancel pending'}
                           </button>
                         </div>
+                        <div className="table-wrap">
                         <table>
                           <thead>
                             <tr><th>Device</th><th>Status</th><th>Progress</th><th>Detail</th><th>Attempts</th></tr>
@@ -561,6 +563,7 @@ export default function DeploymentsPage() {
                             })}
                           </tbody>
                         </table>
+                        </div>
                       </td>
                     </tr>
                   ) : null}
@@ -568,6 +571,7 @@ export default function DeploymentsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 
@@ -599,6 +603,7 @@ export default function DeploymentsPage() {
             <p className="small dim">
               {invApps.length} applications · reported {invReportedAt ? fmtDate(invReportedAt) : '--'}
             </p>
+            <div className="table-wrap">
             <table>
               <thead><tr><th>Application</th><th>Package</th><th>Version</th><th>Type</th><th>Updated</th><th /></tr></thead>
               <tbody>
@@ -644,6 +649,7 @@ export default function DeploymentsPage() {
                 })}
               </tbody>
             </table>
+            </div>
           </>
         )}
       </div>

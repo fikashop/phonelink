@@ -138,6 +138,7 @@ export default function AppsPage() {
             <Link href="/console/apk-hangar">APK Hangar</Link> to add the first APK.
           </p>
         ) : (
+          <div className="table-wrap">
           <table>
             <thead>
               <tr><th>Application</th>{isTopAdmin ? <th>Owner</th> : null}<th>Latest version</th><th>Versions</th><th>Size</th><th>Updated</th><th /></tr>
@@ -185,6 +186,7 @@ export default function AppsPage() {
                         ) : expanded[app.id].error ? (
                           <span className="small" style={{ color: 'var(--err)' }}>{expanded[app.id].error}</span>
                         ) : (
+                          <div className="table-wrap">
                           <table>
                             <thead>
                               <tr><th>Version</th><th>Min SDK</th><th>Size</th><th>SHA-256</th><th>Signer</th><th>Uploaded</th><th /></tr>
@@ -212,6 +214,7 @@ export default function AppsPage() {
                               ))}
                             </tbody>
                           </table>
+                          </div>
                         )}
                         {expanded[app.id].versions.filter((v) => v.releaseNotes).map((v) => (
                           <p className="small dim" key={v.id} style={{ marginTop: 8 }}>
@@ -225,6 +228,7 @@ export default function AppsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 
@@ -248,6 +252,7 @@ export default function AppsPage() {
         <div className="card">
           <h3>Fleet Client Versions</h3>
           {devices.length ? (
+            <div className="table-wrap">
             <table>
               <thead><tr><th>Device</th><th>Client Version</th><th>Status</th></tr></thead>
               <tbody>
@@ -260,6 +265,7 @@ export default function AppsPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           ) : (
             <p className="small dim">No devices yet.</p>
           )}

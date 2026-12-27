@@ -68,6 +68,7 @@ export default function DashboardPage() {
         <div className="card">
           <h3>Platform / Model Split</h3>
           {stats.byModel.size ? (
+            <div className="table-wrap">
             <table>
               <thead><tr><th>Model</th><th>Devices</th></tr></thead>
               <tbody>
@@ -76,6 +77,7 @@ export default function DashboardPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           ) : <p className="small dim">No devices linked yet.</p>}
         </div>
 
