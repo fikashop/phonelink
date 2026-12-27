@@ -103,26 +103,48 @@ export default function PoliciesPage() {
       <h1 className="page-title">Policies &amp; Compliance</h1>
       <p className="page-sub">Fleet security posture at a glance — live compliance from device-reported grants, plus one-click policy presets.</p>
 
-      <div className="cards" style={{ marginBottom: 14, alignItems: 'start' }}>
-        {ruleStats.map(({ rule, passing, failing, unknown }) => (
-          <div className="card" key={rule.key}>
-            <h3>{rule.label}</h3>
-            <p className="small dim hint">{rule.description}</p>
-            <div className="stat-grid compact" style={{ marginTop: 10 }}>
-              <div className="stat"><span className={`stat-value ${passing.length ? 'online' : 'dim'}`}>{passing.length}</span><span className="stat-label">Compliant</span></div>
-              <div className="stat"><span className={`stat-value ${failing.length ? 'bad' : 'dim'}`}>{failing.length}</span><span className="stat-label">Non-compliant</span></div>
-              <div className="stat"><span className={`stat-value ${unknown.length ? 'warn' : 'dim'}`}>{unknown.length}</span><span className="stat-label">Unknown</span></div>
-            </div>
-            {failing.length ? (
-              <p className="small dim hint" style={{ marginTop: 8 }}>
-                Non-compliant:{' '}
-                {failing.map((d, i) => (
-                  <span key={d.id}>{i > 0 ? ' · ' : ''}<Link href={`/console/devices/${d.id}/security`}>{deviceName(d)}</Link></span>
-                ))}
-              </p>
-            ) : null}
-          </div>
-        ))}
+      <div className="table-wrap" style={{ marginBottom: 14 }}>
+        <table>
+          <thead>
+            <tr>
+              <th>Control</th>
+              <th style={{ textAlign: 'right' }}>Compliant</th>
+              <th style={{ textAlign: 'right' }}>Non-compliant</th>
+              <th style={{ textAlign: 'right' }}>Unknown</th>
+              <th>Review</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ruleStats.map(({ rule, passing, failing, unknown }) => (
+              <tr key={rule.key}>
+                <td>
+                  <strong>{rule.label}</strong>
+                  <div className="small dim">{rule.description}</div>
+                </td>
+                <td style={{ textAlign: 'right' }}>
+                  <span style={{ color: passing.length ? 'var(--ok)' : 'var(--dim)', fontWeight: 700 }}>{passing.length}</span>
+                </td>
+                <td style={{ textAlign: 'right' }}>
+                  <span style={{ color: failing.length ? 'var(--err)' : 'var(--dim)', fontWeight: 700 }}>{failing.length}</span>
+                </td>
+                <td style={{ textAlign: 'right' }}>
+                  <span style={{ color: unknown.length ? 'var(--warn)' : 'var(--dim)', fontWeight: 700 }}>{unknown.length}</span>
+                </td>
+                <td>
+                  {failing.length ? (
+                    <span className="small">
+                      {failing.map((d, i) => (
+                        <span key={d.id}>{i > 0 ? ' · ' : ''}<Link href={`/console/devices/${d.id}/security`}>{deviceName(d)}</Link></span>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="dim">—</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
 
       <h2 style={{ fontSize: 17, margin: '22px 0 6px' }}>Policy presets</h2>
