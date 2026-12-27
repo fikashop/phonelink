@@ -597,53 +597,30 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
 
         <section className="mirror-group">
           <h3>Stream settings</h3>
-          <div className="mirror-field">
-            <span className="mirror-field-label" id="screen-resolution-label">Size</span>
-            <div className="mirror-seg" role="group" aria-labelledby="screen-resolution-label">
-              {[{ v: 480, t: '480p' }, { v: 720, t: '720p' }, { v: 1080, t: '1080p' }].map((o) => (
-                <button
-                  key={o.v}
-                  type="button"
-                  aria-pressed={resolution === o.v}
-                  className={resolution === o.v ? 'active' : undefined}
-                  onClick={() => setResolution(o.v)}
-                >
-                  {o.t}
-                </button>
-              ))}
-            </div>
+          <div className="mirror-block-field">
+            <label className="mirror-field-label" htmlFor="screen-resolution">Size</label>
+            <select id="screen-resolution" value={resolution} onChange={(e) => setResolution(Number(e.target.value))}>
+              <option value={480}>480p</option>
+              <option value={720}>720p</option>
+              <option value={1080}>1080p</option>
+            </select>
           </div>
-          <div className="mirror-field">
-            <span className="mirror-field-label" id="screen-fps-label">FPS</span>
-            <div className="mirror-seg" role="group" aria-labelledby="screen-fps-label">
-              {[2, 5, 8, 15].map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  aria-pressed={fps === v}
-                  className={fps === v ? 'active' : undefined}
-                  onClick={() => setFps(v)}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
+          <div className="mirror-block-field">
+            <label className="mirror-field-label" htmlFor="screen-fps">FPS</label>
+            <select id="screen-fps" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
+              <option value={2}>2</option>
+              <option value={5}>5</option>
+              <option value={8}>8</option>
+              <option value={15}>15</option>
+            </select>
           </div>
-          <div className="mirror-field">
-            <span className="mirror-field-label" id="screen-quality-label">Quality</span>
-            <div className="mirror-seg" role="group" aria-labelledby="screen-quality-label">
-              {[{ v: 45, t: 'Low' }, { v: 70, t: 'Medium' }, { v: 90, t: 'High' }].map((o) => (
-                <button
-                  key={o.v}
-                  type="button"
-                  aria-pressed={quality === o.v}
-                  className={quality === o.v ? 'active' : undefined}
-                  onClick={() => setQuality(o.v)}
-                >
-                  {o.t}
-                </button>
-              ))}
-            </div>
+          <div className="mirror-block-field">
+            <label className="mirror-field-label" htmlFor="screen-quality">Quality</label>
+            <select id="screen-quality" value={quality} onChange={(e) => setQuality(Number(e.target.value))}>
+              <option value={45}>Low</option>
+              <option value={70}>Medium</option>
+              <option value={90}>High</option>
+            </select>
           </div>
           <div className="mirror-field">
             <span className="mirror-field-label">Audio</span>
