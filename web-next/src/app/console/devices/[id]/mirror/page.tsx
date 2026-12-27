@@ -105,6 +105,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const [hasFrame, setHasFrame] = useState(false);
   const [text, setText] = useState('');
   const [volume, setVolume] = useState(0.8);
+  const [muted, setMuted] = useState(false);
   const [e2eState, setE2eState] = useState<'off' | 'negotiating' | 'encrypted' | 'unsupported'>('off');
 
   const imgRef = useRef<HTMLImageElement>(null);
@@ -577,7 +578,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       <aside className="mirror-panel" aria-label="Remote controls">
         <section className="mirror-group">
           <h3>Session</h3>
-          <div className="screen-controls" style={{ marginTop: 0 }}>
+          <div className="mirror-startstop">
             <button className="primary" onClick={startMirror}>Start Mirror</button>
             <button className="ghost" onClick={stopMirror}>Stop</button>
           </div>
@@ -597,41 +598,73 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         <section className="mirror-group">
           <h3>Stream settings</h3>
           <div className="mirror-field">
-            <label className="small dim" htmlFor="screen-resolution">Size</label>
-            <select id="screen-resolution" className="inline" value={resolution} onChange={(e) => setResolution(Number(e.target.value))}>
-              <option value={480}>480p</option>
-              <option value={720}>720p</option>
-              <option value={1080}>1080p</option>
-            </select>
+            <span className="mirror-field-label" id="screen-resolution-label">Size</span>
+            <div className="mirror-seg" role="group" aria-labelledby="screen-resolution-label">
+              {[{ v: 480, t: '480p' }, { v: 720, t: '720p' }, { v: 1080, t: '1080p' }].map((o) => (
+                <button
+                  key={o.v}
+                  type="button"
+                  aria-pressed={resolution === o.v}
+                  className={resolution === o.v ? 'active' : undefined}
+                  onClick={() => setResolution(o.v)}
+                >
+                  {o.t}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="mirror-field">
-            <label className="small dim" htmlFor="screen-fps">FPS</label>
-            <select id="screen-fps" className="inline" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
-              <option value={2}>2</option>
-              <option value={5}>5</option>
-              <option value={8}>8</option>
-              <option value={15}>15</option>
-            </select>
+            <span className="mirror-field-label" id="screen-fps-label">FPS</span>
+            <div className="mirror-seg" role="group" aria-labelledby="screen-fps-label">
+              {[2, 5, 8, 15].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={fps === v}
+                  className={fps === v ? 'active' : undefined}
+                  onClick={() => setFps(v)}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="mirror-field">
-            <label className="small dim" htmlFor="screen-quality">Quality</label>
-            <select id="screen-quality" className="inline" value={quality} onChange={(e) => setQuality(Number(e.target.value))}>
-              <option value={45}>low</option>
-              <option value={70}>medium</option>
-              <option value={90}>high</option>
-            </select>
+            <span className="mirror-field-label" id="screen-quality-label">Quality</span>
+            <div className="mirror-seg" role="group" aria-labelledby="screen-quality-label">
+              {[{ v: 45, t: 'Low' }, { v: 70, t: 'Medium' }, { v: 90, t: 'High' }].map((o) => (
+                <button
+                  key={o.v}
+                  type="button"
+                  aria-pressed={quality === o.v}
+                  className={quality === o.v ? 'active' : undefined}
+                  onClick={() => setQuality(o.v)}
+                >
+                  {o.t}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="mirror-field">
-            <label className="small dim checkbox-label">
-              <input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} /> Audio
-            </label>
-            <button className="ghost" onClick={applyOptions}>Apply</button>
+            <span className="mirror-field-label">Audio</span>
+            <button
+              type="button"
+              className={`mirror-switch${audio ? ' on' : ''}`}
+              role="switch"
+              aria-checked={audio}
+              aria-label="Capture audio"
+              onClick={() => setAudio(!audio)}
+            >
+              <span className="mirror-switch-knob" />
+            </button>
+            <span className="small dim">{audio ? 'On' : 'Off'}</span>
           </div>
+          <button className="ghost mirror-apply" onClick={applyOptions}>Apply settings</button>
         </section>
 
         <section className="mirror-group">
           <h3>Navigation</h3>
-          <div className="screen-controls" style={{ marginTop: 0 }}>
+          <div className="mirror-navgrid">
             <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'back' }, { silent: true })}>Back</button>
             <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'home' }, { silent: true })}>Home</button>
             <button className="ghost" onClick={() => void runCommand(id, 'key', { key: 'recents' }, { silent: true })}>Recents</button>
@@ -641,13 +674,20 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
 
         <section className="mirror-group">
           <h3>Audio</h3>
-          <div className="screen-controls" style={{ marginTop: 0 }}>
-            <label className="small dim checkbox-label">
-              <input
-                type="checkbox"
-                onChange={(e) => void runCommand(id, 'audio_mute', { mute: e.target.checked }, { silent: true })}
-              /> Mute
-            </label>
+          <div className="mirror-audiorow">
+            <button
+              type="button"
+              className={`ghost mirror-mute${muted ? ' is-muted' : ''}`}
+              aria-pressed={muted}
+              title="Toggle mute"
+              onClick={() => {
+                const next = !muted;
+                setMuted(next);
+                void runCommand(id, 'audio_mute', { mute: next }, { silent: true });
+              }}
+            >
+              Mute
+            </button>
             <button className="ghost" title="Volume down" onClick={() => void runCommand(id, 'audio_volume_step', { step: -1 }, { silent: true })}>🔉</button>
             <input
               type="range" min={0} max={1} step={0.05} value={volume} aria-label="Audio volume"
@@ -696,7 +736,11 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           <img ref={imgRef} className="mirror-img hidden" alt="live phone screen" draggable={false} />
           {!hasFrame ? (
             <div className="mirror-empty">
-              {streaming ? 'Connecting — waiting for the first frame…' : 'No live screen — press Start Mirror'}
+              <span className={`mirror-empty-dot${streaming ? ' is-live' : ''}`} aria-hidden="true" />
+              <strong>{streaming ? 'Connecting…' : 'No live screen — press Start Mirror'}</strong>
+              <span className="mirror-empty-sub">
+                {streaming ? 'Waiting for the first frame' : 'The live screen will appear here'}
+              </span>
             </div>
           ) : null}
         </div>
