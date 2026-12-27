@@ -286,7 +286,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         } else {
           t = Math.max(t, now + 0.01); // keep sequence, never schedule in the past
         }
-      } else if (!t || t < now || t - now > 0.6) {
+      } else if (!t || t < now || t - now > 0.3) {
         // (Re)prime the jitter buffer when idle or badly behind/ahead.
         t = now + 0.08;
       }
