@@ -8,7 +8,7 @@ import type { MockVariant } from '@/lib/marketing';
 export const metadata: Metadata = {
   title: 'Android Device Management for Business',
   description:
-    'PhoneLink enrolls a phone from one QR scan — no IT team needed. Manage, secure and monitor your Android fleet from one simple console, with a documented API for integrations.',
+    'Take control of your entire Android fleet. PhoneLink lets you manage, secure and monitor business devices from one console, with a documented API for integrations.',
 };
 
 const SHOWCASE: Array<{
@@ -99,15 +99,11 @@ export default function HomePage() {
       <section className="mkt-hero">
         <div className="mkt-wrap mkt-hero-grid">
           <div className="mkt-hero-copy">
-            <h1>Your entire phone fleet. <span className="mkt-hero-accent">No IT team required.</span></h1>
-            <p className="mkt-lede">
-              PhoneLink enrolls a phone from one QR scan — then you manage, secure and monitor
-              it from your browser. No servers to babysit, no specialists to hire, no training
-              to sit through.
-            </p>
+            <h1>Take control of your entire Android fleet.</h1>
+            <p className="mkt-lede">One platform to manage, secure and monitor your business devices.</p>
             <p className="mkt-hero-sub">
-              If you can scan a QR code, you can run PhoneLink. Policies, apps, location and
-              remote help all happen from one friendly console.
+              Simplify device operations, enforce consistent management through accounts and
+              policies, and give your IT team visibility into every managed device.
             </p>
             <div className="mkt-actions">
               <Link className="mkt-btn mkt-btn--primary" href="/request-demo">
@@ -117,11 +113,6 @@ export default function HomePage() {
                 Explore the Platform
               </Link>
             </div>
-            <ol className="mkt-hero-steps" aria-label="How it works">
-              <li>Scan the QR code</li>
-              <li>The phone enrolls itself</li>
-              <li>You manage it in the browser</li>
-            </ol>
           </div>
           <ProductMock variant="monitoring" priority />
         </div>
