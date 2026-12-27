@@ -597,7 +597,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
 
         <section className="mirror-group">
           <h3>Stream settings</h3>
-          <div className="mirror-block-field">
+          <div className="mirror-field">
             <label className="mirror-field-label" htmlFor="screen-resolution">Size</label>
             <select id="screen-resolution" value={resolution} onChange={(e) => setResolution(Number(e.target.value))}>
               <option value={480}>480p</option>
@@ -605,7 +605,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
               <option value={1080}>1080p</option>
             </select>
           </div>
-          <div className="mirror-block-field">
+          <div className="mirror-field">
             <label className="mirror-field-label" htmlFor="screen-fps">FPS</label>
             <select id="screen-fps" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
               <option value={2}>2</option>
@@ -614,7 +614,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
               <option value={15}>15</option>
             </select>
           </div>
-          <div className="mirror-block-field">
+          <div className="mirror-field">
             <label className="mirror-field-label" htmlFor="screen-quality">Quality</label>
             <select id="screen-quality" value={quality} onChange={(e) => setQuality(Number(e.target.value))}>
               <option value={45}>Low</option>
