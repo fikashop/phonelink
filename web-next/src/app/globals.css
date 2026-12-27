@@ -22,7 +22,44 @@
   --status-delete-bg: #ffebeb;
   --action-violet: #6859ed;
   --sidebar-w: 238px;
+  color-scheme: dark;
 }
+
+/* Console light mode ("white mode"): AppShell sets data-theme="light" on
+   <html> for /console routes only and removes it elsewhere, so the public
+   site and docs keep their own palettes. The mirror stage stays dark in
+   both modes (its colors are hardcoded, intentionally). */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f5f8;
+  --bg-sidebar: #ffffff;
+  --bg-card: #ffffff;
+  --bg-input: #eef1f5;
+  --bg-hover: #e8eef5;
+  --border: #d5dde6;
+  --text: #16222e;
+  --dim: #5b6b7c;
+  --accent: #226bbd;
+  --accent-dim: #dbeafe;
+  --ok: #0e7c4a;
+  --warn: #a86a08;
+  --err: #cf222e;
+}
+:root[data-theme="light"] .nav-item.active,
+:root[data-theme="light"] .segmented button.active,
+:root[data-theme="light"] .group-item.active { color: #17457c; }
+:root[data-theme="light"] .badge.top { color: #8a6d00; border-color: #dcc26a; background: #fff8e1; }
+:root[data-theme="light"] .badge.ok { border-color: #a9dcc3; }
+:root[data-theme="light"] .badge.warn { border-color: #ecd3a0; }
+:root[data-theme="light"] .badge.off { border-color: #f0b8b5; }
+:root[data-theme="light"] .grant-ok { background: #e6f4ec; border-color: #a9dcc3; }
+:root[data-theme="light"] .grant-no { background: #fdecec; border-color: #f0b8b5; }
+:root[data-theme="light"] .toast { box-shadow: 0 8px 24px rgba(16, 24, 40, 0.18); }
+:root[data-theme="light"] .toast.ok { background: #e6f4ec; border-color: #a9dcc3; }
+:root[data-theme="light"] .toast.error { background: #fdecec; border-color: #f0b8b5; }
+:root[data-theme="light"] .toast.warn { background: #fff4e0; border-color: #ecd3a0; }
+:root[data-theme="light"] .log-entry.error { border-color: #f0b8b5; }
+:root[data-theme="light"] ::selection { background: #bcd8fb; }
 
 * { box-sizing: border-box; }
 
@@ -129,6 +166,7 @@ select.inline { width: auto; }
 .topbar-search { max-width: 380px; flex: 1; }
 .topbar-search input { background: var(--bg-input); }
 .fleet-status { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--dim); white-space: nowrap; }
+.theme-toggle { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); display: inline-block; flex: none; }
 .dot.online { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
 .dot.offline { background: #5b6672; }

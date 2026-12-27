@@ -14,8 +14,28 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const { ready, user, isTopAdmin, devices, connected, logout } = useConsole();
   const [query, setQuery] = useState('');
   const [navOpen, setNavOpen] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
   useEffect(() => { setNavOpen(false); }, [pathname]);
+
+  // Console theme ("white mode"): persisted preference, applied to <html>
+  // only on /console routes (including login) so public pages stay put.
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('phonelink_theme');
+      if (saved === 'light' || saved === 'dark') setTheme(saved);
+    } catch { /* ignore */ }
+  }, []);
+  useEffect(() => {
+    const root = document.documentElement;
+    if (pathname.startsWith('/console') && theme === 'light') root.dataset.theme = 'light';
+    else delete root.dataset.theme;
+  }, [pathname, theme]);
+  const toggleTheme = () => {
+    const next = theme === 'light' ? 'dark' : 'light';
+    setTheme(next);
+    try { window.localStorage.setItem('phonelink_theme', next); } catch { /* ignore */ }
+  };
 
   const isLogin = pathname === '/console/login';
   // Everything outside /console is public (marketing site, docs, developer
@@ -141,6 +161,25 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </span>
           <span className="user-email">{user.email}</span>
           {isTopAdmin ? <span className="badge top">Top Admin</span> : null}
+          <button
+            type="button"
+            className="ghost theme-toggle"
+            onClick={toggleTheme}
+            aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+            title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+          >
+            {theme === 'light' ? (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+              </svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+              </svg>
+            )}
+            <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
+          </button>
           <button
             className="ghost"
             onClick={() => { logout(); router.replace('/console/login'); }}
