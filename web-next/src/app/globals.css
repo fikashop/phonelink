@@ -573,7 +573,7 @@ tr.clickable { cursor: pointer; }
   background: var(--portal-ground);
   color: var(--portal-text);
   min-height: 100vh;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  font-family: var(--font-inter), system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   font-size: 14px;
   line-height: 1.55;
 }
@@ -748,7 +748,7 @@ tr.clickable { cursor: pointer; }
   overflow: hidden;
   color: var(--docs-text);
   background: #fff;
-  font: 13px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  font: 13px/1.55 var(--font-inter), system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 }
 .docs-app--wide { grid-template-columns: 244px minmax(430px, 1fr); }
 .docs-app--wide .docs-reading-scroll { padding-inline: clamp(28px, 4vw, 64px); }
