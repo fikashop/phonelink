@@ -88,12 +88,13 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
     navLabel: 'Device Enrollment',
     metaTitle: 'Device Enrollment',
     metaDescription:
-      'Link Android phones to your PhoneLink administrator account with console-generated invites and pairing tokens.',
+      'Enroll Android phones with a QR scan — no IT team needed. New or factory-reset phones can enroll as Device Owner over QR; phones with data can join over USB/ADB without losing anything.',
     eyebrow: 'Platform · Device Enrollment',
-    headline: 'Link a phone in minutes, from the console.',
-    lede: 'Enrollment starts in the web console: create an invite or pairing claim for the device, and it joins your fleet under your administrator account.',
+    headline: 'Enroll a phone by scanning one QR code. No IT team required.',
+    lede: 'No servers to babysit, no specialists to hire. Create a QR code in the console, scan it with the phone, and it links to your account — factory-reset phones even enroll themselves as Device Owner in the Setup Wizard.',
     intro: [
-      'From the Enrollment page, an administrator creates an admin invite for a new device or claims a pairing started from the phone. Once claimed, the device reports its model, battery, network, and granted capabilities to the relay and appears in the fleet list.',
+      'Getting started takes three steps: pick how to link, scan or enter the code, and the phone appears in your console. If you can scan a QR code, you can enroll a phone — no technical training needed. Once claimed, the device reports its model, battery, network, and granted capabilities to the relay and shows up in the fleet list.',
+      'Have important data on the phone you can’t lose? Don’t factory-reset it. Use the USB option instead: link the already-set-up phone by QR or token, or provision it over USB/ADB — everything stays intact. The factory-reset QR is only for new or empty phones.',
       'Because enrollment is tied to an administrator account, devices handed between staff can stay enrolled to the same organisational account instead of being re-registered person by person.',
     ],
     capabilities: [
@@ -113,11 +114,19 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
         title: 'Clean removal',
         text: 'Devices you no longer manage can be removed from their device page.',
       },
+      {
+        title: 'QR provisioning for factory-reset phones',
+        text: 'We offer QR provisioning: on a new or factory-reset phone, scan from the Android Setup Wizard and the phone enrolls as Device Owner with no USB or ADB — then links to your account automatically.',
+      },
+      {
+        title: 'USB option — your data stays',
+        text: 'Phones with important data never need a reset: link them as-is by QR or token, or provision over USB/ADB. Photos, apps, and accounts stay put.',
+      },
     ],
     mock: 'enrollment',
     useCaseTitle: 'Rolling out phones to a team',
     useCase:
-      'An IT administrator prepares enrollment invites for a batch of phones, hands each device to its user with the invite, and watches the fleet list fill up as devices are claimed.',
+      'A team lead with no IT background creates QR codes in the console, hands each phone to its user to scan, and watches the fleet list fill up — no cables, no configuration, no specialist needed. Phones already in use join over USB instead, with their data untouched.',
     related: [
       { href: '/platform/device-management', label: 'Device Management' },
       { href: '/platform/remote-management', label: 'Remote Management' },

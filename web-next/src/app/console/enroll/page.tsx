@@ -100,18 +100,7 @@ export default function EnrollPage() {
   return (
     <div>
       <h1 className="page-title">Enrollment &amp; Provisioning</h1>
-      <p className="page-sub">No IT team needed. Pick a method below — if you can scan a QR code, you can enroll a phone.</p>
-
-      <ol className="enroll-steps" aria-label="How enrollment works">
-        <li>Pick how to link</li>
-        <li>Scan or enter the code</li>
-        <li>The phone appears in your console</li>
-      </ol>
-      <p className="small dim hint enroll-data-note">
-        Have important data on the phone you can’t lose? Don’t factory-reset it — use the <strong>USB option</strong> instead:
-        link the already-set-up phone by QR or token, or provision it over USB/ADB, and everything stays intact.
-        Factory-reset QR is only for new or empty phones.
-      </p>
+      <p className="page-sub">Link new client phones to your administrator account.</p>
 
       <div className="method-list">
         <section className={`card method-card${method === 'qr' ? ' selected' : ''}`}>
@@ -193,7 +182,7 @@ export default function EnrollPage() {
           {method === 'provisioning' && (
             <div id="method-provisioning-body" className="method-body">
               <p className="small dim hint">Scan in the Android <strong>Setup Wizard</strong> — <strong>not</strong> inside PhoneLink. The phone installs PhoneLink, becomes Device Owner, and links automatically.</p>
-              <p className="small dim hint">Already set up — or have data you can’t lose? Skip the factory reset and use <strong>USB/ADB</strong> instead → Security &amp; Policies → <em>Provisioning Command</em>. Nothing is erased.</p>
+              <p className="small dim hint">Already set up? Use ADB instead → Security &amp; Policies → <em>Provisioning Command</em>.</p>
               <div className="field" style={{ marginTop: 12 }}>
                 <label htmlFor="prov-alias">Device alias (optional)</label>
                 <input id="prov-alias" type="text" placeholder="Optional device alias" value={provAlias} onChange={(e) => setProvAlias(e.target.value)} />
