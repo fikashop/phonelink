@@ -64,6 +64,43 @@ export default function DeviceSecurityPage({ params }: { params: Promise<{ id: s
     return data;
   };
 
+  // Accessibility actions are deliberately separate: on/off controls the
+  // PhoneLink service itself; block/allow only changes the Device Owner
+  // permitted-services lock. Older phone apps lack accessibility_on/off —
+  // `on` falls back to the legacy permit command.
+  const accessibilityAction = async (action: 'on' | 'off' | 'block' | 'allow') => {
+    try {
+      let data: any;
+      if (action === 'on') {
+        try {
+          data = await sendCommand(id, 'accessibility_on', {});
+        } catch (e: any) {
+          if (!/unknown command/.test(e?.message || '')) throw e;
+          data = await sendCommand(id, 'dpc_permit_accessibility', { enable: true });
+        }
+      } else if (action === 'off') {
+        data = await sendCommand(id, 'accessibility_off', {});
+      } else if (action === 'block') {
+        data = await sendCommand(id, 'dpc_permit_accessibility', { action: 'block', enable: true });
+      } else {
+        data = await sendCommand(id, 'dpc_permit_accessibility', { action: 'allow', enable: false });
+      }
+      let status: any = null;
+      try { status = await sendCommand(id, 'dpc_accessibility_status', {}); } catch { /* best effort */ }
+      const msg = action === 'on'
+        ? (status?.active ? 'Accessibility on — service active' : `Accessibility on requested but service not active yet${data?.reason ? ` (${data.reason})` : ''}`)
+        : action === 'off'
+          ? (status && !status.active ? 'Accessibility off' : 'Accessibility off requested — service may still be stopping')
+          : action === 'block'
+            ? 'Accessibility block on — only PhoneLink may provide accessibility services'
+            : 'Accessibility allow on — restriction cleared';
+      toast(msg, action === 'on' && status && !status.active ? 'warn' : 'ok');
+      loadDpcStatusSilent();
+    } catch (e: any) {
+      toast(`Accessibility ${action} failed: ${e?.message || e}`, 'error');
+    }
+  };
+
   const loadDpcStatusSilent = async () => {
     try {
       const data = await sendCommand(id, 'dpc_status', {});
@@ -195,11 +232,13 @@ export default function DeviceSecurityPage({ params }: { params: Promise<{ id: s
           <div className="sec-row">
             <div className="sec-label">
               <span className="sec-name">Accessibility service</span>
-              <span className="sec-desc">Block stops every accessibility service through Device Owner, including PhoneLink itself. Allow clears the restriction.</span>
+              <span className="sec-desc">On/off controls the PhoneLink service itself. Block locks permitted services to PhoneLink only; Allow clears that lock. On/off does not change the lock.</span>
             </div>
             <div className="sec-controls">
-              <button className="warn-btn" onClick={() => void dpcToggle('dpc_permit_accessibility', { enable: true }, 'Accessibility blocked')}>Block accessibility</button>
-              <button onClick={() => void dpcToggle('dpc_permit_accessibility', { enable: false }, 'Accessibility restriction cleared')}>Allow accessibility</button>
+              <button className="primary" onClick={() => void accessibilityAction('on')}>Turn on</button>
+              <button onClick={() => void accessibilityAction('off')}>Turn off</button>
+              <button className="warn-btn" onClick={() => void accessibilityAction('block')}>Block others</button>
+              <button onClick={() => void accessibilityAction('allow')}>Allow others</button>
             </div>
           </div>
           <div className="sec-row">

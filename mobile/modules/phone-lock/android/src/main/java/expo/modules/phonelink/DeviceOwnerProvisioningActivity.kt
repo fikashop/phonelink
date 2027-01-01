@@ -191,7 +191,7 @@ class DeviceOwnerProvisioningActivity : Activity() {
     dpc.markDeviceOwnerProvisioned(recoveryToken)
 
     // Permit PhoneLink's accessibility service (user must still enable in Settings)
-    val accResult = dpc.setPermittedAccessibilityServices(true)
+    val accResult = dpc.setPermittedAccessibilityServices(true, alsoForceEnable = true)
 
     // Apply device owner restrictions
     val restResult = dpc.applyDeviceOwnerRestrictions()

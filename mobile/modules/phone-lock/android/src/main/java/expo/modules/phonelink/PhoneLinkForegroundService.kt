@@ -460,6 +460,31 @@ class PhoneLinkForegroundService : Service() {
     }
   }
 
+  /**
+   * Accessibility service for remote-control commands: if it is off, try to
+   * force-enable it first (Device Owner secure setting + short bind wait).
+   * Non-Device-Owner phones cannot be enabled silently, so open Android
+   * Accessibility Settings and fail with an actionable message.
+   */
+  private fun accessibilityServiceOrForce(): PhoneLinkAccessibilityService {
+    PhoneLinkAccessibilityService.instance()?.let { return it }
+    val dpc = DeviceOperations.dpcController(this)
+    if (dpc.isDeviceOwner()) {
+      dpc.setAccessibilityEnabled(true, 3000)
+      PhoneLinkAccessibilityService.instance()?.let { return it }
+    } else {
+      try {
+        startActivity(
+          Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+      } catch (_: Exception) { /* best effort */ }
+    }
+    throw IllegalStateException(
+      "Accessibility service disabled — force-enable failed; enable PhoneLink in Android Settings > Accessibility"
+    )
+  }
+
   private fun handleMessage(ws: WebSocket, raw: String) {
     val msg = try {
       JSONObject(raw)
@@ -665,8 +690,10 @@ class PhoneLinkForegroundService : Service() {
     "fs_delete" -> DeviceOperations.fsDelete(args.optString("path", ""))
     "fs_rename" -> DeviceOperations.fsRename(args.optString("path", ""), args.optString("newName", ""))
     "accessibility_status" -> mapOf("active" to PhoneLinkAccessibilityService.isActive())
+    "accessibility_on" -> DeviceOperations.setAccessibilityEnabled(this, true)
+    "accessibility_off" -> DeviceOperations.setAccessibilityEnabled(this, false)
     "tap" -> {
-      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      val svc = accessibilityServiceOrForce()
       val x = args.optDouble("x")
       val y = args.optDouble("y")
       val norm = args.optBoolean("normalized", false)
@@ -676,7 +703,7 @@ class PhoneLinkForegroundService : Service() {
       mapOf("ok" to svc.tap(nx, ny))
     }
     "swipe" -> {
-      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      val svc = accessibilityServiceOrForce()
       val norm = args.optBoolean("normalized", false)
       val m = svc.resources.displayMetrics
       val sx = if (norm) args.optDouble("x1").toFloat() else (args.optDouble("x1") / m.widthPixels).toFloat()
@@ -686,7 +713,7 @@ class PhoneLinkForegroundService : Service() {
       mapOf("ok" to svc.swipe(sx, sy, ex, ey, args.optLong("durationMs", 300L)))
     }
     "scroll" -> {
-      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      val svc = accessibilityServiceOrForce()
       val norm = args.optBoolean("normalized", false)
       val m = svc.resources.displayMetrics
       val nx = if (norm) args.optDouble("x").toFloat() else (args.optDouble("x") / m.widthPixels).toFloat()
@@ -694,21 +721,21 @@ class PhoneLinkForegroundService : Service() {
       mapOf("ok" to svc.scroll(nx, ny, args.optInt("direction", -1)))
     }
     "key" -> {
-      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      val svc = accessibilityServiceOrForce()
       // accept both { name: "..." } (CLI) and { key: "..." } (web dashboard)
       val name = args.optString("name", "").ifEmpty { args.optString("key", "") }
       mapOf("ok" to svc.globalAction(name))
     }
     "key_code" -> {
-      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      val svc = accessibilityServiceOrForce()
       mapOf("ok" to svc.pressKeyCode(args.optInt("code", 0)))
     }
     "text" -> {
-      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      val svc = accessibilityServiceOrForce()
       mapOf("ok" to svc.typeText(args.optString("text", "")))
     }
     "search" -> {
-      val svc = PhoneLinkAccessibilityService.instance() ?: throw IllegalStateException("Accessibility service disabled")
+      val svc = accessibilityServiceOrForce()
       mapOf("ok" to svc.typeIntoSearch(args.optString("text", "")))
     }
     "screen_status" -> mapOf(
@@ -811,11 +838,24 @@ class PhoneLinkForegroundService : Service() {
       )
     }
     "dpc_provision_command" -> mapOf("command" to DeviceOperations.dpcController(this).getProvisionCommand())
-    "dpc_permit_accessibility" -> DeviceOperations.setPermittedAccessibilityServices(this, args.optBoolean("enable", true))
+    "dpc_permit_accessibility" -> when (args.optString("action", "")) {
+      // New separated actions; legacy {enable:bool} keeps its old meaning
+      // (lock + force-enable when true) for older CLI/console builds.
+      "on" -> DeviceOperations.setAccessibilityEnabled(this, true)
+      "off" -> DeviceOperations.setAccessibilityEnabled(this, false)
+      "block" -> DeviceOperations.setPermittedAccessibilityServices(this, true, alsoForceEnable = false)
+      "allow" -> DeviceOperations.setPermittedAccessibilityServices(this, false, alsoForceEnable = false)
+      else -> {
+        val legacyEnable = args.optBoolean("enable", true)
+        DeviceOperations.setPermittedAccessibilityServices(this, legacyEnable, alsoForceEnable = legacyEnable)
+      }
+    }
     "dpc_accessibility_status" -> mapOf(
       "permitted" to DeviceOperations.isAccessibilityPermitted(this),
       "locked" to DeviceOperations.isAccessibilityLocked(this),
-      "active" to PhoneLinkAccessibilityService.isActive()
+      "enabled" to DeviceOperations.isAccessibilityEnabledInSettings(this),
+      "active" to PhoneLinkAccessibilityService.isActive(),
+      "deviceOwner" to DeviceOperations.dpcController(this).isDeviceOwner()
     )
     "dpc_apply_restrictions" -> DeviceOperations.applyDeviceOwnerRestrictions(this)
     "dpc_clear_restrictions" -> DeviceOperations.clearDeviceOwnerRestrictions(this)

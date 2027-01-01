@@ -130,7 +130,7 @@ class DevicePolicyController(private val context: Context) {
    * Note: setPermittedAccessibilityServices() takes PACKAGE names (not component names).
    */
   @Suppress("DEPRECATION")
-  fun setPermittedAccessibilityServices(enable: Boolean): Map<String, Any?> {
+  fun setPermittedAccessibilityServices(enable: Boolean, alsoForceEnable: Boolean = false): Map<String, Any?> {
     val dpm = dpm ?: return mapOf("result" to "error", "reason" to "no_device_policy_manager")
     if (!isDeviceOwner()) {
       return mapOf("result" to "error", "reason" to "device_owner_required")
@@ -145,8 +145,9 @@ class DevicePolicyController(private val context: Context) {
     // null = no restriction; a list = only these PACKAGES may host accessibility services.
     val permittedServices: List<String>? = if (enable) listOf(packageName) else null
 
-    if (enable) {
-      // Force-enable PhoneLink accessibility so it stays on while locked.
+    if (enable && alsoForceEnable) {
+      // Legacy/provisioning callers asked for lock + turn-on together;
+      // the block action alone must not change the on/off state.
       forceEnableAccessibilityService(dpm, serviceFlat)
     }
 
@@ -193,25 +194,127 @@ class DevicePolicyController(private val context: Context) {
     )
   }
 
-  /** Force-enable our accessibility service via Device Owner secure setting. */
-  private fun forceEnableAccessibilityService(dpm: DevicePolicyManager, serviceFlat: String) {
-    try {
+  /** Force-enable our accessibility service via Device Owner secure setting. Returns verified write success. */
+  private fun forceEnableAccessibilityService(dpm: DevicePolicyManager, serviceFlat: String): Boolean {
+    return try {
       val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
       val parts = current.split(":").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
       if (!parts.contains(serviceFlat)) parts.add(serviceFlat)
       val value = parts.joinToString(":")
+      var wrote = false
       try {
         dpm.setSecureSetting(adminComp, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, value)
         dpm.setSecureSetting(adminComp, Settings.Secure.ACCESSIBILITY_ENABLED, "1")
+        wrote = true
       } catch (_: Exception) {
         // Fallback for environments where setSecureSetting is unavailable.
         if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED) {
           Settings.Secure.putString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, value)
           Settings.Secure.putString(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, "1")
+          wrote = true
         }
       }
+      // Some OEMs accept the write then drop our entry; verify read-back.
+      wrote && isAccessibilityEnabledInSettings()
     } catch (_: Exception) {
-      // Best-effort: policy lock below still constrains allowed services.
+      false
+    }
+  }
+
+  /** Remove our accessibility service from the enabled list via Device Owner secure setting. */
+  private fun disableAccessibilityService(dpm: DevicePolicyManager, serviceFlat: String): Boolean {
+    return try {
+      val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+      val parts = current.split(":").map { it.trim() }.filter { it.isNotEmpty() && it != serviceFlat }.toMutableList()
+      val value = parts.joinToString(":")
+      var wrote = false
+      try {
+        dpm.setSecureSetting(adminComp, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, value)
+        dpm.setSecureSetting(adminComp, Settings.Secure.ACCESSIBILITY_ENABLED, if (value.isEmpty()) "0" else "1")
+        wrote = true
+      } catch (_: Exception) {
+        if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED) {
+          Settings.Secure.putString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, value)
+          Settings.Secure.putString(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, if (value.isEmpty()) "0" else "1")
+          wrote = true
+        }
+      }
+      wrote && !isAccessibilityEnabledInSettings()
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /** Whether our service is listed in Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES. */
+  fun isAccessibilityEnabledInSettings(): Boolean {
+    return try {
+      val flat = ComponentName(context, PhoneLinkAccessibilityService::class.java).flattenToString()
+      val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+      current.split(":").map { it.trim() }.contains(flat)
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /** Poll until the accessibility service binds (or times out). Secure-setting writes bind async. */
+  fun waitForAccessibilityActive(timeoutMs: Long): Boolean {
+    if (PhoneLinkAccessibilityService.isActive()) return true
+    val deadline = System.currentTimeMillis() + timeoutMs
+    while (System.currentTimeMillis() < deadline) {
+      Thread.sleep(100)
+      if (PhoneLinkAccessibilityService.isActive()) return true
+    }
+    return PhoneLinkAccessibilityService.isActive()
+  }
+
+  /**
+   * Turn PhoneLink accessibility on/off (secure setting only; the permitted
+   * lock is separate — see setPermittedAccessibilityServices). Requires
+   * Device Owner; callers fall back to Android Settings otherwise.
+   */
+  fun setAccessibilityEnabled(on: Boolean, waitMs: Long = 5000): Map<String, Any?> {
+    val dpm = dpm ?: return mapOf("result" to "error", "reason" to "no_device_policy_manager", "enabled" to on, "active" to PhoneLinkAccessibilityService.isActive())
+    if (!isDeviceOwner()) {
+      return mapOf(
+        "result" to "error", "reason" to "device_owner_required",
+        "enabled" to on, "active" to PhoneLinkAccessibilityService.isActive(), "deviceOwner" to false
+      )
+    }
+    val serviceFlat = ComponentName(context, PhoneLinkAccessibilityService::class.java).flattenToString()
+    if (on) {
+      val wrote = forceEnableAccessibilityService(dpm, serviceFlat)
+      val active = waitForAccessibilityActive(waitMs)
+      audit("accessibility_state_changed", mapOf("enabled" to true, "active" to active, "wrote" to wrote))
+      val base = mapOf(
+        "enabled" to true, "active" to active, "wroteSetting" to wrote,
+        "deviceOwner" to true, "locked" to isAccessibilityLocked()
+      )
+      return if (active) base + mapOf("result" to "on")
+      else base + mapOf(
+        "result" to "error",
+        "reason" to if (wrote) "service_did_not_start" else "secure_setting_write_failed"
+      )
+    }
+    val wrote = disableAccessibilityService(dpm, serviceFlat)
+    var active = PhoneLinkAccessibilityService.isActive()
+    val deadline = System.currentTimeMillis() + 2000
+    while (active && System.currentTimeMillis() < deadline) {
+      Thread.sleep(100)
+      active = PhoneLinkAccessibilityService.isActive()
+    }
+    audit("accessibility_state_changed", mapOf("enabled" to false, "active" to active, "wrote" to wrote))
+    val locked = isAccessibilityLocked()
+    val base = mapOf(
+      "enabled" to false, "active" to active, "wroteSetting" to wrote,
+      "deviceOwner" to true, "locked" to locked
+    )
+    return when {
+      !wrote -> base + mapOf("result" to "error", "reason" to "secure_setting_write_failed")
+      active -> base + mapOf("result" to "error", "reason" to "service_did_not_stop")
+      else -> base + mapOf(
+        "result" to "off",
+        "note" to if (locked) "Accessibility policy lock is still on; enforcement may turn PhoneLink back on" else "Accessibility service turned off"
+      )
     }
   }
 

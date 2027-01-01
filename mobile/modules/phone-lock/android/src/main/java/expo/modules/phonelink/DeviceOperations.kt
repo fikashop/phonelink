@@ -153,12 +153,25 @@ object DeviceOperations {
     }
 
     val wake = wakeScreen(context)
-    val service = PhoneLinkAccessibilityService.instance()
-      ?: return mapOf(
-        "result" to "accessibility-disabled",
-        "reason" to "enable the PhoneLink accessibility service on the phone",
-        "wake" to wake["result"]
-      )
+    var service = PhoneLinkAccessibilityService.instance()
+    if (service == null) {
+      // Force-enable first (Device Owner secure setting), then re-check —
+      // the system binds the service asynchronously.
+      val dpc = dpcController(context)
+      if (dpc.isDeviceOwner()) {
+        dpc.setAccessibilityEnabled(true, 3000)
+        service = PhoneLinkAccessibilityService.instance()
+      }
+      if (service == null) {
+        return mapOf(
+          "result" to "accessibility-disabled",
+          "reason" to "enable the PhoneLink accessibility service on the phone",
+          "wake" to wake["result"],
+          "forceAttempted" to dpc.isDeviceOwner(),
+          "deviceOwner" to dpc.isDeviceOwner()
+        )
+      }
+    }
 
     return service.unlockWithPin(pin) + mapOf("wake" to wake["result"])
   }
@@ -1349,7 +1362,7 @@ object DeviceOperations {
       dpc.markDeviceOwnerProvisioned(java.util.UUID.randomUUID().toString())
     }
     val accessibility = try {
-      dpc.setPermittedAccessibilityServices(true)
+      dpc.setPermittedAccessibilityServices(true, alsoForceEnable = true)
     } catch (e: Exception) {
       mapOf("result" to "error", "reason" to (e.message ?: "accessibility permit failed"))
     }
@@ -1382,8 +1395,14 @@ object DeviceOperations {
     )
   }
 
-  fun setPermittedAccessibilityServices(context: Context, enable: Boolean): Map<String, Any?> =
-    dpcController(context).setPermittedAccessibilityServices(enable)
+  fun setPermittedAccessibilityServices(context: Context, enable: Boolean, alsoForceEnable: Boolean = false): Map<String, Any?> =
+    dpcController(context).setPermittedAccessibilityServices(enable, alsoForceEnable)
+
+  fun setAccessibilityEnabled(context: Context, on: Boolean, waitMs: Long = 5000): Map<String, Any?> =
+    dpcController(context).setAccessibilityEnabled(on, waitMs)
+
+  fun isAccessibilityEnabledInSettings(context: Context): Boolean =
+    dpcController(context).isAccessibilityEnabledInSettings()
 
   fun isAccessibilityPermitted(context: Context): Boolean =
     dpcController(context).isAccessibilityPermitted()

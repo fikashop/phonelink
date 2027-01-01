@@ -246,8 +246,8 @@ phonelink locate [last|live|history|on|off|status]
 phonelink lock | unlock <pin> | wake | shutdown | restart
 phonelink set-pin <pin> | lock-password [pin]
 phonelink password-rules <minLen> [numeric|alphanumeric]
-phonelink policy [status|accessibility on|off|restrictions on|off|provision|audit|complexity <level>|min-length <n>|unenroll <token>]
-phonelink accessibility [status|on|off] | storage-grant
+phonelink policy [status|accessibility <status|on|off|block|allow>|restrictions on|off|provision|audit|complexity <level>|min-length <n>|unenroll <token>]
+phonelink accessibility [status|on|off|block|allow] | storage-grant
 phonelink wipe <adminPassword>
 phonelink ring | stop | vibrate | vibrate-stop | mute | unmute
 phonelink volume <0-100> | vol+ [steps] | vol- [steps]

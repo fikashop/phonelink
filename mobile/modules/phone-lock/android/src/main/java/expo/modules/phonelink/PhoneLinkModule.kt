@@ -156,7 +156,7 @@ class PhoneLinkModule : Module() {
         return@AsyncFunction
       }
       try {
-        promise.resolve(DeviceOperations.setPermittedAccessibilityServices(context, enable))
+        promise.resolve(DeviceOperations.setPermittedAccessibilityServices(context, enable, alsoForceEnable = enable))
       } catch (e: Exception) {
         promise.reject("ERR_DPC", e.message ?: "setPermittedAccessibilityServices failed", e)
       }

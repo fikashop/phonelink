@@ -107,6 +107,7 @@ function connectWs(pathname) {
 let lastAppInstallUrl = '';
 
 function attachFakePhone(ws, name) {
+  const fakePhone = { accActive: false, accLocked: false };
   ws.send(JSON.stringify({
     t: 'hello',
     device: { name, model: name, brand: 'Google', os: 'android', osVersion: '15', sdk: 35 },
@@ -254,6 +255,29 @@ function attachFakePhone(ws, name) {
         break;
       case 'dpc_provision_command':
         reply(true, { command: 'adb shell dpm set-device-owner com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver' });
+        break;
+      case 'accessibility_on':
+        fakePhone.accActive = true;
+        reply(true, { result: 'on', enabled: true, active: true, wroteSetting: true, deviceOwner: true, locked: fakePhone.accLocked });
+        break;
+      case 'accessibility_off':
+        fakePhone.accActive = false;
+        reply(true, { result: 'off', enabled: false, active: false, wroteSetting: true, deviceOwner: true, locked: fakePhone.accLocked });
+        break;
+      case 'dpc_permit_accessibility': {
+        const act = msg.args.action || (msg.args.enable === false ? 'allow' : 'block');
+        fakePhone.accLocked = act === 'block';
+        reply(true, { result: 'updated', enabled: act === 'block', locked: fakePhone.accLocked, active: fakePhone.accActive });
+        break;
+      }
+      case 'dpc_accessibility_status':
+        reply(true, {
+          permitted: fakePhone.accLocked ? ['com.phonelink.app'] : [],
+          locked: fakePhone.accLocked,
+          enabled: fakePhone.accActive,
+          active: fakePhone.accActive,
+          deviceOwner: true,
+        });
         break;
       default:
         reply(false, null, 'unsupported in mock');
@@ -737,6 +761,23 @@ async function main() {
 
     const setPinByKey = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'set_pin', args: { pin: '9999' } }, cmdKey);
     check('command key blocked from set_pin alias', setPinByKey.status === 403);
+
+    const accByKey = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'accessibility_on' }, cmdKey);
+    check('command key blocked from accessibility_on', accByKey.status === 403);
+
+    const accOn = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'accessibility_on' }, admin1Token);
+    check('accessibility_on turns service on without locking', accOn.status === 200 && accOn.body?.data?.active === true && accOn.body?.data?.locked === false);
+
+    const accBlock = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'dpc_permit_accessibility', args: { action: 'block' } }, admin1Token);
+    const accStatusBlocked = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'dpc_accessibility_status' }, admin1Token);
+    check('accessibility block locks policy, keeps service state', accBlock.status === 200 && accStatusBlocked.body?.data?.locked === true && accStatusBlocked.body?.data?.active === true);
+
+    const accOff = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'accessibility_off' }, admin1Token);
+    check('accessibility_off turns service off, lock untouched', accOff.status === 200 && accOff.body?.data?.active === false && accOff.body?.data?.locked === true);
+
+    const accAllow = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'dpc_permit_accessibility', args: { action: 'allow' } }, admin1Token);
+    const accStatusAllowed = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'dpc_accessibility_status' }, admin1Token);
+    check('accessibility allow clears lock, service stays off', accAllow.status === 200 && accStatusAllowed.body?.data?.locked === false && accStatusAllowed.body?.data?.active === false);
 
     const patchByKey = await api('PATCH', `/api/devices/${claim1.body.device.id}`, { alias: 'Hacked' }, cmdKey);
     check('API key cannot PATCH a device', patchByKey.status === 403);
@@ -1249,6 +1290,10 @@ async function main() {
 
     r = await cli(['--device', claim1.body.device.id, 'ping']);
     check('cli ping device 1', r.status === 0 && /round trip/.test(r.stdout), r.stderr);
+    r = await cli(['accessibility', 'on']);
+    check('cli accessibility on', r.status === 0 && /Accessibility on/.test(r.stdout), `${r.stdout} ${r.stderr}`);
+    r = await cli(['accessibility', 'status']);
+    check('cli accessibility status shows active', r.status === 0 && /active:\s+yes/.test(r.stdout), `${r.stdout} ${r.stderr}`);
 
     r = await cli(['--device', claim1.body.device.id, 'open-app', 'com.example.capture']);
     check('cli open-app opens package on device', r.status === 0 && /opened com\.example\.capture/.test(r.stdout), r.stderr);

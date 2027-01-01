@@ -591,6 +591,76 @@ function cmdBinary(name, args, onChunk, idleMs = 30000) {
   });
 }
 
+// Accessibility actions, kept separate so names match what they do:
+//   on    — force-enable the PhoneLink service (verified active)
+//   off   — disable the PhoneLink service
+//   block — lock permitted services to PhoneLink only (Device Owner policy)
+//   allow — clear that lock
+// Older phone apps lack accessibility_on/off: fall back to the legacy
+// permit command for `on`, and refuse `off` with an update message.
+async function accessibilityCommand(args) {
+  const arg = (args[0] || 'status').toLowerCase();
+  const status = () => cmd('dpc_accessibility_status');
+  if (arg === 'status' || arg === '') {
+    const s = await status();
+    console.log(`active:    ${s.active ? 'yes' : 'no'}`);
+    if (s.enabled !== undefined) console.log(`enabled:   ${s.enabled ? 'yes (in Android Settings list)' : 'no'}`);
+    console.log(`locked:    ${s.locked ? 'yes (PhoneLink only)' : 'no'}`);
+    if (s.deviceOwner !== undefined) console.log(`device owner: ${s.deviceOwner ? 'yes' : 'no — on/off needs Device Owner'}`);
+    return;
+  }
+  if (['on', 'enable', 'true', '1'].includes(arg)) {
+    try {
+      const r = await cmd('accessibility_on');
+      if (r?.result !== 'on') {
+        throw new Error(`accessibility did not turn on (${r?.reason || 'service inactive'}) — enable PhoneLink in Android Settings > Accessibility`);
+      }
+      const s = await status();
+      ok(`Accessibility on (service active)${s.locked ? ' · locked to PhoneLink only' : ''}`);
+    } catch (e) {
+      if (!/unknown command/.test(e.message)) throw e;
+      const r = await cmd('dpc_permit_accessibility', { enable: true });
+      if (r.result !== 'updated') throw new Error(r.reason || 'failed to change accessibility policy');
+      const s = await status();
+      ok(`Accessibility locked to PhoneLink${s.active ? ' (service active)' : ' — older app: enable PhoneLink in Settings once, then it stays locked'}`);
+    }
+    return;
+  }
+  if (['off', 'disable', 'false', '0'].includes(arg)) {
+    try {
+      const r = await cmd('accessibility_off');
+      if (r?.result !== 'off') {
+        throw new Error(`accessibility did not turn off (${r?.reason || 'service still active'})`);
+      }
+    } catch (e) {
+      if (/unknown command/.test(e.message)) {
+        throw new Error('turning accessibility off remotely needs an updated PhoneLink app on the phone');
+      }
+      throw e;
+    }
+    const s = await status();
+    ok(`Accessibility off${s.locked ? ' · policy lock still on — enforcement may turn PhoneLink back on (allow clears the lock)' : ''}`);
+    return;
+  }
+  if (['block', 'lock'].includes(arg)) {
+    const r = await cmd('dpc_permit_accessibility', { action: 'block', enable: true });
+    if (r.result !== 'updated') throw new Error(r.reason || 'failed to block accessibility services');
+    const s = await status();
+    if (!s.locked) throw new Error('accessibility block was not confirmed by the phone');
+    ok('Accessibility blocked for other services — locked to PhoneLink only (on/off unchanged)');
+    return;
+  }
+  if (['allow', 'unlock', 'clear'].includes(arg)) {
+    const r = await cmd('dpc_permit_accessibility', { action: 'allow', enable: false });
+    if (r.result !== 'updated') throw new Error(r.reason || 'failed to clear accessibility restriction');
+    const s = await status();
+    if (s.locked) throw new Error('accessibility allow was not confirmed by the phone');
+    ok('Accessibility allowed — restriction cleared (on/off unchanged)');
+    return;
+  }
+  throw new Error('usage: accessibility <status|on|off|block|allow>');
+}
+
 // Download a remote file to an open fd: binary streaming first, falling
 // back to the legacy fs_chunk/base64 loop when the phone APK predates
 // fs_chunk_bin (error before any byte arrived). A failure mid-stream is
@@ -1118,31 +1188,7 @@ const handlers = {
       return;
     }
     if (sub === 'accessibility' || sub === 'access') {
-      const arg = (args[1] || 'status').toLowerCase();
-      if (arg === 'status') {
-        const s = await cmd('dpc_accessibility_status');
-        console.log(`locked:    ${s.locked ? 'yes (PhoneLink only)' : 'no'}`);
-        console.log(`active:    ${s.active ? 'yes' : 'no'}`);
-        return;
-      }
-      const on = ['on', 'enable', 'true', '1', 'lock'].includes(arg);
-      if (!on && !['off', 'disable', 'false', '0', 'unlock', 'clear'].includes(arg)) {
-        throw new Error('usage: policy accessibility <status|on|off>');
-      }
-      const r = await cmd('dpc_permit_accessibility', { enable: on });
-      if (r.result !== 'updated') {
-        throw new Error(r.reason || 'failed to change accessibility policy');
-      }
-      const s = await cmd('dpc_accessibility_status');
-      if (Boolean(s.locked) !== on) {
-        throw new Error(`accessibility ${on ? 'lock' : 'unlock'} was not confirmed by the phone`);
-      }
-      if (on) {
-        ok(`Accessibility locked to PhoneLink${s.active ? ' (service active)' : ' (enable PhoneLink in Settings once, then it stays locked)'}`);
-      } else {
-        ok('Accessibility restriction cleared — you can change Accessibility settings on the phone');
-      }
-      return;
+      return accessibilityCommand(args.slice(1));
     }
     if (sub === 'restrictions' || sub === 'restrict') {
       const on = (args[1] || 'on').toLowerCase() !== 'off';
@@ -1214,28 +1260,7 @@ const handlers = {
   },
 
   async accessibility(args) {
-    const arg = (args[0] || 'status').toLowerCase();
-    if (arg === 'status' || arg === '') {
-      const s = await cmd('dpc_accessibility_status');
-      console.log(`locked:    ${s.locked ? 'yes (PhoneLink only)' : 'no'}`);
-      console.log(`active:    ${s.active ? 'yes' : 'no'}`);
-      return;
-    }
-    const on = ['on', 'enable', 'true', '1', 'lock'].includes(arg);
-    if (!on && !['off', 'disable', 'false', '0', 'unlock', 'clear'].includes(arg)) {
-      throw new Error('usage: accessibility <status|on|off>');
-    }
-    const r = await cmd('dpc_permit_accessibility', { enable: on });
-    if (r.result !== 'updated') {
-      throw new Error(r.reason || 'failed to change accessibility policy');
-    }
-    const s = await cmd('dpc_accessibility_status');
-    if (Boolean(s.locked) !== on) {
-      throw new Error(`accessibility ${on ? 'lock' : 'unlock'} was not confirmed by the phone`);
-    }
-    ok(on
-      ? `Accessibility locked to PhoneLink${s.active ? ' (service active)' : ' (enable PhoneLink in Settings once, then it stays locked)'}`
-      : 'Accessibility restriction cleared — you can change Accessibility settings on the phone');
+    return accessibilityCommand(args);
   },
 
   async 'storage-grant'() {
@@ -1647,7 +1672,7 @@ function printHelp() {
     locate [last|live|history|on|off|status]
     lock, unlock <pin>, shutdown, restart, set-pin <pin>, lock-password [pin], unlock-password, password-rules <minLen> [numeric|alphanumeric], wipe <adminPw>
     policy <status|accessibility [on|off]|restrictions [on|off]|provision|audit|complexity <none|low|medium|high>|min-length <1-16>|unenroll <token>>   (alias: dpc)
-    accessibility [status|on|off]
+    accessibility [status|on|off|block|allow]
     wake, ring, stop, vibrate, vibrate-stop, mute, unmute, volume <0-100>, vol+ [steps], vol- [steps], clip [text], toast <msg>, open <url>, open-app <packageName> (agent 2.2.1+)
     push <file.apk> [--name N] [--package P] [--version-name V] [--version-code N] [--min-sdk N] [--notes T] [--target owner|platform|shared] [--share-with <emails|ids>]   upload APK to your app library
     storage-grant

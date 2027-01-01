@@ -2849,6 +2849,8 @@
       "fs_mkdir",
       "fs_read",
       "fs_chunk",
+      "accessibility_on",
+      "accessibility_off",
       "dpc_permit_accessibility",
       "dpc_apply_restrictions",
       "dpc_clear_restrictions",
@@ -3608,8 +3610,18 @@
           "args": []
         },
         {
+          "name": "accessibility_on",
+          "summary": "Force-enable the PhoneLink accessibility service via Device Owner secure setting and verify it becomes active. Does not change the permitted-services lock.",
+          "args": []
+        },
+        {
+          "name": "accessibility_off",
+          "summary": "Disable the PhoneLink accessibility service via Device Owner secure setting. Does not clear the permitted-services lock (enforcement may turn it back on while locked).",
+          "args": []
+        },
+        {
           "name": "dpc_permit_accessibility",
-          "summary": "Change Device Owner accessibility policy (blocked for API keys).",
+          "summary": "Block (lock permitted accessibility services to PhoneLink only) or allow (clear the restriction) via Device Owner policy. Does not turn the service on or off — use accessibility_on/accessibility_off for that.",
           "args": [
             {
               "name": "enable",

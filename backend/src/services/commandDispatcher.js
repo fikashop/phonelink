@@ -41,6 +41,8 @@ const API_KEY_BLOCKED_CMDS = new Set([
   'app_uninstall',
   'fs_read',
   'fs_chunk',
+  'accessibility_on',
+  'accessibility_off',
 ]);
 
 // Read-only DPC status commands an API key may run; all other dpc_* commands

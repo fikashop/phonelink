@@ -116,22 +116,30 @@ Provisioning is started from the console Enroll page (**Factory-reset Device Own
 
 ```bash
 phonelink policy                       # owner/admin/provisioned status (alias: dpc)
-phonelink policy accessibility         # show whether the PhoneLink accessibility policy is on
-phonelink policy accessibility on|off  # block all accessibility services or clear the restriction
+phonelink policy accessibility         # show active/enabled/locked state
+phonelink policy accessibility on|off|block|allow  # service on/off, or lock/clear permitted-services policy
 phonelink policy restrictions on|off   # apply or clear Device Owner restrictions
 phonelink policy provision             # print the ADB device-owner provisioning command
 phonelink policy audit                 # show the on-device DPC audit log
 phonelink policy complexity <none|low|medium|high>   # required password complexity
 phonelink policy min-length <1-16>     # minimum lock credential length
 phonelink policy unenroll <recoveryToken>   # remove Device Owner
-phonelink accessibility [status|on|off]     # shorthand for accessibility policy
+phonelink accessibility [status|on|off|block|allow]  # shorthand for the accessibility actions
 phonelink storage-grant                # silently grant storage permissions (Device Owner)
 ```
 
-`accessibility on` blocks all accessibility services through the Device Owner policy,
-including PhoneLink, and Android greys out their Installed services controls.
-`accessibility off` clears the restriction and restores service selection. Services
-disabled by the policy may need to be re-enabled manually in Settings.
+The four accessibility actions are separate so the names match what they do:
+
+- `on` force-enables the PhoneLink accessibility service (Device Owner secure setting)
+  and verifies it becomes active. It does not change the permitted-services lock.
+- `off` disables the PhoneLink accessibility service. It does not clear the lock —
+  while locked, enforcement may turn PhoneLink back on.
+- `block` locks permitted accessibility services to PhoneLink only through Device
+  Owner policy; Android greys out other services' controls. On/off state is unchanged.
+- `allow` clears that lock and restores service selection. On/off state is unchanged.
+
+`lock`/`unlock`/`enable`/`disable`/`clear` remain accepted as aliases
+(lock = block, unlock = allow, enable = on, disable = off).
 
 `policy` and `accessibility` require the app to hold Device Owner (or active
 Device Admin where noted); otherwise the phone returns a `device_owner_required`
