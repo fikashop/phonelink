@@ -41,7 +41,8 @@ function sendWsBinary(ws, buf) {
   // Latency guard: when the viewer socket is backed up, drop stale delta
   // frames (and eventually stale audio) instead of letting ws.send queue
   // seconds of media. Keyframes and codec config always go through so the
-  // receiver resyncs at the next keyframe (<=2s away). The binary header
+  // receiver resyncs at the next keyframe (<=1s away, or on demand via
+  // screen_keyframe). The binary header
   // is plaintext JSON, so the relay can classify without decrypting.
   const pending = ws.bufferedAmount || 0;
   if (pending > 256 * 1024 && buf.length >= 3) {

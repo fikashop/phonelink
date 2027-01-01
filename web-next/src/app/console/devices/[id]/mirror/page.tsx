@@ -98,7 +98,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const { sendCommand, runCommand, sendRaw, subscribe, requestScreenFrame, toast, connected } = useConsole();
 
   const [resolution, setResolution] = useState(720);
-  const [fps, setFps] = useState(8);
+  const [fps, setFps] = useState(30);
   const [quality, setQuality] = useState(70);
   const [audio, setAudio] = useState<boolean>(() => {
     try {
@@ -151,6 +151,10 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const lastDecodedTsRef = useRef(0);
   const pendingVideoRef = useRef(0);
   const droppedVideoRef = useRef(0);
+  // Stall detection: wall-clock arrival of the last video frame + last
+  // on-demand keyframe request (throttled), for gap-triggered resync.
+  const lastFrameAtRef = useRef(0);
+  const keyframeReqAtRef = useRef(0);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const decoderKeyRef = useRef<string | null>(null);
   // A/V sync anchors: latest video frame's (encoder pts, device wall at)
@@ -166,7 +170,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
   const [h264Active, setH264Active] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const statRef = useRef({ frames: 0, bytes: 0, windowStart: Date.now() });
-  const [streamStats, setStreamStats] = useState<{ fps: number; kbps: number } | null>(null);
+  const [streamStats, setStreamStats] = useState<{ fps: number; kbps: number; decodeQueue: number; dropped: number } | null>(null);
 
   const noteFrame = useCallback((byteCount: number) => {
     const s = statRef.current;
@@ -175,9 +179,16 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     const now = Date.now();
     const elapsed = now - s.windowStart;
     if (elapsed >= 1000) {
+      let decodeQueue = 0;
+      try {
+        const dec = decoderRef.current;
+        decodeQueue = dec && dec.state === 'configured' ? dec.decodeQueueSize : 0;
+      } catch { /* ignore */ }
       setStreamStats({
         fps: Math.round((s.frames * 1000) / elapsed),
         kbps: Math.round(((s.bytes * 8) / elapsed) * 10) / 10,
+        decodeQueue,
+        dropped: droppedVideoRef.current,
       });
       s.frames = 0;
       s.bytes = 0;
@@ -452,12 +463,24 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
       const pts = Number(header.pts) || 0;
       const atMs = Number(header.at) || 0;
       if (pts) latestPtsRef.current = Math.max(latestPtsRef.current, pts);
+      // Stall resync: a >700ms arrival gap means frames were lost/dropped
+      // upstream — ask the phone for an immediate keyframe (throttled 2s)
+      // instead of waiting out the GOP with a frozen picture.
+      const nowMs = Date.now();
+      const gapMs = lastFrameAtRef.current ? nowMs - lastFrameAtRef.current : 0;
+      lastFrameAtRef.current = nowMs;
+      if (header.h264 === true && gapMs > 700 && nowMs - keyframeReqAtRef.current > 2000) {
+        keyframeReqAtRef.current = nowMs;
+        sendRawRef.current({ t: 'control', deviceId: idRef.current, cmd: 'screen_keyframe', args: {} });
+      }
       if (pts > 0 && atMs > 0) videoAnchorRef.current = { ptsUs: pts, atMs };
       // Backlog policy: shed stale delta frames when the decoder queue or
       // decrypt chain is deep instead of piling up latency (keyframe
-      // resync is at most ~2s away). Keyframes always go through; a
-      // keyframe arriving behind a huge decoder queue flushes the decoder
-      // so the fresh frame renders immediately.
+      // resync is at most ~1s away, or on-demand via screen_keyframe).
+      // Age-based shedding: a delta >250ms behind the newest frame is
+      // worthless — drop it rather than decode stale pictures. Keyframes
+      // always go through; a keyframe arriving behind a huge decoder
+      // queue flushes the decoder so the fresh frame renders immediately.
       const decNow = decoderRef.current;
       let decodeQueue = 0;
       try { decodeQueue = decNow && decNow.state === 'configured' ? decNow.decodeQueueSize : 0; } catch { decodeQueue = 0; }
@@ -469,7 +492,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
         }
       } else if (
         header.h264 === true && header.key !== true && pts > 0 &&
-        (decodeQueue > 4 || (pendingVideoRef.current > 8 && latestPtsRef.current - pts > 500_000))
+        (decodeQueue > 4 || latestPtsRef.current - pts > 250_000)
       ) {
         droppedVideoRef.current += 1;
         return;
@@ -867,14 +890,12 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
     sendRaw({ t: 'subscribe_screen', deviceId: null });
     streamingRef.current = false;
     setStreaming(false);
-    const img = imgRef.current;
-    if (img) { img.classList.add('hidden'); img.removeAttribute('src'); }
-    const canvas = canvasRef.current;
-    if (canvas) { canvas.classList.add('hidden'); canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height); }
+    // Keep the last frame on screen (frozen) instead of blanking: reopening
+    // the mirror then shows a picture instantly while the new session
+    // negotiates, instead of a black canvas until the first keyframe.
     if (objectUrlRef.current) { URL.revokeObjectURL(objectUrlRef.current); objectUrlRef.current = null; }
     closeDecoder();
     closeAudio();
-    setHasFrame(false);
     setStatus('screen sharing off');
     toast('Screen stopped', 'ok');
   };
@@ -951,7 +972,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           </div>
           <div className="small dim">
             {status}
-            {streamStats ? ` · ${streamStats.fps} fps · ${streamStats.kbps} kbps` : ''}
+            {streamStats ? ` · ${streamStats.fps} fps · ${streamStats.kbps} kbps · decode queue ${streamStats.decodeQueue} · dropped ${streamStats.dropped}` : ''}
           </div>
         </section>
 
@@ -972,6 +993,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
               <option value={5}>5</option>
               <option value={8}>8</option>
               <option value={15}>15</option>
+              <option value={30}>30</option>
             </select>
           </div>
           <div className="mirror-field">

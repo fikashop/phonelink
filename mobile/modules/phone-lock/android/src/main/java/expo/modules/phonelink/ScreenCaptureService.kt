@@ -561,8 +561,8 @@ class ScreenCaptureService : Service() {
   /** Local adaptive loop: step quality/fps down under socket pressure, back up when clear. */
   private fun updateAdaptive(queueBytes: Long) {
     when {
-      queueBytes > 1_000_000L -> { adaptiveFps = minOf(targetFps, 3); adaptiveQuality = minOf(jpegQuality, 45) }
-      queueBytes > 512_000L -> { adaptiveFps = minOf(targetFps, 5); adaptiveQuality = minOf(jpegQuality, 55) }
+      queueBytes > 1_000_000L -> { adaptiveFps = minOf(targetFps, 10); adaptiveQuality = minOf(jpegQuality, 45) }
+      queueBytes > 512_000L -> { adaptiveFps = minOf(targetFps, 15); adaptiveQuality = minOf(jpegQuality, 55) }
       queueBytes > 128_000L -> { adaptiveFps = targetFps; adaptiveQuality = minOf(jpegQuality, 62) }
       else -> { adaptiveFps = 0; adaptiveQuality = 0 }
     }
@@ -636,12 +636,28 @@ class ScreenCaptureService : Service() {
     }
   }
 
+  /**
+   * Force the next encoder output to be a keyframe and resend SPS/PPS so a
+   * (re)joining or stalled receiver can resync immediately instead of
+   * waiting out the GOP. Safe to call from any thread while running.
+   */
+  fun requestKeyframe() {
+    val enc = encoder ?: return
+    try {
+      val params = android.os.Bundle().apply {
+        putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+      }
+      enc.setParameters(params)
+    } catch (_: Exception) { /* best effort — next GOP keyframe still resyncs */ }
+    pendingH264Config?.let { sendH264Config(it) }
+  }
+
   private fun sendH264Frame(bytes: ByteArray, isKey: Boolean, ptsUs: Long) {
     val current = socket ?: return
     if (current.queueSize() > MAX_QUEUED_BYTES) { statFramesDropped++; return }
     // Backlog shedding (scrcpy-style): under queue pressure drop delta
     // frames instead of letting latency grow; keyframes always go through
-    // so the receiver resyncs at the next keyframe (<=2s away).
+    // so the receiver resyncs at the next keyframe (<=1s away).
     if (!isKey && current.queueSize() > 512_000L) { statFramesDropped++; return }
     val key = e2eKey
     val sid = e2eSessionId
@@ -709,13 +725,16 @@ class ScreenCaptureService : Service() {
         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
         setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
         setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
         setInteger(MediaFormat.KEY_PROFILE, profile)
         setInteger(MediaFormat.KEY_LEVEL, level)
         // Realtime/low-latency encoder mode where the codec honours it
         // (ignored harmlessly where unsupported).
         try { setInteger(MediaFormat.KEY_LATENCY, 0) } catch (_: Exception) { /* ignore */ }
+        // Prepend SPS/PPS to every sync frame so a receiver joining or
+        // resyncing mid-stream can configure its decoder from the IDR alone.
+        try { setInteger("prepend-header-to-sync-frames", 1) } catch (_: Exception) { /* ignore */ }
         setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, repeatAfterUs)
       }
 
@@ -766,7 +785,7 @@ class ScreenCaptureService : Service() {
       }
 
       override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
-        // Transient: wedged frames surface as gaps; the next keyframe (<=2s)
+        // Transient: wedged frames surface as gaps; the next keyframe (<=1s)
         // resyncs receivers. Avoid killing the stream on a single error.
       }
 
@@ -882,6 +901,7 @@ class ScreenCaptureService : Service() {
             .toString()
         )
         pendingH264Config?.let { sendH264Config(it) }
+        requestKeyframe()
         return
       }
       val keyPair = ScreenCrypto.generateKeyPair()
@@ -907,6 +927,9 @@ class ScreenCaptureService : Service() {
           .put("enc", "aes-gcm-p256")
           .toString()
       )
+      // Fresh session: force an IDR right away so the viewer renders within
+      // a frame or two instead of waiting for the next GOP boundary.
+      requestKeyframe()
     } catch (e: Exception) {
       Log.w("PhoneLink", "screen E2E handshake failed", e)
       clearE2E()

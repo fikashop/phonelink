@@ -738,6 +738,10 @@ class PhoneLinkForegroundService : Service() {
       val svc = accessibilityServiceOrForce()
       mapOf("ok" to svc.typeIntoSearch(args.optString("text", "")))
     }
+    "screen_keyframe" -> {
+      ScreenCaptureService.instance?.requestKeyframe()
+      mapOf("result" to "keyframe-requested", "running" to ScreenCaptureService.running)
+    }
     "screen_status" -> mapOf(
       "running" to ScreenCaptureService.running,
       "width" to ScreenCaptureService.captureWidth,
