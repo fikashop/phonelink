@@ -1180,6 +1180,11 @@ const handlers = {
       console.log(`device admin:   ${s.admin ? 'yes' : 'no'}`);
       console.log(`provisioned:    ${s.provisioned ? 'yes' : 'no'}`);
       console.log(`accessibility:  ${s.accessibilityPermitted ? 'permitted' : 'not permitted'}`);
+      try {
+        const acc = await cmd('dpc_accessibility_status');
+        console.log(`acc active:   ${acc.active ? 'yes' : 'no'}`);
+        console.log(`acc locked:   ${acc.locked ? 'yes (PhoneLink only)' : 'no'}`);
+      } catch { /* older app without accessibility status */ }
       if (Array.isArray(s.permittedServices) && s.permittedServices.length) {
         console.log(`services:       ${s.permittedServices.join(', ')}`);
       }
@@ -1256,7 +1261,7 @@ const handlers = {
       ok(`device owner unenrolled${r?.result ? ` (${r.result})` : ''}`);
       return;
     }
-    throw new Error(`unknown policy subcommand: ${sub} (try: status, accessibility [on|off], restrictions [on|off], install <on|off>, uninstall <on|off>, provision, audit, complexity <level>, min-length <n>, unenroll <token>)`);
+    throw new Error(`unknown policy subcommand: ${sub} (try: status, accessibility [status|on|off|block|allow], restrictions [on|off], install <on|off>, uninstall <on|off>, provision, audit, complexity <level>, min-length <n>, unenroll <token>)`);
   },
 
   async accessibility(args) {
@@ -1671,7 +1676,7 @@ function printHelp() {
     status, ping, info, battery, grants, system, storage, memory, display, network
     locate [last|live|history|on|off|status]
     lock, unlock <pin>, shutdown, restart, set-pin <pin>, lock-password [pin], unlock-password, password-rules <minLen> [numeric|alphanumeric], wipe <adminPw>
-    policy <status|accessibility [on|off]|restrictions [on|off]|provision|audit|complexity <none|low|medium|high>|min-length <1-16>|unenroll <token>>   (alias: dpc)
+    policy <status|accessibility [status|on|off|block|allow]|restrictions [on|off]|provision|audit|complexity <none|low|medium|high>|min-length <1-16>|unenroll <token>>   (alias: dpc)
     accessibility [status|on|off|block|allow]
     wake, ring, stop, vibrate, vibrate-stop, mute, unmute, volume <0-100>, vol+ [steps], vol- [steps], clip [text], toast <msg>, open <url>, open-app <packageName> (agent 2.2.1+)
     push <file.apk> [--name N] [--package P] [--version-name V] [--version-code N] [--min-sdk N] [--notes T] [--target owner|platform|shared] [--share-with <emails|ids>]   upload APK to your app library

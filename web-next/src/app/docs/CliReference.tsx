@@ -197,8 +197,10 @@ phonelink password-rules 8 numeric  # require min length 8, numeric only`} />
           immediately — double-check the target device before running them.
         </p>
         <CodeExample code={`phonelink policy status             # Device Owner/admin state on this phone
-phonelink policy accessibility on   # permit the accessibility service
-phonelink policy accessibility off  # restrict the accessibility service
+phonelink policy accessibility on   # force-enable the PhoneLink accessibility service (verified active)
+phonelink policy accessibility off  # disable the PhoneLink accessibility service
+phonelink policy accessibility block   # lock permitted services to PhoneLink only (on/off unchanged)
+phonelink policy accessibility allow   # clear that lock (on/off unchanged)
 phonelink policy restrictions on    # apply lockdown (block installs etc.)
 phonelink policy restrictions off   # clear restrictions
 phonelink policy provision          # print the ADB command to provision Device Owner
@@ -206,7 +208,7 @@ phonelink policy audit              # recent on-device policy audit events
 phonelink policy complexity high    # require a stronger password (none|low|medium|high)
 phonelink policy min-length 8       # enforce a minimum password length (1-16)
 phonelink policy unenroll <recovery-token>   # remove Device Owner enrollment
-phonelink accessibility status      # is accessibility permitted + running?`} />
+phonelink accessibility status      # active? enabled in Settings? locked to PhoneLink?`} />
       </section>
 
       <section className="docs-reference-section" id="cli-interaction">
