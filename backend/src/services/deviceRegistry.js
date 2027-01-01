@@ -135,6 +135,7 @@ module.exports = {
   pairingSockets,
   nextId,
   sendWs,
+  sendWsBinary,
   getLiveDeviceSocket,
   broadcastToWatchers,
   broadcastToScreenWatchers,

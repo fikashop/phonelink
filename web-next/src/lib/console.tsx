@@ -26,6 +26,10 @@ interface ConsoleContextValue {
   removeDevice: (id: string) => void;
   patchDevice: (id: string, patch: Partial<Device>) => void;
   sendCommand: (deviceId: string, cmd: string, args?: Record<string, any>, opts?: SendCommandOpts) => Promise<any>;
+  // Streamed binary command (fs_chunk_bin): onChunk fires per 64KiB frame
+  // with raw bytes (no base64); resolves {total, size} on the final frame.
+  // Timeout is an idle timeout renewed on every chunk.
+  sendCommandBinary: (deviceId: string, cmd: string, args?: Record<string, any>, onChunk?: (chunk: Uint8Array, meta: any) => void, opts?: SendCommandOpts) => Promise<{ total: number; size: number }>;
   runCommand: (deviceId: string, cmd: string, args?: Record<string, any>, opts?: SendCommandOpts & { successMessage?: string; silent?: boolean }) => Promise<any | null>;
   sendRaw: (msg: Record<string, any>) => boolean;
   subscribe: (fn: (msg: WsMessage) => void) => () => void;
@@ -55,6 +59,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   const reconnectRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listenersRef = useRef<Set<(msg: WsMessage) => void>>(new Set());
   const pendingRef = useRef(new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; cmd: string }>());
+  const pendingFilesRef = useRef(new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> | null; cmd: string; onChunk?: (chunk: Uint8Array, meta: any) => void; received: number; arm: () => void }>());
   const pendingFramesRef = useRef(new Map<number, (msg: any) => void>());
   const cmdSeqRef = useRef(1);
   const frameSeqRef = useRef(1);
@@ -127,6 +132,33 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     });
   }, [sendRaw]);
 
+  const sendCommandBinary = useCallback((deviceId: string, cmd: string, args: Record<string, any> = {}, onChunk?: (chunk: Uint8Array, meta: any) => void, opts: SendCommandOpts = {}): Promise<{ total: number; size: number }> => {
+    return new Promise((resolve, reject) => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        reject(new Error('Not connected to server'));
+        return;
+      }
+      const id = cmdSeqRef.current++;
+      const idleMs = opts.timeoutMs || 30000;
+      const entry = {
+        resolve, reject, cmd, onChunk, received: 0,
+        timer: null as ReturnType<typeof setTimeout> | null,
+        arm: () => {},
+      };
+      entry.arm = () => {
+        if (entry.timer) clearTimeout(entry.timer);
+        entry.timer = setTimeout(() => {
+          pendingFilesRef.current.delete(id);
+          reject(new Error(`${cmd} timed out`));
+        }, idleMs);
+      };
+      entry.arm();
+      pendingFilesRef.current.set(id, entry);
+      sendRaw({ t: 'cmd', id, deviceId, cmd, args, timeoutMs: idleMs });
+    });
+  }, [sendRaw]);
+
   const runCommand = useCallback(async (
     deviceId: string, cmd: string, args: Record<string, any> = {},
     opts: SendCommandOpts & { successMessage?: string; silent?: boolean } = {},
@@ -180,7 +212,31 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     ws.onmessage = (e) => {
       let msg: any;
       if (e.data instanceof ArrayBuffer) {
-        msg = { t: '__binary', buf: new Uint8Array(e.data) };
+        const buf = new Uint8Array(e.data);
+        // Binary file-stream chunk (kind=4): [kind u8][headerLen u16be]
+        // [header JSON][raw bytes]. Route to the pending streaming command.
+        if (buf.length >= 3 && buf[0] === 4) {
+          try {
+            const headerLen = (buf[1] << 8) | buf[2];
+            if (3 + headerLen <= buf.length) {
+              const header = JSON.parse(new TextDecoder().decode(buf.subarray(3, 3 + headerLen)));
+              const entry = pendingFilesRef.current.get(header.id);
+              if (entry) {
+                entry.arm();
+                const payload = buf.slice(3 + headerLen);
+                entry.received += payload.byteLength;
+                try { entry.onChunk?.(payload, header); } catch { /* ignore sink errors */ }
+                if (header.final) {
+                  pendingFilesRef.current.delete(header.id);
+                  if (entry.timer) clearTimeout(entry.timer);
+                  entry.resolve({ total: Number(header.total) || entry.received, size: entry.received });
+                }
+              }
+            }
+          } catch { /* malformed frame: drop */ }
+          return;
+        }
+        msg = { t: '__binary', buf };
       } else {
         try { msg = JSON.parse(e.data); } catch { return; }
       }
@@ -216,6 +272,14 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
             clearTimeout(entry.timer);
             if (msg.ok) entry.resolve(msg.data || {});
             else entry.reject(new Error(msg.err || 'command failed'));
+          } else if (pendingFilesRef.current.has(msg.id)) {
+            // Streamed command ended with a JSON result instead of binary
+            // frames (e.g. device-side error before/at start of stream).
+            const fileEntry = pendingFilesRef.current.get(msg.id)!;
+            pendingFilesRef.current.delete(msg.id);
+            if (fileEntry.timer) clearTimeout(fileEntry.timer);
+            if (msg.ok) fileEntry.resolve(msg.data || { total: 0, size: 0 });
+            else fileEntry.reject(new Error(msg.err || 'command failed'));
           } else if (!msg.ok) {
             toast(`${msg.cmd || 'command'} failed: ${msg.err || 'unknown error'}`, 'error');
           }
@@ -265,6 +329,11 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       entry.reject(new Error('Signed out'));
     });
     pendingRef.current.clear();
+    pendingFilesRef.current.forEach((entry) => {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.reject(new Error('Signed out'));
+    });
+    pendingFilesRef.current.clear();
     pendingFramesRef.current.clear();
   }, []);
 
@@ -323,11 +392,12 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     removeDevice,
     patchDevice,
     sendCommand,
+    sendCommandBinary,
     runCommand,
     sendRaw,
     subscribe,
     requestScreenFrame,
-  }), [ready, user, devices, connected, toasts, toast, login, logout, upsertDevice, removeDevice, patchDevice, sendCommand, runCommand, sendRaw, subscribe, requestScreenFrame]);
+  }), [ready, user, devices, connected, toasts, toast, login, logout, upsertDevice, removeDevice, patchDevice, sendCommand, sendCommandBinary, runCommand, sendRaw, subscribe, requestScreenFrame]);
 
   return (
     <ConsoleCtx.Provider value={value}>

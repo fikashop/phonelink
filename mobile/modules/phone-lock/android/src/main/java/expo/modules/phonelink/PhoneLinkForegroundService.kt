@@ -23,7 +23,9 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
+import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.math.min
@@ -56,6 +58,12 @@ class PhoneLinkForegroundService : Service() {
 
     @Volatile var lastConnectedAt: Long = 0L
       private set
+
+    // fs_chunk_bin framing (mirrors the screen-stream binary format):
+    // [kind=4 u8][headerLen u16be][header JSON][raw file bytes]
+    const val FILE_FRAME_KIND = 4
+    const val FILE_FRAME_BYTES = 64 * 1024
+    const val FILE_QUEUE_LIMIT_BYTES = 256 * 1024L
   }
 
   private var workerThread: HandlerThread? = null
@@ -395,6 +403,63 @@ class PhoneLinkForegroundService : Service() {
     ws.send(payload.toString())
   }
 
+  private fun sendFileFrame(
+    ws: WebSocket, id: Int, cmd: String, offset: Long, total: Long,
+    bytes: ByteArray, count: Int, final: Boolean
+  ): Boolean {
+    val header = JSONObject()
+      .put("t", "file_chunk")
+      .put("id", id)
+      .put("cmd", cmd)
+      .put("offset", offset)
+      .put("total", total)
+      .put("size", count)
+      .put("final", final)
+      .toString()
+      .toByteArray(Charsets.UTF_8)
+    require(header.size <= 0xFFFF)
+    val frame = ByteArray(3 + header.size + count)
+    frame[0] = FILE_FRAME_KIND.toByte()
+    frame[1] = (header.size ushr 8).toByte()
+    frame[2] = header.size.toByte()
+    System.arraycopy(header, 0, frame, 3, header.size)
+    System.arraycopy(bytes, 0, frame, 3 + header.size, count)
+    return ws.send(frame.toByteString())
+  }
+
+  /**
+   * Streams a file (or `start`/`length` range; length < 0 = to EOF) as
+   * binary frames. Backpressure via OkHttp queueSize so a slow uplink
+   * pauses the reader instead of buffering the whole file in memory.
+   */
+  private fun streamFsChunkBin(ws: WebSocket, id: Int, cmd: String, args: JSONObject) {
+    val file = DeviceOperations.resolvePath(args.optString("path", ""))
+    require(file.exists() && file.isFile) { "Not a file: ${file.absolutePath}" }
+    val total = file.length()
+    val start = args.optLong("start", 0L).coerceIn(0L, total)
+    val length = args.optLong("length", -1L)
+    val end = if (length < 0) total else min(total, start + length)
+    RandomAccessFile(file, "r").use { raf ->
+      raf.seek(start)
+      var offset = start
+      var remaining = end - start
+      if (remaining <= 0L) {
+        sendFileFrame(ws, id, cmd, offset, total, ByteArray(0), 0, true)
+        return
+      }
+      val buf = ByteArray(FILE_FRAME_BYTES)
+      while (remaining > 0) {
+        val n = raf.read(buf, 0, min(buf.size.toLong(), remaining).toInt())
+        if (n < 0) break
+        val final = remaining - n == 0L
+        if (!sendFileFrame(ws, id, cmd, offset, total, buf, n, final)) return
+        offset += n
+        remaining -= n
+        while (ws.queueSize() > FILE_QUEUE_LIMIT_BYTES) Thread.sleep(20)
+      }
+    }
+  }
+
   private fun handleMessage(ws: WebSocket, raw: String) {
     val msg = try {
       JSONObject(raw)
@@ -415,6 +480,29 @@ class PhoneLinkForegroundService : Service() {
     val id = msg.optInt("id", 0)
     val cmd = msg.optString("cmd")
     val args = msg.optJSONObject("args") ?: JSONObject()
+
+    // File streaming: many small binary frames on a dedicated thread (like
+    // app_install below) so a slow uplink never blocks the command worker
+    // thread and the caller sees progress instead of one huge JSON reply.
+    if (cmd == "fs_chunk_bin") {
+      thread {
+        try {
+          streamFsChunkBin(ws, id, cmd, args)
+        } catch (e: Exception) {
+          Log.w("PhoneLinkBg", "command $cmd failed", e)
+          ws.send(
+            JSONObject()
+              .put("t", "res")
+              .put("id", id)
+              .put("cmd", cmd)
+              .put("ok", false)
+              .put("err", e.message ?: "command failed")
+              .toString()
+          )
+        }
+      }
+      return
+    }
 
     // App installs/uninstalls are long-running (download + system callback):
     // run them off the OkHttp reader thread and stream app_status progress.

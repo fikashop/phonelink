@@ -12,7 +12,7 @@ interface Listing { path: string; dirs: FileEntry[]; files: FileEntry[]; }
 
 export default function DeviceFilesPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { sendCommand, runCommand, toast } = useConsole();
+  const { sendCommand, sendCommandBinary, runCommand, toast } = useConsole();
   const [path, setPath] = useState(FS_ROOT);
   const [listing, setListing] = useState<Listing | null>(null);
   const [status, setStatus] = useState('');
@@ -61,9 +61,19 @@ export default function DeviceFilesPage({ params }: { params: Promise<{ id: stri
     const imageExts = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
     try {
       if (imageExts.has(ext)) {
-        const data = await sendCommand(id, 'fs_chunk', { path: entryPath, start: 0, length: 3 * 1024 * 1024 });
         const mime = ext === 'jpg' ? 'jpeg' : ext;
-        setPreview({ title: name, imageSrc: `data:image/${mime};base64,${data.b64}` });
+        const parts: Uint8Array[] = [];
+        try {
+          await sendCommandBinary(id, 'fs_chunk_bin', { path: entryPath }, (chunk) => parts.push(chunk));
+        } catch (e) {
+          if (parts.length) throw e;
+          // Older phone APK without fs_chunk_bin: legacy one-shot fetch.
+          const data = await sendCommand(id, 'fs_chunk', { path: entryPath, start: 0, length: 3 * 1024 * 1024 }, { timeoutMs: 120000 });
+          setPreview({ title: name, imageSrc: `data:image/${mime};base64,${data.b64}` });
+          return;
+        }
+        const blob = new Blob(parts as BlobPart[], { type: `image/${mime}` });
+        setPreview({ title: name, imageSrc: URL.createObjectURL(blob) });
       } else {
         const data = await sendCommand(id, 'fs_read', { path: entryPath, maxBytes: 128 * 1024 });
         setPreview({ title: name, text: data.truncated ? `${data.text}\n\n[truncated]` : data.text });
@@ -74,19 +84,29 @@ export default function DeviceFilesPage({ params }: { params: Promise<{ id: stri
   };
 
   const downloadEntry = async (entryPath: string, name: string) => {
-    const chunkSize = 512 * 1024;
+    // Binary streaming: the device sends raw 64KiB frames until the final
+    // frame; the timeout renews per chunk, so slow links stall the
+    // download instead of killing it at an absolute deadline.
     const parts: Uint8Array[] = [];
     let offset = 0;
-    let total: number | undefined;
     try {
-      for (let guard = 0; guard < 10000; guard += 1) {
-        const data = await sendCommand(id, 'fs_chunk', { path: entryPath, start: offset, length: chunkSize }, { timeoutMs: 60000 });
-        total = data.total;
-        if (!data.size || !data.b64) break;
-        parts.push(b64ToBytes(data.b64));
-        offset += data.size;
-        setStatus(`Downloading ${name}… ${formatBytes(offset)}${total ? ` / ${formatBytes(total)}` : ''}`);
-        if (total != null && offset >= total) break;
+      try {
+        await sendCommandBinary(id, 'fs_chunk_bin', { path: entryPath }, (chunk, meta) => {
+          parts.push(chunk);
+          offset += chunk.byteLength;
+          setStatus(`Downloading ${name}… ${formatBytes(offset)}${meta?.total ? ` / ${formatBytes(meta.total)}` : ''}`);
+        });
+      } catch (e) {
+        if (offset > 0) throw e;
+        // Older phone APK without fs_chunk_bin: legacy chunked base64 loop.
+        for (let guard = 0; guard < 10000; guard += 1) {
+          const data = await sendCommand(id, 'fs_chunk', { path: entryPath, start: offset, length: 512 * 1024 }, { timeoutMs: 60000 });
+          if (!data.size || !data.b64) break;
+          parts.push(b64ToBytes(data.b64));
+          offset += data.size;
+          setStatus(`Downloading ${name}… ${formatBytes(offset)}${data.total ? ` / ${formatBytes(data.total)}` : ''}`);
+          if (data.total != null && offset >= data.total) break;
+        }
       }
       const blob = new Blob(parts as BlobPart[], { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);

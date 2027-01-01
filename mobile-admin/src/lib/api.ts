@@ -249,6 +249,7 @@ export const api = {
     cmd: string,
     args: Record<string, unknown> = {},
     confirmPassword?: string,
+    timeoutMs?: number,
   ) {
     return request<{ ok: boolean; cmd: string; data: T }>(
       serverUrl,
@@ -256,7 +257,7 @@ export const api = {
       {
         method: 'POST',
         token,
-        body: { cmd, args, confirmPassword },
+        body: { cmd, args, confirmPassword, ...(timeoutMs ? { timeoutMs } : {}) },
       },
     ).then((r) => r.data);
   },

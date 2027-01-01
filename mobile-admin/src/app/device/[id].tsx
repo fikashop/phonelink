@@ -147,7 +147,7 @@ export default function DeviceControlScreen() {
         setBusy(false);
       }
     },
-    [serverUrl, token, deviceId, loadDetail],
+    [serverUrl, token, deviceId, loadDetail, showToast],
   );
 
   const loadFiles = useCallback(
@@ -191,7 +191,7 @@ export default function DeviceControlScreen() {
     }
     setBusy(false);
     void loadDetail();
-  }, [serverUrl, token, deviceId, loadDetail]);
+  }, [serverUrl, token, deviceId, loadDetail, showToast]);
 
   const toggleLocation = useCallback(
     async (value: boolean) => {
@@ -218,7 +218,7 @@ export default function DeviceControlScreen() {
         setBusy(false);
       }
     },
-    [serverUrl, token, deviceId, loadDetail],
+    [serverUrl, token, deviceId, loadDetail, showToast],
   );
 
   const runLocate = useCallback(async () => {
@@ -387,9 +387,28 @@ export default function DeviceControlScreen() {
   const openFile = async (file: FsEntry) => {
     const ext = extOf(file.name);
     if (IMAGE_EXTS.has(ext)) {
-      const chunk = await runCmd<{ b64: string }>('fs_chunk', { path: file.path, start: 0, length: 2 * 1024 * 1024 });
-      if (chunk?.b64) {
-        setPreview({ title: file.name, imageUri: `data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,${chunk.b64}` });
+      // Chunked legacy fs_chunk (256KiB per request, generous per-chunk
+      // timeout) instead of one 2MB frame that easily blows the 30s budget.
+      let b64 = '';
+      let offset = 0;
+      try {
+        for (let guard = 0; guard < 10000; guard += 1) {
+          const chunk = await api.sendCommand<{ b64: string; total: number; size: number }>(
+            serverUrl, token, deviceId, 'fs_chunk',
+            { path: file.path, start: offset, length: 256 * 1024 },
+            undefined, 120000,
+          );
+          if (!chunk?.b64) break;
+          b64 += chunk.b64;
+          offset += chunk.size;
+          if (chunk.total != null && offset >= chunk.total) break;
+        }
+      } catch (e) {
+        setStatusMsg(`preview failed: ${e instanceof Error ? e.message : String(e)}`);
+        return;
+      }
+      if (b64) {
+        setPreview({ title: file.name, imageUri: `data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,${b64}` });
       }
       return;
     }
@@ -747,26 +766,51 @@ export default function DeviceControlScreen() {
               {/* Quick actions grid */}
               <ThemedText type="smallBold" style={{ marginTop: 4 }}>Quick actions</ThemedText>
               <View style={styles.locActionGrid}>
-                {[
-                  { label: 'Locate', glyph: '⊙', color: '#3c87f7', onPress: () => void runLocate() },
-                  { label: 'Last', glyph: '↺', color: '#5856d6', onPress: () => void runLast() },
-                  { label: 'Live ×5', glyph: '◉', color: '#34c759', onPress: () => void runLive() },
-                  { label: 'History', glyph: '☰', color: '#ff9500', onPress: () => { void loadDetail(); setShowHistory((v) => !v); setStatusMsg('history: refreshed'); } },
-                  { label: 'On', glyph: '●', color: '#34c759', onPress: () => void toggleLocation(true) },
-                  { label: 'Off', glyph: '○', color: '#ff3b30', onPress: () => void toggleLocation(false) },
-                  { label: 'Status', glyph: 'ℹ', color: '#8e8e93', onPress: () => void runStatus() },
-                ].map((a) => (
-                  <Pressable
-                    key={a.label}
-                    disabled={busy}
-                    onPress={a.onPress}
-                    style={[styles.locActionTile, { borderColor: a.color + '55' }]}>
-                    <View style={[styles.locActionIcon, { backgroundColor: a.color + '22' }]}>
-                      <ThemedText style={{ fontSize: 16, lineHeight: 18 }}>{a.glyph}</ThemedText>
-                    </View>
-                    <ThemedText type="smallBold" style={{ fontSize: 11 }}>{a.label}</ThemedText>
-                  </Pressable>
-                ))}
+                <Pressable disabled={busy} onPress={() => void runLocate()} style={[styles.locActionTile, { borderColor: '#3c87f755' }]}>
+                  <View style={[styles.locActionIcon, { backgroundColor: '#3c87f722' }]}>
+                    <ThemedText style={{ fontSize: 16, lineHeight: 18 }}>⊙</ThemedText>
+                  </View>
+                  <ThemedText type="smallBold" style={{ fontSize: 11 }}>Locate</ThemedText>
+                </Pressable>
+                <Pressable disabled={busy} onPress={() => void runLast()} style={[styles.locActionTile, { borderColor: '#5856d655' }]}>
+                  <View style={[styles.locActionIcon, { backgroundColor: '#5856d622' }]}>
+                    <ThemedText style={{ fontSize: 16, lineHeight: 18 }}>↺</ThemedText>
+                  </View>
+                  <ThemedText type="smallBold" style={{ fontSize: 11 }}>Last</ThemedText>
+                </Pressable>
+                <Pressable disabled={busy} onPress={() => void runLive()} style={[styles.locActionTile, { borderColor: '#34c75955' }]}>
+                  <View style={[styles.locActionIcon, { backgroundColor: '#34c75922' }]}>
+                    <ThemedText style={{ fontSize: 16, lineHeight: 18 }}>◉</ThemedText>
+                  </View>
+                  <ThemedText type="smallBold" style={{ fontSize: 11 }}>Live ×5</ThemedText>
+                </Pressable>
+                <Pressable
+                  disabled={busy}
+                  onPress={() => { void loadDetail(); setShowHistory((v) => !v); setStatusMsg('history: refreshed'); }}
+                  style={[styles.locActionTile, { borderColor: '#ff950055' }]}>
+                  <View style={[styles.locActionIcon, { backgroundColor: '#ff950022' }]}>
+                    <ThemedText style={{ fontSize: 16, lineHeight: 18 }}>☰</ThemedText>
+                  </View>
+                  <ThemedText type="smallBold" style={{ fontSize: 11 }}>History</ThemedText>
+                </Pressable>
+                <Pressable disabled={busy} onPress={() => void toggleLocation(true)} style={[styles.locActionTile, { borderColor: '#34c75955' }]}>
+                  <View style={[styles.locActionIcon, { backgroundColor: '#34c75922' }]}>
+                    <ThemedText style={{ fontSize: 16, lineHeight: 18 }}>●</ThemedText>
+                  </View>
+                  <ThemedText type="smallBold" style={{ fontSize: 11 }}>On</ThemedText>
+                </Pressable>
+                <Pressable disabled={busy} onPress={() => void toggleLocation(false)} style={[styles.locActionTile, { borderColor: '#ff3b3055' }]}>
+                  <View style={[styles.locActionIcon, { backgroundColor: '#ff3b3022' }]}>
+                    <ThemedText style={{ fontSize: 16, lineHeight: 18 }}>○</ThemedText>
+                  </View>
+                  <ThemedText type="smallBold" style={{ fontSize: 11 }}>Off</ThemedText>
+                </Pressable>
+                <Pressable disabled={busy} onPress={() => void runStatus()} style={[styles.locActionTile, { borderColor: '#8e8e9355' }]}>
+                  <View style={[styles.locActionIcon, { backgroundColor: '#8e8e9322' }]}>
+                    <ThemedText style={{ fontSize: 16, lineHeight: 18 }}>ℹ</ThemedText>
+                  </View>
+                  <ThemedText type="smallBold" style={{ fontSize: 11 }}>Status</ThemedText>
+                </Pressable>
               </View>
 
               {/* Live ×5 results */}

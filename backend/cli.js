@@ -346,6 +346,28 @@ function connect() {
       }
     });
     ws.on('message', (data) => {
+      // Binary file-stream chunk (kind=4): [kind u8][headerLen u16be]
+      // [header JSON][raw bytes] — routed to the streaming pending entry.
+      if (Buffer.isBuffer(data) && data.length >= 3 && data[0] === 4) {
+        try {
+          const headerLen = data.readUInt16BE(1);
+          if (3 + headerLen <= data.length) {
+            const header = JSON.parse(data.subarray(3, 3 + headerLen).toString('utf8'));
+            const entry = state.pending.get(header.id);
+            if (entry?.onChunk) {
+              entry.received += data.length - 3 - headerLen;
+              entry.armIdle?.();
+              try { entry.onChunk(data.subarray(3 + headerLen), header); } catch { /* ignore sink errors */ }
+              if (header.final) {
+                state.pending.delete(header.id);
+                clearTimeout(entry.timer);
+                entry.resolve({ total: Number(header.total) || entry.received, size: entry.received });
+              }
+            }
+          }
+        } catch { /* malformed frame: drop */ }
+        return;
+      }
       let msg;
       try {
         msg = JSON.parse(data.toString());
@@ -538,6 +560,63 @@ function cmd(name, args, timeoutMs, extra = {}) {
     state.pending.set(id, { resolve, reject, timer });
     state.ws.send(JSON.stringify({ t: 'cmd', id, deviceId: state.activeDeviceId, cmd: name, args: args || {}, ...extra }));
   });
+}
+
+// Streamed binary command (fs_chunk_bin): onChunk(rawBytes, header) per
+// 64KiB frame; resolves {total, size} on the final frame. The timeout is
+// an idle timeout renewed per chunk, so slow links stall rather than fail.
+function cmdBinary(name, args, onChunk, idleMs = 30000) {
+  return new Promise((resolve, reject) => {
+    if (!state.open) {
+      reject(new Error('not connected to server'));
+      return;
+    }
+    if (!state.activeDeviceId) {
+      reject(new Error('no target device selected — run "devices" or pass --device <id>'));
+      return;
+    }
+    const id = state.nextId;
+    state.nextId += 1;
+    const entry = { resolve, reject, onChunk, received: 0, timer: null, armIdle: null };
+    entry.armIdle = () => {
+      clearTimeout(entry.timer);
+      entry.timer = setTimeout(() => {
+        state.pending.delete(id);
+        reject(new Error(`${name} timed out`));
+      }, idleMs);
+    };
+    entry.armIdle();
+    state.pending.set(id, entry);
+    state.ws.send(JSON.stringify({ t: 'cmd', id, deviceId: state.activeDeviceId, cmd: name, args: args || {}, timeoutMs: idleMs }));
+  });
+}
+
+// Download a remote file to an open fd: binary streaming first, falling
+// back to the legacy fs_chunk/base64 loop when the phone APK predates
+// fs_chunk_bin (error before any byte arrived). A failure mid-stream is
+// rethrown rather than restarting from zero with a corrupt mix.
+async function downloadToFd(remotePath, fd, onProgress) {
+  let offset = 0;
+  try {
+    await cmdBinary('fs_chunk_bin', { path: remotePath }, (chunk, meta) => {
+      fs.writeSync(fd, chunk);
+      offset += chunk.length;
+      onProgress?.(offset, meta.total);
+    });
+    return offset;
+  } catch (e) {
+    if (offset > 0) throw e;
+    while (true) {
+      const chunk = await cmd('fs_chunk', { path: remotePath, start: offset, length: 524288 }, 60000);
+      if (!chunk.b64) break;
+      const buf = Buffer.from(chunk.b64, 'base64');
+      fs.writeSync(fd, buf);
+      offset += chunk.size;
+      onProgress?.(offset, chunk.total);
+      if (offset >= chunk.total) break;
+    }
+    return offset;
+  }
 }
 
 /* ---------- formatting ---------- */
@@ -1380,15 +1459,9 @@ const handlers = {
     fs.mkdirSync(path.dirname(finalDest), { recursive: true });
     const fd = fs.openSync(finalDest, 'w');
     try {
-      let offset = 0;
-      while (true) {
-        const chunk = await cmd('fs_chunk', { path: stat.path, start: offset, length: 524288 }, 60000);
-        if (!chunk.b64) break;
-        fs.writeSync(fd, Buffer.from(chunk.b64, 'base64'));
-        offset += chunk.size;
-        process.stdout.write(`\r${C.dim}downloading ${formatSize(offset)} / ${formatSize(chunk.total)}${C.reset}`);
-        if (offset >= chunk.total) break;
-      }
+      await downloadToFd(stat.path, fd, (offset, total) => {
+        process.stdout.write(`\r${C.dim}downloading ${formatSize(offset)} / ${formatSize(total)}${C.reset}`);
+      });
     } finally {
       fs.closeSync(fd);
     }
@@ -1410,15 +1483,9 @@ const handlers = {
     const tmpFile = path.join(tmpDir, stat.name);
     const fd = fs.openSync(tmpFile, 'w');
     try {
-      let offset = 0;
-      while (true) {
-        const chunk = await cmd('fs_chunk', { path: stat.path, start: offset, length: 1048576 }, 120000);
-        if (!chunk.b64) break;
-        fs.writeSync(fd, Buffer.from(chunk.b64, 'base64'));
-        offset += chunk.size;
-        process.stdout.write(`\r${C.dim}buffering ${formatSize(offset)} / ${formatSize(chunk.total)}${C.reset}`);
-        if (offset >= chunk.total) break;
-      }
+      await downloadToFd(stat.path, fd, (offset, total) => {
+        process.stdout.write(`\r${C.dim}buffering ${formatSize(offset)} / ${formatSize(total)}${C.reset}`);
+      });
     } finally {
       fs.closeSync(fd);
     }

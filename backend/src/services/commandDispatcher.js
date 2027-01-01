@@ -203,7 +203,25 @@ async function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}
   });
 
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const entry = {
+      resolve,
+      reject,
+      timer: null,
+      logId,
+      deviceId,
+      adminId: dev.admin_id,
+      actor,
+      cmd,
+      args,
+      adminWs: null,
+      clientCmdId: null,
+      deploymentTargetId,
+      // fs_chunk_bin over HTTP: binary chunks are accumulated in
+      // fileParts and resolved as legacy {b64} on the final frame.
+      fileParts: cmd === 'fs_chunk_bin' ? [] : null,
+      fileBytes: 0,
+    };
+    const fireTimeout = () => {
       pendingCommands.delete(id);
       (async () => {
         try {
@@ -220,22 +238,16 @@ async function sendRawCommand({ deviceId, actor, cmd: rawCmd, args: rawArgs = {}
         }
         reject(Object.assign(new Error(`${cmd} timed out`), { statusCode: 504 }));
       })();
-    }, timeoutMs);
+    };
+    // For streamed binary commands the timer is an idle timeout: renewed
+    // on every chunk so a long transfer only fails when it stalls.
+    entry.renewTimer = () => {
+      clearTimeout(entry.timer);
+      entry.timer = setTimeout(fireTimeout, timeoutMs);
+    };
+    entry.timer = setTimeout(fireTimeout, timeoutMs);
 
-    pendingCommands.set(id, {
-      resolve,
-      reject,
-      timer,
-      logId,
-      deviceId,
-      adminId: dev.admin_id,
-      actor,
-      cmd,
-      args,
-      adminWs: null,
-      clientCmdId: null,
-      deploymentTargetId,
-    });
+    pendingCommands.set(id, entry);
 
     registry.sendWs(deviceWs, { t: 'cmd', id, cmd, args });
     if (onCommandSent) {
@@ -284,17 +296,16 @@ async function dispatchFromAdminWs({ ws, user, msg }) {
     args,
   });
 
-  const timer = setTimeout(() => {
-    pendingCommands.delete(id);
-    commandsRepo.finishLog(logId, { ok: false, error: `${cmd} timed out` })
-      .catch((err) => console.error('[dispatcher] timeout bookkeeping failed:', err.message));
-    registry.sendWs(ws, { t: 'res', id: clientCmdId, deviceId, cmd, ok: false, err: `${cmd} timed out` });
-  }, 60000);
-
-  pendingCommands.set(id, {
+  // fs_chunk_bin streams many binary frames for one command: its timer is
+  // an idle timeout (renewed per chunk) using the caller's timeoutMs.
+  // Legacy commands keep the fixed 60s request/response budget.
+  const timeoutMs = cmd === 'fs_chunk_bin'
+    ? Math.min(120000, Math.max(2000, Number(msg.timeoutMs) || 30000))
+    : 60000;
+  const entry = {
     resolve: null,
     reject: null,
-    timer,
+    timer: null,
     logId,
     deviceId,
     adminId: dev.admin_id,
@@ -303,7 +314,22 @@ async function dispatchFromAdminWs({ ws, user, msg }) {
     args,
     adminWs: ws,
     clientCmdId,
-  });
+    fileParts: null,
+    fileBytes: 0,
+  };
+  const fireTimeout = () => {
+    pendingCommands.delete(id);
+    commandsRepo.finishLog(logId, { ok: false, error: `${cmd} timed out` })
+      .catch((err) => console.error('[dispatcher] timeout bookkeeping failed:', err.message));
+    registry.sendWs(ws, { t: 'res', id: clientCmdId, deviceId, cmd, ok: false, err: `${cmd} timed out` });
+  };
+  entry.renewTimer = () => {
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(fireTimeout, timeoutMs);
+  };
+  entry.timer = setTimeout(fireTimeout, timeoutMs);
+
+  pendingCommands.set(id, entry);
 
   registry.sendWs(deviceWs, { t: 'cmd', id, cmd, args });
 }
@@ -414,10 +440,73 @@ async function handleDeviceResult(deviceId, msg) {
   }
 }
 
+// Binary file-stream chunks from the device (kind=4 frames, see gateway).
+// header: { id (backend cmd id), cmd, offset, total, size, final }
+// payload: raw file bytes for this chunk.
+//
+// WS-admin callers (web console, CLI) receive the frame forwarded verbatim
+// except the header id is rewritten to their clientCmdId; the final frame
+// completes the pending entry. HTTP callers (resolve-based) cannot receive
+// a stream, so chunks are accumulated and resolved as legacy {b64} at the
+// final frame — bounded to avoid unbounded memory on a bogus total.
+const MAX_ACCUMULATED_FILE_BYTES = 512 * 1024 * 1024;
+
+function handleDeviceBinaryChunk(deviceId, header, payload) {
+  const entry = pendingCommands.get(header.id);
+  if (!entry || entry.deviceId !== deviceId) return;
+  entry.renewTimer?.();
+
+  let forwardFrame = null;
+  if (entry.adminWs) {
+    const fwdHeader = { ...header, id: entry.clientCmdId };
+    const hj = Buffer.from(JSON.stringify(fwdHeader), 'utf8');
+    forwardFrame = Buffer.alloc(3 + hj.length + payload.length);
+    forwardFrame[0] = 4;
+    forwardFrame.writeUInt16BE(hj.length, 1);
+    hj.copy(forwardFrame, 3);
+    payload.copy(forwardFrame, 3 + hj.length);
+    registry.sendWsBinary(entry.adminWs, forwardFrame);
+  } else if (entry.resolve) {
+    entry.fileBytes += payload.length;
+    if (entry.fileBytes > MAX_ACCUMULATED_FILE_BYTES) {
+      pendingCommands.delete(header.id);
+      clearTimeout(entry.timer);
+      commandsRepo.finishLog(entry.logId, { ok: false, error: 'fs_chunk_bin file too large to buffer' })
+        .catch((err) => console.error('[dispatcher] finishLog failed:', err.message));
+      entry.reject(Object.assign(new Error('fs_chunk_bin file too large to buffer'), { statusCode: 413 }));
+      return;
+    }
+    entry.fileParts.push(Buffer.from(payload));
+  }
+
+  if (!header.final) return;
+  pendingCommands.delete(header.id);
+  clearTimeout(entry.timer);
+  commandsRepo.finishLog(entry.logId, {
+    ok: true,
+    resultSummary: `${Number(header.total) || 0} bytes streamed`,
+    error: null,
+  }).catch((err) => console.error('[dispatcher] finishLog failed:', err.message));
+  registry.pushLog('cmd', `${entry.cmd} ok`, { deviceId, adminId: entry.adminId });
+
+  if (entry.resolve) {
+    const size = entry.fileBytes;
+    const b64 = Buffer.concat(entry.fileParts, size).toString('base64');
+    entry.fileParts = null;
+    entry.resolve({
+      total: Number(header.total) || size,
+      offset: Number(entry.args?.start) || 0,
+      size,
+      b64,
+    });
+  }
+}
+
 module.exports = {
   sendRawCommand,
   dispatchFromAdminWs,
   handleDeviceResult,
+  handleDeviceBinaryChunk,
   handleAppStatus,
   resolveCmd,
   isBlockedForApiKey,

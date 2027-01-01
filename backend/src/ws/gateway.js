@@ -276,7 +276,25 @@ async function attachDeviceSocket(ws, initialToken) {
   // awaiting its queries (e.g. an app_status progress update), or the older
   // handler could overwrite the newer state when it resumes.
   let deviceMessageChain = Promise.resolve();
-  ws.on('message', (raw) => {
+  ws.on('message', (raw, isBinary) => {
+    if (isBinary) {
+      // Binary file-stream chunks (kind=4): [kind u8][headerLen u16be]
+      // [header JSON][payload]. Forwarded synchronously by the dispatcher
+      // (no DB work on the hot path), so they bypass the chain above.
+      try {
+        if (!deviceId) return;
+        const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+        if (buf.length < 3 || buf[0] !== 4) return;
+        const headerLen = buf.readUInt16BE(1);
+        if (3 + headerLen > buf.length) return;
+        const header = JSON.parse(buf.subarray(3, 3 + headerLen).toString('utf8'));
+        if (typeof header.id !== 'number') return;
+        dispatcher.handleDeviceBinaryChunk(deviceId, header, buf.subarray(3 + headerLen));
+      } catch (err) {
+        console.error('[ws] device binary message failed:', err.message);
+      }
+      return;
+    }
     deviceMessageChain = deviceMessageChain
       .then(() => onDeviceMessage(raw))
       .catch((err) => console.error('[ws] device message failed:', err.message));

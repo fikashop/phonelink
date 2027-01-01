@@ -139,6 +139,23 @@ function attachFakePhone(ws, name) {
           ? { total: 11, offset: 0, size: 11, b64: Buffer.from('hello world').toString('base64') }
           : { total: 11, offset: msg.args.start, size: 0, b64: '' });
         break;
+      case 'fs_chunk_bin': {
+        // Binary stream frames: [kind=4 u8][headerLen u16be][header JSON][bytes]
+        const start = Number(msg.args.start) || 0;
+        const len = msg.args.length != null ? Number(msg.args.length) : 11;
+        const payload = Buffer.from('hello world').subarray(start, Math.min(start + len, 11));
+        const header = Buffer.from(JSON.stringify({
+          t: 'file_chunk', id: msg.id, cmd: msg.cmd, offset: start,
+          total: 11, size: payload.length, final: true,
+        }));
+        const frame = Buffer.alloc(3 + header.length + payload.length);
+        frame[0] = 4;
+        frame.writeUInt16BE(header.length, 1);
+        header.copy(frame, 3);
+        payload.copy(frame, 3 + header.length);
+        ws.send(frame, { binary: true });
+        break;
+      }
       case 'locate':
         reply(true, {
           latitude: -1.2921,
@@ -380,6 +397,19 @@ async function main() {
     check('phone stays online after duplicate socket closes', alphaAfterDup?.isOnline === true);
     const pingAfterDup = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'ping', timeoutMs: 5000 }, admin1Token);
     check('commands still reach phone after duplicate socket closes', pingAfterDup.status === 200 && pingAfterDup.body?.ok === true);
+
+    // Binary file streaming: kind=4 frames are relayed to the admin socket
+    // with the header id rewritten to the client's command id.
+    const fcFramesBefore = admin1BinMsgs.length;
+    admin1Ws.send(JSON.stringify({ t: 'cmd', id: 424242, deviceId: claim1.body.device.id, cmd: 'fs_chunk_bin', args: { path: '/storage/emulated/0/note.txt', start: 0, length: 11 }, timeoutMs: 5000 }));
+    await wait(800);
+    const fcFrame = admin1BinMsgs.slice(fcFramesBefore).find((f) => {
+      if (f.length < 3 || f[0] !== 4) return false;
+      try { return JSON.parse(f.subarray(3, 3 + f.readUInt16BE(1)).toString()).id === 424242; } catch { return false; }
+    });
+    const fcPayload = fcFrame ? fcFrame.subarray(3 + fcFrame.readUInt16BE(1)).toString() : '';
+    const fcHeader = fcFrame ? JSON.parse(fcFrame.subarray(3, 3 + fcFrame.readUInt16BE(1)).toString()) : {};
+    check('fs_chunk_bin binary frame relayed to admin', fcPayload === 'hello world' && fcHeader.final === true && fcHeader.total === 11, fcPayload);
 
     // 6. Commands from Admin 1 & Top Admin
     const lockRes = await api('POST', `/api/devices/${claim1.body.device.id}/command`, { cmd: 'lock' }, admin1Token);
