@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { ShieldCheck } from 'lucide-react';
 import { useConsole } from '@/lib/console';
 import { api } from '@/lib/api';
 import { deviceName, fmtDate, timeAgo } from '@/lib/format';
@@ -97,7 +98,7 @@ export default function DashboardPage() {
         <div className="card">
           <h3>Security Attention</h3>
           <div className="row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-            <Link href="/console/policies">⛨ Review compliance rules →</Link>
+            <Link href="/console/policies"><ShieldCheck size={14} aria-hidden style={{ verticalAlign: '-2px', marginRight: 5 }} />Review compliance rules →</Link>
             <span className="small dim">{stats.noOwner} device(s) without Device Owner · {stats.noAccessibility} without Accessibility service</span>
             <span className="small dim">{stats.lowBattery} device(s) at ≤20% battery · {stats.stale} not seen in 7+ days</span>
           </div>

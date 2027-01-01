@@ -3,10 +3,15 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import {
+  BarChart3, Crown, FolderOpen, History, LayoutDashboard, LayoutGrid, LogOut, MapPin, Menu, Moon,
+  QrCode, Rocket, Search, Settings, ShieldCheck, Smartphone, Sun, Users, Warehouse,
+  type LucideIcon,
+} from 'lucide-react';
 import { useConsole } from '@/lib/console';
 import { Spinner } from './ui';
 
-interface NavItem { href: string; label: string; icon: string; count?: string; }
+interface NavItem { href: string; label: string; icon: LucideIcon; count?: string; }
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -57,35 +62,35 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     {
       title: 'Command',
       items: [
-        { href: '/console/dashboard', label: 'Dashboard', icon: '▣' },
-        { href: '/console/devices', label: 'Devices', icon: '▤', count: `${onlineCount}/${devices.length}` },
+        { href: '/console/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+        { href: '/console/devices', label: 'Devices', icon: Smartphone, count: `${onlineCount}/${devices.length}` },
       ],
     },
     {
       title: 'Fleet',
       items: [
-        { href: '/console/enroll', label: 'Enrollment', icon: '＋' },
-        { href: '/console/policies', label: 'Policies & Compliance', icon: '⛨' },
-        { href: '/console/apps', label: 'Apps', icon: '▦' },
-        { href: '/console/deployments', label: 'Deployments', icon: '⤓' },
-        { href: '/console/content', label: 'Content & Files', icon: '▥' },
+        { href: '/console/enroll', label: 'Enrollment', icon: QrCode },
+        { href: '/console/policies', label: 'Policies & Compliance', icon: ShieldCheck },
+        { href: '/console/apps', label: 'Apps', icon: LayoutGrid },
+        { href: '/console/deployments', label: 'Deployments', icon: Rocket },
+        { href: '/console/content', label: 'Content & Files', icon: FolderOpen },
       ],
     },
     {
       title: 'Operations',
       items: [
-        { href: '/console/location', label: 'Location', icon: '◎' },
-        { href: '/console/reports', label: 'Reports', icon: '☰' },
-        { href: '/console/audit', label: 'Audit Log', icon: '≣' },
-        { href: '/console/apk-hangar', label: 'APK Hangar', icon: '✈' },
+        { href: '/console/location', label: 'Location', icon: MapPin },
+        { href: '/console/reports', label: 'Reports', icon: BarChart3 },
+        { href: '/console/audit', label: 'Audit Log', icon: History },
+        { href: '/console/apk-hangar', label: 'APK Hangar', icon: Warehouse },
       ],
     },
     {
       title: 'Administration',
       items: [
-        ...(isTopAdmin ? [{ href: '/console/users', label: 'Administrators', icon: '⚿' } as NavItem] : []),
-        ...(isTopAdmin ? [{ href: '/console/top-admin', label: 'Top Admin Monitor', icon: '★' } as NavItem] : []),
-        { href: '/console/settings', label: 'Settings', icon: '⚙' },
+        ...(isTopAdmin ? [{ href: '/console/users', label: 'Administrators', icon: Users } as NavItem] : []),
+        ...(isTopAdmin ? [{ href: '/console/top-admin', label: 'Top Admin Monitor', icon: Crown } as NavItem] : []),
+        { href: '/console/settings', label: 'Settings', icon: Settings },
       ],
     },
   ];
@@ -120,9 +125,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               const active = item.href === '/console/devices'
                 ? pathname === '/console/devices' || pathname.startsWith('/console/devices/')
                 : pathname === item.href || pathname.startsWith(`${item.href}/`);
+              const Icon = item.icon;
               return (
                 <Link key={item.href} href={item.href} className={`nav-item${active ? ' active' : ''}`}>
-                  <span className="nav-ico">{item.icon}</span>
+                  <span className="nav-ico"><Icon size={17} strokeWidth={2} aria-hidden /></span>
                   <span>{item.label}</span>
                   {item.count ? <span className="nav-count">{item.count}</span> : null}
                 </Link>
@@ -144,9 +150,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             aria-label="Toggle navigation menu"
             aria-expanded={navOpen}
           >
-            ☰
+            <Menu size={18} aria-hidden />
           </button>
           <form className="topbar-search" onSubmit={submitSearch}>
+            <Search size={15} aria-hidden className="topbar-search-ico" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -168,23 +175,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
             title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
           >
-            {theme === 'light' ? (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
-              </svg>
-            ) : (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-              </svg>
-            )}
+            {theme === 'light' ? <Moon size={16} aria-hidden /> : <Sun size={16} aria-hidden />}
             <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
           </button>
           <button
             className="ghost"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
             onClick={() => { logout(); router.replace('/console/login'); }}
           >
-            Logout
+            <LogOut size={15} aria-hidden /> Logout
           </button>
         </header>
         <main className="content">{children}</main>

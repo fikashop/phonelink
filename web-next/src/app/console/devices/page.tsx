@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { BatteryCharging } from 'lucide-react';
 import { useConsole } from '@/lib/console';
 import { deviceName, timeAgo } from '@/lib/format';
 import { EmptyState, StatusPill } from '@/components/ui';
@@ -109,7 +110,9 @@ export default function DevicesPage() {
                 </thead>
                 <tbody>
                   {filtered.map((d) => {
-                    const battery = typeof d.battery?.level === 'number' ? `${d.battery.level}%${d.battery.charging ? ' ⚡' : ''}` : '--';
+                    const battery = typeof d.battery?.level === 'number'
+                      ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{d.battery.level}%{d.battery.charging ? <BatteryCharging size={14} aria-hidden /> : null}</span>
+                      : '--';
                     const net = d.network?.type || (d.network?.online ? 'online' : '--');
                     return (
                       <tr key={d.id} className="clickable" onClick={() => router.push(`/console/devices/${d.id}`)}>

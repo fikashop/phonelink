@@ -2,6 +2,7 @@
 
 import React, { use } from 'react';
 import { useRouter } from 'next/navigation';
+import { Check, X } from 'lucide-react';
 import { useConsole, useDevice } from '@/lib/console';
 import { api } from '@/lib/api';
 import { deviceName, fmtDate, GRANT_LABELS } from '@/lib/format';
@@ -113,7 +114,9 @@ export default function DeviceOverviewPage({ params }: { params: Promise<{ id: s
               const ok = Boolean(grants[k]);
               return (
                 <span key={k} className={`grant-badge ${ok ? 'grant-ok' : 'grant-no'}`}>
-                  {ok ? '✓' : '✕'} {GRANT_LABELS[k] || k}
+                  {ok
+                    ? <Check size={12} aria-hidden style={{ verticalAlign: '-2px', marginRight: 2 }} />
+                    : <X size={12} aria-hidden style={{ verticalAlign: '-2px', marginRight: 2 }} />} {GRANT_LABELS[k] || k}
                 </span>
               );
             })}

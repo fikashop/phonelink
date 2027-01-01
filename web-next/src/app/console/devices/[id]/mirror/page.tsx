@@ -1,6 +1,7 @@
 'use client';
 
 import React, { use, useCallback, useEffect, useRef, useState } from 'react';
+import { Lock, Volume1, Volume2 } from 'lucide-react';
 import { useConsole } from '@/lib/console';
 import { b64ToBytes, createE2eSession, decryptChunk, decryptChunkBytes, deriveSessionKey, type E2eSession } from '@/lib/screenCrypto';
 
@@ -943,7 +944,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           </div>
           <div className="mirror-badges">
             {streaming ? <span className="badge ok">streaming</span> : null}
-            {e2eState === 'encrypted' ? <span className="badge ok">🔒 E2E encrypted</span> : null}
+            {e2eState === 'encrypted' ? <span className="badge ok"><Lock size={12} aria-hidden style={{ verticalAlign: '-2px', marginRight: 4 }} />E2E encrypted</span> : null}
             {e2eState === 'negotiating' ? <span className="badge warn">negotiating E2E…</span> : null}
             {e2eState === 'unsupported' ? <span className="badge off">client app too old for E2E — update PhoneLink client</span> : null}
             {h264Active ? <span className="badge ok">H.264</span> : null}
@@ -1032,13 +1033,13 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
             >
               Mute
             </button>
-            <button className="ghost" title="Volume down" onClick={() => void runCommand(id, 'audio_volume_step', { step: -1 }, { silent: true })}>🔉</button>
+            <button className="ghost" title="Volume down" aria-label="Volume down" onClick={() => void runCommand(id, 'audio_volume_step', { step: -1 }, { silent: true })}><Volume1 size={16} aria-hidden /></button>
             <input
               type="range" min={0} max={1} step={0.05} value={volume} aria-label="Audio volume"
               onChange={(e) => setVolume(Number(e.target.value))}
               onMouseUp={(e) => void runCommand(id, 'audio_volume', { volume: Number((e.target as HTMLInputElement).value) }, { silent: true })}
             />
-            <button className="ghost" title="Volume up" onClick={() => void runCommand(id, 'audio_volume_step', { step: 1 }, { silent: true })}>🔊</button>
+            <button className="ghost" title="Volume up" aria-label="Volume up" onClick={() => void runCommand(id, 'audio_volume_step', { step: 1 }, { silent: true })}><Volume2 size={16} aria-hidden /></button>
           </div>
         </section>
 
@@ -1068,7 +1069,7 @@ export default function DeviceMirrorPage({ params }: { params: Promise<{ id: str
           <p className="small dim" style={{ marginTop: 10 }}>
             Click = tap · drag = swipe · mouse wheel = scroll. Requires PhoneLink accessibility
             service enabled on phone. Screen frames and audio are encrypted end-to-end
-            (phone ↔ this browser) with AES-256-GCM; the relay only forwards ciphertext.
+            (between phone and browser) with AES-256-GCM; the relay only forwards ciphertext.
           </p>
         </section>
       </aside>

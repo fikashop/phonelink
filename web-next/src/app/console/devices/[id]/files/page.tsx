@@ -1,6 +1,7 @@
 'use client';
 
 import React, { use, useCallback, useEffect, useRef, useState } from 'react';
+import { FileText, Folder } from 'lucide-react';
 import { useConsole } from '@/lib/console';
 import { b64ToBytes, bytesToB64, formatBytes, joinPath, parentPath } from '@/lib/format';
 import { Modal } from '@/components/ui';
@@ -200,7 +201,7 @@ export default function DeviceFilesPage({ params }: { params: Promise<{ id: stri
           <tbody>
             {dirs.map((e) => (
               <tr key={e.path}>
-                <td><button className="link-btn" onClick={() => void refresh(e.path)}><span>📁</span>{e.name}</button></td>
+                <td><button className="link-btn" onClick={() => void refresh(e.path)}><Folder size={15} aria-hidden style={{ marginRight: 6, verticalAlign: '-2px' }} />{e.name}</button></td>
                 <td className="dim">--</td>
                 <td>{e.modified ? new Date(e.modified).toLocaleString() : ''}</td>
                 <td className="actions-col">
@@ -212,7 +213,7 @@ export default function DeviceFilesPage({ params }: { params: Promise<{ id: stri
             ))}
             {files.map((e) => (
               <tr key={e.path}>
-                <td><button className="link-btn" onClick={() => void previewEntry(e.path, e.name)}><span>📄</span>{e.name}</button></td>
+                <td><button className="link-btn" onClick={() => void previewEntry(e.path, e.name)}><FileText size={15} aria-hidden style={{ marginRight: 6, verticalAlign: '-2px' }} />{e.name}</button></td>
                 <td className="dim">{formatBytes(e.size)}</td>
                 <td>{e.modified ? new Date(e.modified).toLocaleString() : ''}</td>
                 <td className="actions-col">
