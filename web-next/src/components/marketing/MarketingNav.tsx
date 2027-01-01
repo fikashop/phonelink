@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import PortalIcon from '@/components/PortalIcon';
@@ -48,13 +48,35 @@ export default function MarketingNav() {
   const pathname = usePathname() || '/';
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelClose = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  // Hover intent: closing is delayed briefly so crossing the gap between
+  // trigger and panel (or a slight diagonal detour) doesn't slam the menu.
+  const scheduleClose = (id: string) => {
+    cancelClose();
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setOpenMenu((cur) => (cur === id ? null : cur));
+    }, 250);
+  };
 
   useEffect(() => {
     setMobileOpen(false);
     setOpenMenu(null);
+    cancelClose();
   }, [pathname]);
 
+  useEffect(() => cancelClose, []);
+
   const closeAll = () => {
+    cancelClose();
     setOpenMenu(null);
     setMobileOpen(false);
   };
@@ -71,15 +93,15 @@ export default function MarketingNav() {
             <div
               key={menu.id}
               className="mkt-nav-menu"
-              onMouseEnter={() => setOpenMenu(menu.id)}
-              onMouseLeave={() => setOpenMenu((cur) => (cur === menu.id ? null : cur))}
+              onMouseEnter={() => { cancelClose(); setOpenMenu(menu.id); }}
+              onMouseLeave={() => scheduleClose(menu.id)}
             >
               <button
                 type="button"
                 className="mkt-nav-menu-btn"
                 aria-expanded={openMenu === menu.id}
                 aria-haspopup="true"
-                onClick={() => setOpenMenu((cur) => (cur === menu.id ? null : menu.id))}
+                onClick={() => { cancelClose(); setOpenMenu((cur) => (cur === menu.id ? null : menu.id)); }}
               >
                 {menu.label}
                 <PortalIcon name="chevron" className={openMenu === menu.id ? 'mkt-chev-open' : undefined} />
