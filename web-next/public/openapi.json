@@ -37,7 +37,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "PhoneLink API key",
-        "description": "Create a key in the authenticated PhoneLink console under Settings \u2192 Developer API Keys. Use the key in the Authorization header; never put it in a URL."
+        "description": "Create a key in the authenticated PhoneLink console under Settings → Developer API Keys. Use the key in the Authorization header; never put it in a URL."
       }
     },
     "parameters": {
@@ -86,7 +86,7 @@
             "minimum": 2000,
             "maximum": 120000,
             "default": 30000,
-            "description": "How long the relay waits for the device response. The server clamps values to 2,000\u2013120,000 ms."
+            "description": "How long the relay waits for the device response. The server clamps values to 2,000–120,000 ms."
           },
           "confirmPassword": {
             "type": "string",
@@ -96,7 +96,7 @@
         },
         "examples": [
           {
-            "cmd": "ring",
+            "cmd": "ping",
             "timeoutMs": 15000
           }
         ]
@@ -922,6 +922,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -1012,6 +1015,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -1022,6 +1028,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden for this device"
                 }
               }
             }
@@ -1032,6 +1041,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "device not found"
                 }
               }
             }
@@ -1066,7 +1078,7 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Maximum locations returned. Defaults to 5; the repository clamps the requested value to 1\u2013200.",
+            "description": "Maximum locations returned. Defaults to 5; the repository clamps the requested value to 1–200.",
             "schema": {
               "type": "integer",
               "default": 5,
@@ -1119,6 +1131,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -1129,6 +1144,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden for this device"
                 }
               }
             }
@@ -1139,6 +1157,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "device not found"
                 }
               }
             }
@@ -1173,7 +1194,7 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Maximum entries returned. Defaults to 50; the repository clamps the requested value to 1\u2013200.",
+            "description": "Maximum entries returned. Defaults to 50; the repository clamps the requested value to 1–200.",
             "schema": {
               "type": "integer",
               "default": 50,
@@ -1230,6 +1251,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -1240,6 +1264,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden for this device"
                 }
               }
             }
@@ -1250,6 +1277,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "device not found"
                 }
               }
             }
@@ -1317,6 +1347,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -1327,6 +1360,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden for this device"
                 }
               }
             }
@@ -1377,7 +1413,7 @@
                 "$ref": "#/components/schemas/CommandRequest"
               },
               "example": {
-                "cmd": "ring",
+                "cmd": "ping",
                 "timeoutMs": 15000
               }
             }
@@ -1393,9 +1429,9 @@
                 },
                 "example": {
                   "ok": true,
-                  "cmd": "ring",
+                  "cmd": "ping",
                   "data": {
-                    "result": "ringing"
+                    "pong": 1750000000000
                   }
                 }
               }
@@ -1422,6 +1458,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -1447,6 +1486,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "device not found"
                 }
               }
             }
@@ -1468,7 +1510,7 @@
                 },
                 "example": {
                   "ok": false,
-                  "cmd": "ring",
+                  "cmd": "ping",
                   "error": "too many commands for this API key, try again later"
                 }
               }
@@ -1483,7 +1525,7 @@
                 },
                 "example": {
                   "ok": false,
-                  "cmd": "ring",
+                  "cmd": "ping",
                   "error": "device is offline"
                 }
               }
@@ -1498,8 +1540,8 @@
                 },
                 "example": {
                   "ok": false,
-                  "cmd": "ring",
-                  "error": "ring timed out"
+                  "cmd": "ping",
+                  "error": "ping timed out"
                 }
               }
             }
@@ -1549,6 +1591,26 @@
                       }
                     }
                   }
+                },
+                "example": {
+                  "apps": [
+                    {
+                      "id": "app_123",
+                      "packageName": "com.example.capture",
+                      "name": "Capture App",
+                      "ownerUserId": "user_123",
+                      "ownerEmail": "admin@example.com",
+                      "visibility": "owner",
+                      "sharedUserIds": [],
+                      "createdBy": null,
+                      "createdAt": 1750000000000,
+                      "updatedAt": 1750000000000
+                    }
+                  ],
+                  "storage": {
+                    "usedBytes": 24691356,
+                    "quotaBytes": 536870912
+                  }
                 }
               }
             }
@@ -1559,6 +1621,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -1569,6 +1634,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "API keys cannot perform this action — sign in with your account session"
                 }
               }
             }
@@ -1692,6 +1760,34 @@
                       "$ref": "#/components/schemas/AppVersion"
                     }
                   }
+                },
+                "example": {
+                  "app": {
+                    "id": "app_123",
+                    "packageName": "com.example.capture",
+                    "name": "Capture App",
+                    "ownerUserId": "user_123",
+                    "ownerEmail": "admin@example.com",
+                    "visibility": "owner",
+                    "sharedUserIds": [],
+                    "createdBy": null,
+                    "createdAt": 1750000000000,
+                    "updatedAt": 1750000000000
+                  },
+                  "version": {
+                    "id": "ver_123",
+                    "appId": "app_123",
+                    "versionCode": 8,
+                    "versionName": "1.3.0",
+                    "minSdk": 26,
+                    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                    "signerSha256": null,
+                    "sizeBytes": 12345678,
+                    "releaseNotes": "",
+                    "uploadedBy": "user_123",
+                    "uploadedByEmail": "admin@example.com",
+                    "createdAt": 1750000000000
+                  }
                 }
               }
             }
@@ -1702,6 +1798,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Uploaded file is not an APK (zip) archive"
                 }
               }
             }
@@ -1712,6 +1811,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -1722,6 +1824,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Only the Top Admin can publish apps platform-wide or to selected administrators"
                 }
               }
             }
@@ -1732,6 +1837,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Version 1.3.0 (8) of com.example.capture already exists — uploaded versions are immutable, upload a higher versionCode"
                 }
               }
             }
@@ -1742,6 +1850,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "APK storage quota exceeded on this server — free space or raise PHONELINK_APK_DIR_MAX_BYTES"
                 }
               }
             }
@@ -1792,6 +1903,36 @@
                       }
                     }
                   }
+                },
+                "example": {
+                  "app": {
+                    "id": "app_123",
+                    "packageName": "com.example.capture",
+                    "name": "Capture App",
+                    "ownerUserId": "user_123",
+                    "ownerEmail": "admin@example.com",
+                    "visibility": "owner",
+                    "sharedUserIds": [],
+                    "createdBy": null,
+                    "createdAt": 1750000000000,
+                    "updatedAt": 1750000000000
+                  },
+                  "versions": [
+                    {
+                      "id": "ver_123",
+                      "appId": "app_123",
+                      "versionCode": 8,
+                      "versionName": "1.3.0",
+                      "minSdk": 26,
+                      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                      "signerSha256": null,
+                      "sizeBytes": 12345678,
+                      "releaseNotes": "",
+                      "uploadedBy": "user_123",
+                      "uploadedByEmail": "admin@example.com",
+                      "createdAt": 1750000000000
+                    }
+                  ]
                 }
               }
             }
@@ -1802,6 +1943,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -1812,6 +1956,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "application not found"
                 }
               }
             }
@@ -1869,6 +2016,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -1879,6 +2029,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "application version not found"
                 }
               }
             }
@@ -1933,6 +2086,23 @@
                       "format": "int64"
                     }
                   }
+                },
+                "example": {
+                  "deviceId": "device_123",
+                  "available": true,
+                  "apps": [
+                    {
+                      "packageName": "com.example.capture",
+                      "label": "Capture App",
+                      "versionName": "1.3.0",
+                      "versionCode": 8,
+                      "system": false,
+                      "enabled": true,
+                      "firstInstallTime": 1750000000000,
+                      "lastUpdateTime": 1750000000000
+                    }
+                  ],
+                  "reportedAt": 1750000001000
                 }
               }
             }
@@ -1943,6 +2113,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -1953,6 +2126,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden"
                 }
               }
             }
@@ -1963,6 +2139,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "device not found"
                 }
               }
             }
@@ -1999,6 +2178,30 @@
                       }
                     }
                   }
+                },
+                "example": {
+                  "deployments": [
+                    {
+                      "id": "dep_123",
+                      "appId": "app_123",
+                      "appVersionId": "ver_123",
+                      "packageName": "com.example.capture",
+                      "action": "install",
+                      "status": "running",
+                      "scheduledAt": null,
+                      "createdBy": "user_123",
+                      "createdAt": 1750000000000,
+                      "updatedAt": 1750000000000,
+                      "counts": {
+                        "total": 1,
+                        "active": 1,
+                        "installed": 0,
+                        "uninstalled": 0,
+                        "failed": 0,
+                        "cancelled": 0
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -2009,6 +2212,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -2057,6 +2263,45 @@
                       "$ref": "#/components/schemas/Deployment"
                     }
                   }
+                },
+                "example": {
+                  "deployment": {
+                    "id": "dep_123",
+                    "appId": "app_123",
+                    "appVersionId": "ver_123",
+                    "packageName": "com.example.capture",
+                    "action": "install",
+                    "status": "running",
+                    "scheduledAt": null,
+                    "createdBy": "user_123",
+                    "createdAt": 1750000000000,
+                    "updatedAt": 1750000000000,
+                    "counts": {
+                      "total": 1,
+                      "active": 1,
+                      "installed": 0,
+                      "uninstalled": 0,
+                      "failed": 0,
+                      "cancelled": 0
+                    },
+                    "targets": [
+                      {
+                        "id": "target_123",
+                        "deploymentId": "dep_123",
+                        "deviceId": "device_123",
+                        "status": "pending",
+                        "progress": null,
+                        "message": "",
+                        "error": null,
+                        "commandId": null,
+                        "attempts": 0,
+                        "startedAt": null,
+                        "finishedAt": null,
+                        "createdAt": 1750000000000,
+                        "updatedAt": 1750000000000
+                      }
+                    ]
+                  }
                 }
               }
             }
@@ -2067,6 +2312,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "action must be 'install', 'update' or 'uninstall'"
                 }
               }
             }
@@ -2077,6 +2325,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -2087,6 +2338,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "application is not available to your account"
                 }
               }
             }
@@ -2097,6 +2351,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "application version not found"
                 }
               }
             }
@@ -2141,6 +2398,45 @@
                       "$ref": "#/components/schemas/Deployment"
                     }
                   }
+                },
+                "example": {
+                  "deployment": {
+                    "id": "dep_123",
+                    "appId": "app_123",
+                    "appVersionId": "ver_123",
+                    "packageName": "com.example.capture",
+                    "action": "install",
+                    "status": "running",
+                    "scheduledAt": null,
+                    "createdBy": "user_123",
+                    "createdAt": 1750000000000,
+                    "updatedAt": 1750000000000,
+                    "counts": {
+                      "total": 1,
+                      "active": 1,
+                      "installed": 0,
+                      "uninstalled": 0,
+                      "failed": 0,
+                      "cancelled": 0
+                    },
+                    "targets": [
+                      {
+                        "id": "target_123",
+                        "deploymentId": "dep_123",
+                        "deviceId": "device_123",
+                        "status": "pending",
+                        "progress": null,
+                        "message": "",
+                        "error": null,
+                        "commandId": null,
+                        "attempts": 0,
+                        "startedAt": null,
+                        "finishedAt": null,
+                        "createdAt": 1750000000000,
+                        "updatedAt": 1750000000000
+                      }
+                    ]
+                  }
                 }
               }
             }
@@ -2151,6 +2447,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -2161,6 +2460,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden"
                 }
               }
             }
@@ -2171,6 +2473,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "deployment not found"
                 }
               }
             }
@@ -2215,6 +2520,45 @@
                       "$ref": "#/components/schemas/Deployment"
                     }
                   }
+                },
+                "example": {
+                  "deployment": {
+                    "id": "dep_123",
+                    "appId": "app_123",
+                    "appVersionId": "ver_123",
+                    "packageName": "com.example.capture",
+                    "action": "install",
+                    "status": "cancelled",
+                    "scheduledAt": null,
+                    "createdBy": "user_123",
+                    "createdAt": 1750000000000,
+                    "updatedAt": 1750000000000,
+                    "counts": {
+                      "total": 1,
+                      "active": 0,
+                      "installed": 0,
+                      "uninstalled": 0,
+                      "failed": 0,
+                      "cancelled": 1
+                    },
+                    "targets": [
+                      {
+                        "id": "target_123",
+                        "deploymentId": "dep_123",
+                        "deviceId": "device_123",
+                        "status": "cancelled",
+                        "progress": null,
+                        "message": "",
+                        "error": null,
+                        "commandId": null,
+                        "attempts": 0,
+                        "startedAt": null,
+                        "finishedAt": null,
+                        "createdAt": 1750000000000,
+                        "updatedAt": 1750000000000
+                      }
+                    ]
+                  }
                 }
               }
             }
@@ -2225,6 +2569,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -2235,6 +2582,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden"
                 }
               }
             }
@@ -2245,6 +2595,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "deployment not found"
                 }
               }
             }
@@ -2289,6 +2642,45 @@
                       "$ref": "#/components/schemas/Deployment"
                     }
                   }
+                },
+                "example": {
+                  "deployment": {
+                    "id": "dep_123",
+                    "appId": "app_123",
+                    "appVersionId": "ver_123",
+                    "packageName": "com.example.capture",
+                    "action": "install",
+                    "status": "running",
+                    "scheduledAt": null,
+                    "createdBy": "user_123",
+                    "createdAt": 1750000000000,
+                    "updatedAt": 1750000000000,
+                    "counts": {
+                      "total": 1,
+                      "active": 1,
+                      "installed": 0,
+                      "uninstalled": 0,
+                      "failed": 0,
+                      "cancelled": 0
+                    },
+                    "targets": [
+                      {
+                        "id": "target_123",
+                        "deploymentId": "dep_123",
+                        "deviceId": "device_123",
+                        "status": "pending",
+                        "progress": null,
+                        "message": "",
+                        "error": null,
+                        "commandId": null,
+                        "attempts": 1,
+                        "startedAt": null,
+                        "finishedAt": null,
+                        "createdAt": 1750000000000,
+                        "updatedAt": 1750000000000
+                      }
+                    ]
+                  }
                 }
               }
             }
@@ -2299,6 +2691,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "authentication required"
                 }
               }
             }
@@ -2309,6 +2704,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden"
                 }
               }
             }
@@ -2319,6 +2717,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "deployment not found"
                 }
               }
             }
@@ -2370,6 +2771,10 @@
                       ]
                     }
                   }
+                },
+                "example": {
+                  "ok": true,
+                  "id": "contact_123"
                 }
               }
             }
@@ -2380,6 +2785,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Please enter a valid email address."
                 }
               }
             }
@@ -2390,6 +2798,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "too many messages, try again later"
                 }
               }
             }
@@ -2410,7 +2821,7 @@
         "description": "Run commands allowed to API keys. This scope also includes devices:read."
       }
     ],
-    "keyManagement": "Create and revoke keys in the authenticated web console at Settings \u2192 Developer API Keys. Key management is not available using an API key.",
+    "keyManagement": "Create and revoke keys in the authenticated web console at Settings → Developer API Keys. Key management is not available using an API key.",
     "accountOnlyEndpoints": "App Repository (/api/apps*, /api/app-versions/*, /api/devices/{id}/installed-apps) and Deployments (/api/deployments*) require an account JWT session and are rejected for API keys. app_install and app_uninstall are likewise blocked for API keys; app_inventory and open_app follow the devices:command scope."
   },
   "x-phonelink-rateLimits": {
@@ -2717,7 +3128,7 @@
         },
         {
           "name": "audio_volume",
-          "summary": "Set media volume from 0\u2013100 (or 0.0\u20131.0).",
+          "summary": "Set media volume from 0–100 (or 0.0–1.0).",
           "args": [
             {
               "name": "volume",
@@ -3302,7 +3713,7 @@
               "name": "url",
               "type": "string",
               "required": true,
-              "description": "APK download URL, usually the deployment-scoped /api/app-versions/{id}/download?token=\u2026 URL."
+              "description": "APK download URL, usually the deployment-scoped /api/app-versions/{id}/download?token=… URL."
             },
             {
               "name": "sha256",

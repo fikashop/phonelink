@@ -37,6 +37,42 @@ function check(label, ok, extra) {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Docs guardrail: every JSON response in the published OpenAPI spec must
+// carry an example, non-command examples must not invent a `cmd` field,
+// and the command endpoint defaults to the neutral `ping` example.
+(function checkOpenApiExamples() {
+  let spec;
+  try {
+    spec = JSON.parse(fs.readFileSync(path.join(__dirname, '../../web-next/public/openapi.json'), 'utf8'));
+  } catch (e) {
+    check('openapi spec readable', false, e.message);
+    return;
+  }
+  const missing = [];
+  const strayCmd = [];
+  for (const [routePath, pathItem] of Object.entries(spec.paths || {})) {
+    for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
+      const op = pathItem[method];
+      if (!op) continue;
+      for (const [code, response] of Object.entries(op.responses || {})) {
+        const json = response?.content?.['application/json'];
+        if (!json) continue;
+        const example = json.example ?? Object.values(json.examples || {})[0]?.value;
+        if (example === undefined) missing.push(`${op.operationId} ${code}`);
+        if (op.operationId !== 'sendDeviceCommand' && example && typeof example === 'object' && !Array.isArray(example) && 'cmd' in example) {
+          strayCmd.push(`${op.operationId} ${code}`);
+        }
+      }
+      void routePath;
+    }
+  }
+  check('openapi JSON responses all carry examples', missing.length === 0, missing.slice(0, 8).join(', '));
+  check('non-command openapi examples carry no cmd field', strayCmd.length === 0, strayCmd.slice(0, 8).join(', '));
+  const cmdOp = Object.values(spec.paths || {}).flatMap((pi) => Object.values(pi)).find((o) => o?.operationId === 'sendDeviceCommand');
+  const defaultCmd = cmdOp?.requestBody?.content?.['application/json']?.example?.cmd;
+  check('command endpoint example defaults to ping', defaultCmd === 'ping', String(defaultCmd));
+})();
+
 function api(method, pathname, body = null, token = '') {
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : null;

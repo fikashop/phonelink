@@ -117,8 +117,37 @@ const blockedCommands = new Set<string>(spec['x-phonelink-commandPolicy']?.apiKe
 const allowedDpcCommands = new Set<string>(spec['x-phonelink-commandPolicy']?.dpcReadOnlyCommandsAllowed || []);
 const commandAliases = (spec['x-phonelink-aliases'] || {}) as Record<string, string>;
 
+// Neutral default for the command endpoint: key-allowed, needs no args,
+// and cannot change device state. The catalog/spec carry the real examples.
+const DEFAULT_COMMAND = 'ping';
+
+function canonicalCommand(name: string): string {
+  return commandAliases[name] || name;
+}
+
+function commandBodyExample(commandName: string): string {
+  const command = commandGroups.flatMap((group) => group.commands).find((entry) => entry.name === commandName);
+  const args: Record<string, unknown> = {};
+  for (const arg of command?.args || []) {
+    if (arg.default !== undefined) {
+      args[arg.name] = arg.default;
+    } else if (arg.required) {
+      args[arg.name] = arg.type === 'boolean'
+        ? false
+        : arg.type === 'number' || arg.type === 'integer'
+          ? 0
+          : arg.type === 'object'
+            ? {}
+            : arg.type === 'array'
+              ? []
+              : `<${arg.name}>`;
+    }
+  }
+  return JSON.stringify({ cmd: commandName, ...(Object.keys(args).length ? { args } : {}) }, null, 2);
+}
+
 function isApiKeyCommandAllowed(name: string): boolean {
-  const canonical = commandAliases[name] || name;
+  const canonical = canonicalCommand(name);
   if (blockedCommands.has(canonical)) return false;
   if (canonical.startsWith('dpc_') && !allowedDpcCommands.has(canonical)) return false;
   return true;
@@ -173,6 +202,20 @@ function readBodyExample(entry?: OperationEntry): string {
   const json = entry.operation.requestBody.content?.['application/json'];
   const example = getJsonExample(json) ?? json?.schema?.example ?? {};
   return JSON.stringify(example, null, 2);
+}
+
+function getRequestBodySchema(entry?: OperationEntry): any {
+  const schema = entry?.operation.requestBody?.content?.['application/json']?.schema;
+  if (!schema) return undefined;
+  return schema.$ref ? resolveReference(schema.$ref) : schema;
+}
+
+function requestFieldDetail(schema: any): string {
+  if (schema?.default !== undefined) return `default ${JSON.stringify(schema.default)}`;
+  if (schema?.minimum !== undefined || schema?.maximum !== undefined) {
+    return `${schema.minimum ?? '…'}–${schema.maximum ?? '…'}`;
+  }
+  return '';
 }
 
 function codeForRequest(
@@ -279,17 +322,58 @@ curl_close($ch);
 echo $status . " " . $body;`;
 }
 
-function responseSample(status: string, response: any): unknown {
+function responseSample(status: string, response: any, operationId = '', command = ''): unknown {
   const json = response?.content?.['application/json'];
   const example = getJsonExample(json);
+  const displayCommand = command || DEFAULT_COMMAND;
+  const canonical = canonicalCommand(displayCommand);
+
+  // The command endpoint's errors echo the submitted command and use the
+  // canonical (alias-resolved) name in messages, exactly as the relay
+  // returns them. These cases are derived from the command currently in
+  // the request body rather than from whichever example the spec carries.
+  if (operationId === 'sendDeviceCommand') {
+    if (status === '400') {
+      return command
+        ? { ok: false, cmd: displayCommand, error: `unknown command: ${canonical}` }
+        : { error: 'cmd is required' };
+    }
+    if (status === '403') {
+      if (!isApiKeyCommandAllowed(displayCommand)) {
+        return { ok: false, cmd: displayCommand, error: `${canonical} is blocked for API keys` };
+      }
+      if (canonical === 'wipe_data') {
+        return { ok: false, cmd: displayCommand, error: 'admin password confirmation is required for wipe_data' };
+      }
+      return { error: 'forbidden for this device' };
+    }
+    if (status === '404') return { error: 'device not found' };
+    if (status === '413' && canonical === 'fs_chunk_bin') {
+      return { ok: false, cmd: displayCommand, error: 'fs_chunk_bin file too large to buffer' };
+    }
+    if (status === '429') return { ok: false, cmd: displayCommand, error: 'too many commands for this API key, try again later' };
+    if (status === '503') return { ok: false, cmd: displayCommand, error: 'device is offline' };
+    if (status === '504') return { ok: false, cmd: displayCommand, error: `${canonical} timed out` };
+    if (status.startsWith('5')) return { ok: false, cmd: displayCommand, error: 'internal server error' };
+    if (status.startsWith('2') && example && typeof example === 'object' && !Array.isArray(example)) {
+      const specExample = example as Record<string, unknown>;
+      // Only reuse the spec's success payload when it was written for this
+      // command; otherwise show the envelope with an empty data object.
+      if (typeof specExample.cmd === 'string' && canonicalCommand(specExample.cmd) === canonical) {
+        return { ...specExample, cmd: displayCommand };
+      }
+      return { ok: true, cmd: displayCommand, data: {} };
+    }
+  }
+
   if (example !== undefined) return example;
   if (status === '401') return { error: 'authentication required' };
-  if (status === '403') return { error: 'forbidden for this device' };
-  if (status === '404') return { error: 'device not found' };
-  if (status === '429') return { ok: false, cmd: 'ring', error: 'too many commands for this API key, try again later' };
-  if (status === '503') return { ok: false, cmd: 'ring', error: 'device is offline' };
-  if (status === '504') return { ok: false, cmd: 'ring', error: 'ring timed out' };
-  if (status === '400') return { ok: false, cmd: 'unknown', error: 'unknown command' };
+  if (status === '403') return { error: 'forbidden' };
+  if (status === '404') return { error: 'not found' };
+  if (status === '400') return { error: 'invalid request' };
+  if (status === '409') return { error: 'conflict' };
+  if (status === '413') return { error: 'payload too large' };
+  if (status.startsWith('5')) return { error: 'internal server error' };
   return undefined;
 }
 
@@ -335,7 +419,7 @@ function LanguageSelector({
 
 export default function DocsPage() {
   const [selectedId, setSelectedId] = useState('sendDeviceCommand');
-  const [selectedCommand, setSelectedCommand] = useState('ring');
+  const [selectedCommand, setSelectedCommand] = useState(DEFAULT_COMMAND);
   const [endpointSearch, setEndpointSearch] = useState('');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [pathValues, setPathValues] = useState<Record<string, string>>({});
@@ -401,11 +485,25 @@ export default function DocsPage() {
   const requiresKey = Boolean(selectedEntry && (selectedEntry.operation.security || []).length > 0);
   const requiredScopes = selectedEntry?.operation['x-required-scopes'] || [];
   const isBodyEditable = Boolean(selectedEntry?.operation.requestBody);
-  const currentCommand = (() => {
-    if (selectedEntry?.id !== 'sendDeviceCommand') return selectedCommand;
-    try { return String(JSON.parse(requestBody || '{}').cmd || selectedCommand); } catch { return selectedCommand; }
+  const parsedBodyCommand = (() => {
+    if (selectedEntry?.id !== 'sendDeviceCommand') return '';
+    try { return String(JSON.parse(requestBody || '{}').cmd || ''); } catch { return ''; }
   })();
+  const currentCommand = parsedBodyCommand || selectedCommand;
   const currentCommandAllowed = isApiKeyCommandAllowed(currentCommand);
+  const requestBodySchema = selectedEntry ? getRequestBodySchema(selectedEntry) : undefined;
+  const requestBodyFields = requestBodySchema?.properties
+    ? Object.entries(requestBodySchema.properties).map(([name, rawSchema]: [string, any]) => ({
+        name,
+        schema: rawSchema?.$ref ? resolveReference(rawSchema.$ref) : rawSchema,
+        required: (requestBodySchema.required || []).includes(name),
+      }))
+    : [];
+  const requestBodyError = (() => {
+    if (!isBodyEditable) return null;
+    if (!requestBody.trim()) return 'Request body is empty.';
+    try { JSON.parse(requestBody); return null; } catch (e) { return e instanceof Error ? e.message : 'Invalid JSON'; }
+  })();
 
   const flatCommands = useMemo(
     () => commandGroups.flatMap((group) => group.commands.map((command) => ({ ...command, group: group.name }))),
@@ -431,7 +529,9 @@ export default function DocsPage() {
   const selectItem = (id: string, operationId?: string) => {
     const nextId = operationId || id;
     setSelectedId(nextId);
-    setSelectedCommand('ring');
+    // Only the command endpoint has a command to reset; leave the last
+    // choice untouched when navigating anywhere else.
+    if (nextId === 'sendDeviceCommand') setSelectedCommand(DEFAULT_COMMAND);
     setPathValues({});
     setQueryValues({});
     setResponse(null);
@@ -446,10 +546,15 @@ export default function DocsPage() {
     setSelectedCommand(commandName);
     setPathValues({});
     setQueryValues({});
-    setRequestBody(JSON.stringify({ cmd: commandName }, null, 2));
+    setRequestBody(commandBodyExample(commandName));
     setResponse(null);
     setNavOpen(false);
     setTryMode(false);
+  };
+
+  const formatRequestBody = () => {
+    if (requestBodyError) return;
+    try { setRequestBody(JSON.stringify(JSON.parse(requestBody), null, 2)); } catch { /* validated above */ }
   };
 
   const tryIt = () => {
@@ -723,6 +828,24 @@ export default function DocsPage() {
                     <span className="docs-content-type">application/json</span>
                   </div>
                   <p>{selectedEntry.operation.requestBody.description || 'JSON request body.'}</p>
+                  {requestBodyFields.length ? (
+                    <div className="docs-parameter-list docs-body-field-list">
+                      {requestBodyFields.map((field) => (
+                        <div className="docs-parameter-row" key={`body-${field.name}`}>
+                          <div className="docs-parameter-description">
+                            <div>
+                              <code className="param-name">{field.name}</code>
+                              <span className="param-type">{field.schema?.type || 'value'}</span>
+                              {field.required ? <span className="param-required">required</span> : <span className="param-optional">optional</span>}
+                              {field.schema?.writeOnly ? <span className="param-optional">write-only</span> : null}
+                            </div>
+                            <p>{field.schema?.description || 'JSON request body field.'}</p>
+                          </div>
+                          <span className="docs-body-field-detail">{requestFieldDetail(field.schema)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                   <textarea
                     className="docs-body-editor"
                     id="docs-body-editor"
@@ -731,7 +854,13 @@ export default function DocsPage() {
                     value={requestBody}
                     onChange={(event) => setRequestBody(event.target.value)}
                   />
-                  <p className="docs-helper-text">Edit this JSON before using Try It. For device commands, <code>cmd</code> names a supported Android command and <code>args</code> holds its command-specific fields.</p>
+                  <div className="docs-body-tools">
+                    {requestBodyError
+                      ? <p className="docs-body-error" role="alert">Invalid JSON: {requestBodyError}</p>
+                      : <p className="docs-helper-text">Valid JSON. Edit before using Try It.</p>}
+                    <button type="button" className="docs-body-format-button" onClick={formatRequestBody} disabled={Boolean(requestBodyError)}>Format JSON</button>
+                  </div>
+                  <p className="docs-helper-text">For device commands, <code>cmd</code> names a supported Android command and <code>args</code> holds its command-specific fields.</p>
                 </section>
               ) : null}
 
@@ -744,7 +873,10 @@ export default function DocsPage() {
                     </span>
                   </div>
                   <p>
-                    <code>ring</code> is a server alias for <code>vibrate</code>. This request returns the command result in <code>data</code>.
+                    {commandAliases[currentCommand]
+                      ? <><code>{currentCommand}</code> is a server alias for <code>{canonicalCommand(currentCommand)}</code>. </>
+                      : null}
+                    This request returns the command result in <code>data</code>.
                     API keys require <code>devices:command</code>; the default command limit is 120 requests per minute per key.
                   </p>
                   {!currentCommandAllowed ? <p className="docs-policy-warning">This command is blocked for API keys. The relay enforces this policy even if a request is edited manually.</p> : null}
@@ -756,7 +888,7 @@ export default function DocsPage() {
                 <h2>Responses</h2>
                 <div className="docs-response-list">
                   {Object.entries(selectedEntry.operation.responses || {}).map(([status, value]: [string, any]) => {
-                    const sample = responseSample(status, value);
+                    const sample = responseSample(status, value, selectedEntry.id, parsedBodyCommand);
                     return (
                       <details className="docs-response-detail" key={status}>
                         <summary>
@@ -858,7 +990,7 @@ export default function DocsPage() {
               <p className="docs-description">Examples use environment variables and the implemented command route. They never include a real API key.</p>
               <LanguageSelector value={language} onChange={setLanguage} variant="light" />
               <pre className="docs-light-code"><code>{codeForRequest(language, operationById.get('sendDeviceCommand'), {}, {}, readBodyExample(operationById.get('sendDeviceCommand')), 'https://phonelink.fikashop.app')}</code></pre>
-              <p>Set <code>BASE</code>, <code>DEVICE_ID</code>, and <code>TOKEN</code> in your environment. Use a command-scoped key for the <code>ring</code> example.</p>
+              <p>Set <code>BASE</code>, <code>DEVICE_ID</code>, and <code>TOKEN</code> in your environment. Use a command-scoped key for the <code>ping</code> example.</p>
               <Link href="/docs?operation=sendDeviceCommand" className="docs-text-link">Open the command endpoint <PortalIcon name="arrow-right" /></Link>
             </section>
           ) : isCliPage ? (
