@@ -311,7 +311,7 @@ const ENTRIES: Release[] = [
     version: '2.8.0',
     date: '2027-01-01',
     title: 'Binary-streamed downloads, accessibility actions & faster mirror defaults',
-    summary: 'Downloads stream as binary frames instead of base64 JSON, accessibility actions now mean what they say, and screen sharing defaults to 30 fps.',
+    summary: 'Downloads stream as binary frames instead of base64 JSON, accessibility actions now mean what they say, and screen sharing defaults to 30 fps. Works with any v2 relay; binary downloads, accessibility on/off and screen keyframe need the first agent build after 2.2.9 (older agents use automatic fallbacks).',
     sections: {
       Added: [
         '`download` and `play` stream files via the binary fs_chunk_bin protocol (64 KiB raw frames), falling back to legacy chunked base64 on older agents.',
@@ -322,6 +322,11 @@ const ENTRIES: Release[] = [
       Changed: [
         '`screen start` defaults to 720/30/70 (was 720/8/70) for near-real-time mirroring.',
         '`accessibility on/off` no longer toggle the permitted-services lock — use block/allow for that.',
+      ],
+      Deprecated: [
+        'Pre-2.8.0 `accessibility on|off` permit semantics (on = lock, off = clear lock) — use block/allow for the lock.',
+        'Alias words `lock`/`unlock`/`enable`/`disable`/`clear` for accessibility actions (still accepted).',
+        'Legacy base64 `fs_chunk` download path (automatic fallback for older agents only).',
       ],
     },
   },

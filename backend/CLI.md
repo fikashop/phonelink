@@ -141,6 +141,24 @@ The four accessibility actions are separate so the names match what they do:
 `lock`/`unlock`/`enable`/`disable`/`clear` remain accepted as aliases
 (lock = block, unlock = allow, enable = on, disable = off).
 
+### Compatibility & deprecations (CLI 2.8.0)
+
+CLI 2.8.0 works against any v2 relay — no server upgrade required. Feature
+support depends on the agent build on the target phone:
+
+- Binary-streamed `download`/`play`, `accessibility on|off`, and
+  `screen keyframe` need the first agent build after 2.2.9. On older agents
+  the CLI falls back automatically: downloads use the legacy chunked path,
+  `accessibility on` locks the policy, and `accessibility off` reports that
+  an updated agent is required.
+- `block`/`allow`, the 30 fps screen-start default, and the
+  `policy status` active/locked lines work on older agents too.
+
+Deprecated in 2.8.0 (still accepted, may be removed in a future major):
+the pre-2.8.0 `accessibility on|off` permit semantics (on = lock,
+off = clear lock), the alias words `lock`/`unlock`/`enable`/`disable`/`clear`,
+and the legacy base64 `fs_chunk` download path (fallback for older agents only).
+
 `policy` and `accessibility` require the app to hold Device Owner (or active
 Device Admin where noted); otherwise the phone returns a `device_owner_required`
 error.

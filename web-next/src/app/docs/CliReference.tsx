@@ -114,6 +114,21 @@ phonelink --host phonelink.fikashop.app --tls login client@example.com <your-pas
         <CodeExample code={`phonelink logout   # clear the saved session`} />
       </section>
 
+      <section className="docs-reference-section" id="cli-compatibility">
+        <h2>Compatibility &amp; deprecations</h2>
+        <p>CLI <strong>2.8.0</strong> works against any v2 relay — no server upgrade required. Feature support depends on the agent build on the target phone:</p>
+        <ul className="docs-bullet-list">
+          <li><strong>Binary-streamed <code>download</code>/<code>play</code>, <code>accessibility on|off</code>, <code>screen keyframe</code></strong> — need the first agent build after 2.2.9. On older agents the CLI falls back automatically: downloads use the legacy chunked path, <code>accessibility on</code> locks the policy, and <code>accessibility off</code> reports that an updated agent is required.</li>
+          <li><strong><code>block</code>/<code>allow</code>, 30 fps screen start, <code>policy status</code> active/locked lines</strong> — work on older agents too (via the legacy permit flag / existing status commands).</li>
+        </ul>
+        <p><strong>Deprecated in 2.8.0</strong> (still accepted, may be removed in a future major):</p>
+        <ul className="docs-bullet-list">
+          <li>Pre-2.8.0 <code>accessibility on|off</code> semantics (on = lock permitted services, off = clear lock). Use <code>block</code>/<code>allow</code> for the lock and <code>on</code>/<code>off</code> for the service itself.</li>
+          <li>Alias words <code>lock</code>/<code>unlock</code>/<code>enable</code>/<code>disable</code>/<code>clear</code> for accessibility actions.</li>
+          <li>The legacy base64 <code>fs_chunk</code> download path — kept only as an automatic fallback for older agents.</li>
+        </ul>
+      </section>
+
       <section className="docs-reference-section" id="cli-devices">
         <h2>Link &amp; select devices</h2>
         <p>Link a phone with the pairing token shown on its screen, then pick the active device:</p>
