@@ -187,7 +187,7 @@ const state = {
   closing: false,
   gotSnapshot: false,
   rawListeners: new Set(),
-  screen: { width: 720, fps: 8, quality: 70 },
+  screen: { width: 720, fps: 30, quality: 70 },
 };
 
 /* ---------- HTTP / WS transport ---------- */
@@ -915,7 +915,7 @@ const handlers = {
     const sub = (args[0] || 'open').toLowerCase();
     if (sub === 'start' || sub === 'open') {
       const width = Number(args[1]) || 720;
-      const fps = Number(args[2]) || 8;
+      const fps = Number(args[2]) || 30;
       const quality = Number(args[3]) || 70;
       const status = await cmd('screen_start', { width, fps, quality }, 120000);
       state.screen = { width: status.width || width, fps: status.fps || fps, quality: status.quality || quality };
@@ -955,13 +955,18 @@ const handlers = {
       ok(`saved ${dest} (${response.frame.width} x ${response.frame.height})`);
       return;
     }
+    if (sub === 'keyframe') {
+      const r = await cmd('screen_keyframe');
+      ok(`keyframe requested (${r?.result || 'ok'})`);
+      return;
+    }
     if (sub === 'resolution' || sub === 'fps' || sub === 'quality') {
       const value = args[1];
       if (!value) throw new Error(`usage: screen ${sub} <value>`);
       await applyScreenOptions(sub, value);
       return;
     }
-    throw new Error('usage: screen <open|start|stop|status|screenshot|resolution|fps|quality>');
+    throw new Error('usage: screen <open|start|stop|status|screenshot|keyframe|resolution|fps|quality>');
   },
 
   async tap(args) {
@@ -1681,7 +1686,7 @@ function printHelp() {
     wake, ring, stop, vibrate, vibrate-stop, mute, unmute, volume <0-100>, vol+ [steps], vol- [steps], clip [text], toast <msg>, open <url>, open-app <packageName> (agent 2.2.1+)
     push <file.apk> [--name N] [--package P] [--version-name V] [--version-code N] [--min-sdk N] [--notes T] [--target owner|platform|shared] [--share-with <emails|ids>]   upload APK to your app library
     storage-grant
-    screen <open|start|stop|status|screenshot|resolution|fps|quality>
+    screen <open|start|stop|status|screenshot|keyframe|resolution|fps|quality>
     tap <x> <y>, swipe <x1> <y1> <x2> <y2>, scroll <x> <y> [up|down|left|right], type <text>, search <text>, key <name|code>
     ls, cd, pwd, cat, download, upload, mkdir, rm, mv`);
 }

@@ -202,6 +202,7 @@ phonelink screen screenshot ./shot.jpg   # save the latest frame to a local file
 phonelink screen resolution 1080    # set capture width in px
 phonelink screen fps 12             # set frames per second
 phonelink screen quality high       # low | medium | high (or 20-95)
+phonelink screen keyframe           # force an immediate IDR + SPS/PPS resync
 phonelink screen stop               # stop sharing
 ```
 

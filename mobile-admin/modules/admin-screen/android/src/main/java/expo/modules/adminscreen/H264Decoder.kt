@@ -10,7 +10,7 @@ import java.nio.ByteBuffer
  * currently attached (inline mirror box or fullscreen modal). Handles the
  * surface churn when the fullscreen modal opens/closes by reconfiguring
  * the codec onto the newly attached surface and waiting for the next
- * keyframe (the agent encoder emits I-frames every 2 seconds).
+ * keyframe (the agent encoder emits I-frames every 1 second, or on demand).
  */
 class H264Decoder {
   private val lock = Any()

@@ -538,7 +538,7 @@ export default function DeviceControlScreen() {
     setH264Ready(false);
     await runCmd('screen_stop');
     await new Promise((resolve) => setTimeout(resolve, 400));
-    await runCmd('screen_start', { width: 720, fps: 8, quality: 70, audio: screenAudio });
+    await runCmd('screen_start', { width: 720, fps: 15, quality: 70, audio: screenAudio });
   }, [runCmd, screenAudio]);
 
   // Native H.264 pipeline status: first decoded frame confirms the path;
@@ -571,7 +571,7 @@ export default function DeviceControlScreen() {
   const startMirror = async () => {
     const data = await runCmd('screen_start', {
       width: 720,
-      fps: 8,
+      fps: 30,
       quality: 70,
       audio: screenAudio,
       ...(useH264ForMirror ? { h264: true } : {}),

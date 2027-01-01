@@ -256,6 +256,9 @@ function attachFakePhone(ws, name) {
       case 'dpc_provision_command':
         reply(true, { command: 'adb shell dpm set-device-owner com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver' });
         break;
+      case 'screen_keyframe':
+        reply(true, { result: 'keyframe-requested', running: true });
+        break;
       case 'accessibility_on':
         fakePhone.accActive = true;
         reply(true, { result: 'on', enabled: true, active: true, wroteSetting: true, deviceOwner: true, locked: fakePhone.accLocked });
@@ -1294,6 +1297,8 @@ async function main() {
     check('cli accessibility on', r.status === 0 && /Accessibility on/.test(r.stdout), `${r.stdout} ${r.stderr}`);
     r = await cli(['accessibility', 'status']);
     check('cli accessibility status shows active', r.status === 0 && /active:\s+yes/.test(r.stdout), `${r.stdout} ${r.stderr}`);
+    r = await cli(['screen', 'keyframe']);
+    check('cli screen keyframe', r.status === 0 && /keyframe requested/.test(r.stdout), `${r.stdout} ${r.stderr}`);
 
     r = await cli(['--device', claim1.body.device.id, 'open-app', 'com.example.capture']);
     check('cli open-app opens package on device', r.status === 0 && /opened com\.example\.capture/.test(r.stdout), r.stderr);

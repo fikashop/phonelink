@@ -7,6 +7,7 @@ import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -44,6 +45,11 @@ class AdminScreenClient(private val decoder: H264Decoder) {
   @Volatile private var keyPair: KeyPair? = null
   @Volatile private var aesKey: SecretKeySpec? = null
   @Volatile private var lastSeq = -1L
+  // Latency shedding: newest encoder pts seen, last frame arrival, and last
+  // on-demand keyframe request (all on the packet worker thread).
+  @Volatile private var newestPtsUs = 0L
+  @Volatile private var lastFrameAtMs = 0L
+  @Volatile private var lastKeyframeReqMs = 0L
   @Volatile private var stopped = true
   @Volatile private var targetDeviceId: String = ""
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -67,6 +73,9 @@ class AdminScreenClient(private val decoder: H264Decoder) {
     keyPair = null
     aesKey = null
     lastSeq = -1L
+    newestPtsUs = 0L
+    lastFrameAtMs = 0L
+    lastKeyframeReqMs = 0L
     val client = OkHttpClient.Builder()
       .connectTimeout(10, TimeUnit.SECONDS)
       .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -130,6 +139,8 @@ class AdminScreenClient(private val decoder: H264Decoder) {
             aesKey = ScreenCryptoAdmin.deriveKey(shared, sid)
             resetAudioDecode()
             lastSeq = -1L
+            newestPtsUs = 0L
+            lastFrameAtMs = 0L
             helloRetry?.let { mainHandler.removeCallbacks(it) }
             onStatus?.invoke("encrypted", "")
           } else if (msg.optString("t") == "screen_state" && msg.optBoolean("streaming") && aesKey == null) {
@@ -198,6 +209,29 @@ class AdminScreenClient(private val decoder: H264Decoder) {
           if (!header.optBoolean("h264")) return // encrypted JPEG frame: not used in H.264 mode
           val seq = header.optLong("seq", -1L)
           if (seq < 0 || seq <= lastSeq) return
+          // Latency shedding (matches the web console): a delta >250ms
+          // behind the newest frame is stale — drop before decrypt/decode.
+          // A >700ms arrival gap means frames were lost upstream — ask the
+          // phone for an immediate keyframe (control fast-path, throttled).
+          val ptsUs = header.optLong("pts", 0L)
+          val nowMs = SystemClock.elapsedRealtime()
+          val gapMs = if (lastFrameAtMs > 0) nowMs - lastFrameAtMs else 0L
+          lastFrameAtMs = nowMs
+          if (ptsUs > newestPtsUs) newestPtsUs = ptsUs
+          if (gapMs > 700 && nowMs - lastKeyframeReqMs > 2000) {
+            lastKeyframeReqMs = nowMs
+            try {
+              socket?.send(
+                JSONObject()
+                  .put("t", "control")
+                  .put("deviceId", targetDeviceId)
+                  .put("cmd", "screen_keyframe")
+                  .put("args", JSONObject())
+                  .toString()
+              )
+            } catch (_: Exception) { /* socket closing */ }
+          }
+          if (!header.optBoolean("key") && ptsUs > 0 && newestPtsUs - ptsUs > 250_000L) return
           val plain = ScreenCryptoAdmin.decrypt(key, ScreenCryptoAdmin.aad("frame", sid, seq), iv, cipher)
           lastSeq = seq
           decoder.feed(plain, header.optBoolean("key"), header.optInt("width"), header.optInt("height"))

@@ -253,8 +253,8 @@ phonelink ring | stop | vibrate | vibrate-stop | mute | unmute
 phonelink volume <0-100> | vol+ [steps] | vol- [steps]
 phonelink clip [text] | toast "message" | open <url>
 
-phonelink screen start [width] [fps] [quality]   # start capture (default 720/8/70)
-phonelink screen stop | open | status
+phonelink screen start [width] [fps] [quality]   # start capture (default 720/30/70)
+phonelink screen stop | open | status | keyframe
 phonelink screen screenshot [output.jpg]
 phonelink screen resolution <px> | fps <fps> | quality <low|medium|high|45-90>
 phonelink tap <x> <y> | swipe <x1> <y1> <x2> <y2> [duration]
