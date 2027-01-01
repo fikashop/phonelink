@@ -305,6 +305,27 @@ const ENTRIES: Release[] = [
   },
   // ── CLI ──────────────────────────────────────────────────────────────
   {
+    id: 'cli-2.8.0',
+    surface: 'CLI',
+    kind: 'Release',
+    version: '2.8.0',
+    date: '2027-01-01',
+    title: 'Binary-streamed downloads, accessibility actions & faster mirror defaults',
+    summary: 'Downloads stream as binary frames instead of base64 JSON, accessibility actions now mean what they say, and screen sharing defaults to 30 fps.',
+    sections: {
+      Added: [
+        '`download` and `play` stream files via the binary fs_chunk_bin protocol (64 KiB raw frames), falling back to legacy chunked base64 on older agents.',
+        '`accessibility on|off|block|allow` (and `policy accessibility …`): on/off force-toggle the service, block/allow changes only the Device Owner lock. `lock`/`unlock`/`enable`/`disable` remain as aliases.',
+        '`screen keyframe` forces an immediate IDR + SPS/PPS resync on the phone.',
+        '`policy status` also prints accessibility active/locked state.',
+      ],
+      Changed: [
+        '`screen start` defaults to 720/30/70 (was 720/8/70) for near-real-time mirroring.',
+        '`accessibility on/off` no longer toggle the permitted-services lock — use block/allow for that.',
+      ],
+    },
+  },
+  {
     id: 'cli-2.7.1',
     surface: 'CLI',
     kind: 'Release',
