@@ -59,7 +59,9 @@
           }
         }
       ],
-      "./plugins/with-phone-link"
+      "./plugins/with-phone-link",
+      "expo-image",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,
