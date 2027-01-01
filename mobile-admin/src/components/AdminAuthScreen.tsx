@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -29,6 +29,10 @@ export function AdminAuthScreen() {
   const emailRef = useRef<TextInput>(null);
   const passwordRef = useRef<TextInput>(null);
   const confirmRef = useRef<TextInput>(null);
+
+  const focusConfirmPassword = useCallback(() => {
+    confirmRef.current?.focus();
+  }, []);
 
   const switchMode = (next: 'login' | 'register') => {
     setMode(next);
@@ -79,7 +83,7 @@ export function AdminAuthScreen() {
     onToggle: () => void,
     ref?: React.RefObject<TextInput | null>,
     returnKeyType: 'next' | 'done' = 'done',
-    onSubmitEditing?: () => void,
+    submitBehavior: 'password' | 'submit' = 'submit',
     autoComplete?: 'password' | 'new-password',
   ) => (
     <>
@@ -96,7 +100,9 @@ export function AdminAuthScreen() {
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType={returnKeyType}
-          onSubmitEditing={onSubmitEditing}
+          onSubmitEditing={
+            submitBehavior === 'password' && mode === 'register' ? focusConfirmPassword : () => void submit()
+          }
           textContentType={autoComplete === 'new-password' ? 'newPassword' : 'password'}
           autoComplete={autoComplete}
         />
@@ -189,7 +195,7 @@ export function AdminAuthScreen() {
               () => setShowPassword((v) => !v),
               passwordRef,
               mode === 'register' ? 'next' : 'done',
-              mode === 'register' ? () => confirmRef.current?.focus() : () => void submit(),
+              'password',
               mode === 'register' ? 'new-password' : 'password',
             )}
 
@@ -204,7 +210,7 @@ export function AdminAuthScreen() {
                   () => setShowConfirm((v) => !v),
                   confirmRef,
                   'done',
-                  () => void submit(),
+                  'submit',
                   'new-password',
                 )}
                 <ThemedText type="small" themeColor="textSecondary">

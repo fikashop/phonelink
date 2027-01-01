@@ -24,15 +24,16 @@ function PermissionsCard() {
 
   const refresh = useCallback(() => setGrants(readNativeGrants()), []);
 
+  // Initial grants come from the useState initializer above; only re-read
+  // when the app returns to the foreground.
   useEffect(() => {
-    refresh();
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') refresh();
     });
     return () => sub.remove();
   }, [refresh]);
 
-  const missing: Array<{ key: string; label: string; action: () => void }> = [];
+  const missing: { key: string; label: string; action: () => void }[] = [];
   if (!grants.admin) {
     missing.push({ key: 'admin', label: 'Device Admin', action: () => { void PhoneLink.requestAdmin(); } });
   }

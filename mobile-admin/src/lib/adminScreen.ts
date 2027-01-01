@@ -10,9 +10,7 @@ import { Platform } from 'react-native';
  * receives status events ("encrypted" | "firstFrame" | "error").
  */
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 let nativeModule: any = null;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 let NativeScreenView: any = null;
 
 if (Platform.OS === 'android') {

@@ -6,14 +6,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
 import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { DEFAULT_SERVER_URL, savePendingInvite } from '@/lib/storage';
 import { getClientConfig } from '@/lib/link';
 
 export function RoleSelectScreen() {
-  const theme = useTheme();
   const { chooseRole } = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

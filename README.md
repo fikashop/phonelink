@@ -468,8 +468,8 @@ Cloud relay, WebRTC, media controls, notification access, camera streaming, gene
 ## Verification
 
 - `cd backend && npm test` — passes. The smoke test covers multi-admin/multi-device pairing, tenant isolation, top-admin visibility, command dispatch, password confirmation for wipe, location history, screen frames, audit logs and CLI flows.
-- `cd mobile && npx tsc --noEmit` — one pre-existing template error in `app-tabs.web.tsx` for the unused `/explore` route.
-- `cd mobile && npx expo lint` — may report pre-existing `set-state-in-effect` warnings.
+- `cd mobile && npx tsc --noEmit` and `cd mobile-admin && npx tsc --noEmit` — pass (`src/css.d.ts` in each app declares CSS imports so this also works on a fresh clone before `expo-env.d.ts` is generated).
+- `cd mobile && npx expo lint` and `cd mobile-admin && npx expo lint` — pass with no errors or warnings.
 - `./gradlew :app:assembleRelease` from `mobile/android` — passes, output at `mobile/android/app/build/outputs/apk/release/app-release.apk`.
 - Installed release APK on a physical device via `adb install -r`.
 - Set Device Owner via `adb shell dpm set-device-owner com.phonelink.app/expo.modules.phonelink.PhoneLinkReceiver` — confirmed with `adb shell dumpsys device_policy`.
