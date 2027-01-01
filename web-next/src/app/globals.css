@@ -734,6 +734,14 @@ tr.clickable { cursor: pointer; }
 
 /* Three-column API reference */
 .docs-app {
+  /* Docs is a light surface inside the dark root theme: pin the shared
+     tokens it inherits so hovers/borders never fall back to near-black. */
+  --bg-hover: #eef3f8;
+  --bg-input: #f2f5f8;
+  --bg-card: #ffffff;
+  --border: #dfe6ec;
+  --text: #273443;
+  --dim: #657280;
   --docs-line: #e4e8ed;
   --docs-text: #273443;
   --docs-muted: #657280;
@@ -876,6 +884,7 @@ tr.clickable { cursor: pointer; }
 .docs-command-table td:first-child { min-width: 112px; white-space: nowrap; }
 .docs-command-table td:first-child > code { color: #2a66a2; font-size: 10px; }
 .docs-command-table td:nth-child(2) { min-width: 86px; }
+.docs-command-table tbody tr:hover { background: #f3f7fb; }
 .command-alias { margin-left: 5px; color: #5e6c79; font-size: 8px; }
 .command-arg-list { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
 .command-arg-list code { font-size: 8.5px !important; }
@@ -924,7 +933,7 @@ tr.clickable { cursor: pointer; }
 .docs-code-heading h2 { margin: 0; color: #e6edf5; font-size: 11px; font-weight: 650; }
 .docs-code-heading > span:not(.docs-live-dot) { margin-left: auto; color: #aab8c7; font: 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .docs-inline-copy { margin-left: auto; padding: 3px 6px !important; border: 1px solid #39475b !important; border-radius: 4px !important; color: #b9c7d7 !important; background: #202b3c !important; font-size: 8px !important; cursor: pointer; }
-.docs-inline-copy:hover { background: #29364a !important; }
+.docs-inline-copy:hover { background: #33465f !important; }
 .docs-live-dot { width: 6px; height: 6px; box-shadow: none; }
 
 .docs-base-field { display: grid; grid-template-columns: 58px minmax(0,1fr); gap: 7px; align-items: center; margin: 8px 12px 0; }
@@ -953,7 +962,7 @@ tr.clickable { cursor: pointer; }
 .docs-run-button:hover:not(:disabled) { background: #5246ca !important; }
 .docs-run-button:disabled { opacity: .55; cursor: not-allowed; }
 .docs-copy-button { border-color: #39475b !important; color: #becbd9 !important; background: #202b3c !important; }
-.docs-copy-button:hover { background: #29364a !important; }
+.docs-copy-button:hover { background: #33465f !important; }
 .docs-spinner { width: 11px; height: 11px; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: docs-spin .65s linear infinite; }
 @keyframes docs-spin { to { transform: rotate(360deg); } }
 .docs-request-footnote { display: flex; justify-content: space-between; padding: 0 13px 10px; color: #8797aa; font-size: 8px; }
