@@ -36,7 +36,6 @@ export default function Page() {
       <section className="mkt-section mkt-section--pale" aria-labelledby="mirror-proof-heading">
         <div className="mkt-wrap">
           <div className="mkt-section-head">
-            <p className="mkt-eyebrow">Proof, not promises</p>
             <h2 id="mirror-proof-heading">How the encrypted stream and cached frame actually work</h2>
             <p>
               Mirroring is end-to-end encrypted for negotiated sessions. This diagram
