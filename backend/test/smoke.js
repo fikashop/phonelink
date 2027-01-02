@@ -73,6 +73,38 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   check('command endpoint example defaults to ping', defaultCmd === 'ping', String(defaultCmd));
 })();
 
+// Docs guardrail: App Repository/deployments/inventory are implemented.
+// Marketing and console copy must not describe them as disabled or absent;
+// only required/blocked app policies are unsupported.
+(function checkApplicationManagementCopy() {
+  const root = path.join(__dirname, '../..');
+  const files = [
+    'web-next/src/lib/marketing.ts',
+    'web-next/src/app/(marketing)/page.tsx',
+    'web-next/src/app/console/apps/page.tsx',
+  ];
+  const forbidden = [
+    'standalone APK download endpoint is currently disabled',
+    'currently disabled',
+    'not part of the current release',
+    'download route is re-enabled in Phase 2',
+    'Installed-app inventory and required/blocked app policies are not part',
+  ];
+  const stale = [];
+  files.forEach((rel) => {
+    let text = '';
+    try { text = fs.readFileSync(path.join(root, rel), 'utf8'); } catch (e) { stale.push(`${rel}: unreadable (${e.message})`); return; }
+    for (const phrase of forbidden) if (text.includes(phrase)) stale.push(`${rel}: ${phrase}`);
+  });
+  check('application-management copy has no stale disabled/current-release claims', stale.length === 0, stale.slice(0, 4).join(' | '));
+
+  const marketing = fs.readFileSync(path.join(root, 'web-next/src/lib/marketing.ts'), 'utf8');
+  const appMgmt = marketing.slice(marketing.indexOf("path: '/platform/application-management'"), marketing.indexOf("path: '/platform/device-monitoring'"));
+  const requiredTerms = ['SHA-256', 'Scheduled deployments', 'installed-app inventory', 'Required-app and blocked-app enforcement policies are not currently supported'];
+  const missingTerms = requiredTerms.filter((term) => !appMgmt.includes(term));
+  check('application-management page describes implemented features and the unsupported boundary', missingTerms.length === 0, missingTerms.join(', '));
+})();
+
 function api(method, pathname, body = null, token = '') {
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : null;

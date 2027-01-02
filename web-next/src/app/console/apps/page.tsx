@@ -242,10 +242,11 @@ export default function AppsPage() {
             <dt>Relay version</dt><dd>{info?.version ?? '--'}</dd>
           </dl>
           <p className="small dim" style={{ marginTop: 12 }}>
-            The standalone APK download endpoint (`/download/phonelink.apk`) is currently disabled
-            on the backend together with Device Owner QR provisioning. Install the client from a
-            locally built release APK (<code>mobile/android/app/build/outputs/apk/release/app-release.apk</code>)
-            until the download route is re-enabled in Phase 2.
+            When a client build has been published on this relay, it is served from
+            {' '}<code>/download/phonelink.apk</code> and used by Device Owner QR provisioning.
+            If no build has been published yet, install from a locally built release APK
+            (<code>mobile/android/app/build/outputs/apk/release/app-release.apk</code>) and publish
+            it with <code>npm run publish-apk</code> in <code>backend/</code>.
           </p>
         </div>
 
@@ -271,7 +272,7 @@ export default function AppsPage() {
           )}
           <p className="small dim" style={{ marginTop: 10 }}>
             Per-device installed applications are reported under Fleet → Deployments → Installed Apps.
-            Required/blocked app policies are not part of the current release.
+            Required-app and blocked-app enforcement policies are not currently supported.
           </p>
         </div>
       </div>

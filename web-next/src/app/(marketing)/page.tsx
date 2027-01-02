@@ -74,11 +74,11 @@ const SHOWCASE: Array<{
   },
   {
     title: 'Application Management',
-    text: 'Relay information and a fleet table in one place — server, dashboard URL, and relay version beside every enrolled device.',
+    text: 'Upload APKs to a versioned library and deploy verified builds to selected devices, now or on a schedule.',
     points: [
-      'Fleet table with a client version column per device',
-      'Relay version and server information in context',
-      'One-click jump from a version row to the device',
+      'Immutable versions with SHA-256 and signer checksums',
+      'Install, update, and uninstall deployments with per-device progress',
+      'Installed-app inventory and available-update indicators',
     ],
     href: '/platform/application-management',
     linkLabel: 'Explore Application Management',
