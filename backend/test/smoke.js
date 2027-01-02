@@ -105,6 +105,38 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   check('application-management page describes implemented features and the unsupported boundary', missingTerms.length === 0, missingTerms.join(', '));
 })();
 
+// Mirror-proof guardrail: E2E wording must stay scoped to negotiated
+// sessions, and cached-frame copy must not claim the legacy REST endpoint
+// returns the E2E/H.264 cache.
+(function checkMirroringCopy() {
+  const root = path.join(__dirname, '../..');
+  const files = [
+    'web-next/src/lib/marketing.ts',
+    'web-next/src/app/(marketing)/page.tsx',
+    'web-next/src/app/(marketing)/security/page.tsx',
+    'web-next/src/app/(marketing)/platform/remote-support/page.tsx',
+  ];
+  const forbidden = [
+    'Latest frame on demand',
+    'Request the most recent cached frame for a device through the console or the screen/latest API endpoint',
+    'the latest cached frame can also be retrieved through the documented API endpoint',
+    'No servers to babysit, no specialists to hire',
+  ];
+  const stale = [];
+  files.forEach((rel) => {
+    let text = '';
+    try { text = fs.readFileSync(path.join(root, rel), 'utf8'); } catch (e) { stale.push(`${rel}: unreadable (${e.message})`); return; }
+    for (const phrase of forbidden) if (text.includes(phrase)) stale.push(`${rel}: ${phrase}`);
+  });
+  check('mirroring copy has no stale cached-frame or babysitting claims', stale.length === 0, stale.slice(0, 4).join(' | '));
+
+  const marketing = fs.readFileSync(path.join(root, 'web-next/src/lib/marketing.ts'), 'utf8');
+  const remoteSupport = marketing.slice(marketing.indexOf("path: '/platform/remote-support'"), marketing.indexOf("path: '/platform/application-management'"));
+  const requiredTerms = ['AES-256-GCM', 'canvas', 'legacy plaintext frame', 'operational metadata'];
+  const missingTerms = requiredTerms.filter((term) => !remoteSupport.includes(term));
+  check('remote-support copy states protocol, screenshot path, and boundaries', missingTerms.length === 0, missingTerms.join(', '));
+})();
+
 function api(method, pathname, body = null, token = '') {
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : null;

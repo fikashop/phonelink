@@ -1970,6 +1970,12 @@ a.ent-nav-button { text-decoration: none; }
 
 /* Developer code card + endpoint chips */
 .mkt-endpoint-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 6px 0 4px; }
+.mkt-proof-flow { display: flex; align-items: stretch; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.mkt-proof-step { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 180px; }
+.mkt-proof-node { display: flex; flex-direction: column; gap: 3px; flex: 1; height: 100%; padding: 12px 14px; background: #fff; border: 1px solid #DFE7F0; border-radius: 10px; }
+.mkt-proof-node strong { color: #22364B; font-size: 13px; }
+.mkt-proof-node > span { color: #5c6c7b; font-size: 12px; line-height: 1.5; }
+.mkt-proof-arrow { flex: none; color: #2878D0; }
 .mkt-endpoint-chips code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px; background: #101C2D; color: #DCEBFA; padding: 7px 11px; border-radius: 8px;

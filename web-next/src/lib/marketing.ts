@@ -91,7 +91,7 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
       'Enroll Android phones with a QR scan — no IT team needed. New or factory-reset phones can enroll as Device Owner over QR; phones with data can join over USB/ADB without losing anything.',
     eyebrow: 'Platform · Device Enrollment',
     headline: 'Enroll a phone by scanning one QR code. No IT team required.',
-    lede: 'No servers to babysit, no specialists to hire. Create a QR code in the console, scan it with the phone, and it links to your account — factory-reset phones even enroll themselves as Device Owner in the Setup Wizard.',
+    lede: 'Your team operates the PhoneLink relay once; after that, enrollment needs no specialist. Create a QR code in the console, scan it with the phone, and it links to your account — factory-reset phones even enroll themselves as Device Owner in the Setup Wizard.',
     intro: [
       'Getting started takes three steps: pick how to link, scan or enter the code, and the phone appears in your console. If you can scan a QR code, you can enroll a phone — no technical training needed. Once claimed, the device reports its model, battery, network, and granted capabilities to the relay and shows up in the fleet list.',
       'Have important data on the phone you can’t lose? Don’t factory-reset it. Use the USB option instead: link the already-set-up phone by QR or token, or provision it over USB/ADB — everything stays intact. The factory-reset QR is only for new or empty phones.',
@@ -107,8 +107,8 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
         text: 'Devices that start pairing present a claim the administrator accepts from the console.',
       },
       {
-        title: 'Instant fleet visibility',
-        text: 'A claimed device checks in with its model, battery, network, and reported grants, and shows up in the device list.',
+        title: 'Fleet visibility after check-in',
+        text: 'After pairing, the device checks in with its model, battery, network, and reported grants, and shows up in the device list.',
       },
       {
         title: 'Clean removal',
@@ -179,13 +179,13 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
     navLabel: 'Remote Support',
     metaTitle: 'Remote Support',
     metaDescription:
-      'View the latest screen frame from a managed device in the console mirror tab, with end-to-end encrypted screen sharing between phone and browser.',
+      'Watch a managed phone screen live in the browser over an end-to-end encrypted session (ECDH P-256 + AES-256-GCM), with per-session screenshots and clear stream state.',
     eyebrow: 'Platform · Remote Support',
     headline: 'See what the phone sees — without being there.',
-    lede: 'When a managed device shares its screen, the console mirror tab shows the frame stream in the browser, negotiated directly between the phone and the administrator’s browser.',
+    lede: 'When a managed device shares its screen, the console mirror tab shows the live frame stream in the browser, encrypted directly between the phone and the administrator’s browser.',
     intro: [
-      'The mirror tab subscribes to the selected device’s screen stream. Screen frames are encrypted end-to-end between the phone and the admin browser (ECDH hello/ack); the relay forwards ciphertext only and drops plaintext frames once encryption is negotiated.',
-      'If no stream is active, the console reports that state instead of showing a stale image, and the latest cached frame can also be retrieved through the documented API endpoint.',
+      'Each mirror session negotiates fresh ephemeral ECDH P-256 keys between phone and browser; HKDF-SHA256 derives an AES-256 session key, and every video/audio chunk is encrypted with AES-256-GCM using a random IV and authenticated data bound to its session, kind, and sequence number. The relay forwards ciphertext and cannot decrypt the media.',
+      'This protection applies to negotiated E2E sessions. The relay still sees operational metadata (device and session identifiers, timing, sizes, and sequence numbers), and legacy plaintext/JPEG streams exist for older clients — once an E2E session is negotiated, the relay drops plaintext frames and refuses to serve the previous session’s cached frame.',
     ],
     capabilities: [
       {
@@ -197,12 +197,12 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
         text: 'Phone and browser negotiate an encrypted session; the relay only forwards ciphertext.',
       },
       {
-        title: 'Latest frame on demand',
-        text: 'Request the most recent cached frame for a device through the console or the screen/latest API endpoint.',
+        title: 'Session screenshots',
+        text: 'In H.264 mode, save a canvas snapshot of the frame currently rendered in the browser. Encrypted JPEG sessions retain their latest frame for that session only. The legacy REST screen/latest endpoint returns only a cached legacy plaintext frame, if present — it does not return the E2E cache.',
       },
       {
-        title: 'Honest state reporting',
-        text: 'When a device has not shared a frame yet, the console says so rather than guessing.',
+        title: 'Clear stream state',
+        text: 'Negotiating, encrypted, streaming, and no-frame states are shown explicitly — including “no screen frame cached yet” when nothing has been captured.',
       },
     ],
     mock: 'screen',
@@ -269,7 +269,7 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
     lede: 'The dashboard summarises your fleet — totals, online count, low batteries, stale devices — and each device page carries the detailed status and saved locations.',
     intro: [
       'As devices check in, the console updates their status live over the administrator connection: online state, battery level and charging state, network type, and last-seen time. The dashboard aggregates these into the numbers an administrator actually scans — including devices not seen for a week.',
-      'Locations saved by a device (where location reporting is enabled on the device) are listed per device with timestamps, and are also available to integrations through the locations endpoint.',
+      'Locations saved by a device (where location reporting is enabled on the device) are listed per device with timestamps and retained up to the server’s configured per-device limit, and are also available to integrations through the locations endpoint.',
     ],
     capabilities: [
       {

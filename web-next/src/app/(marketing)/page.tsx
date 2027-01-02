@@ -328,8 +328,21 @@ export default function HomePage() {
             </article>
             <article className="mkt-card">
               <h3>Private screen sharing</h3>
-              <p>Screen sessions are encrypted end-to-end between phone and browser; the relay forwards ciphertext only.</p>
+              <p>Negotiated mirror sessions use ephemeral ECDH P-256 keys and AES-256-GCM between phone and browser; the relay forwards ciphertext only.</p>
             </article>
+          </div>
+          <div className="mkt-proof-flow" aria-label="How encrypted mirroring works">
+            <span className="mkt-proof-step">
+              <span className="mkt-proof-node"><strong>Phone encrypts</strong><span>AES-256-GCM per frame/audio chunk</span></span>
+              <PortalIcon name="arrow-right" className="mkt-proof-arrow" />
+            </span>
+            <span className="mkt-proof-step">
+              <span className="mkt-proof-node"><strong>Relay forwards</strong><span>Ciphertext only — no media key on the server</span></span>
+              <PortalIcon name="arrow-right" className="mkt-proof-arrow" />
+            </span>
+            <span className="mkt-proof-step">
+              <span className="mkt-proof-node"><strong>Browser decrypts</strong><span>ECDH-negotiated session key renders the live screen</span></span>
+            </span>
           </div>
           <p className="mkt-section-footnote">
             <Link href="/security" className="mkt-text-link">

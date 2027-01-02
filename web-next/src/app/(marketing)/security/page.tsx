@@ -32,7 +32,7 @@ const AREAS = [
   },
   {
     title: 'Screen sharing privacy',
-    text: 'Screen sessions negotiate encryption end-to-end between the phone and the administrator’s browser. The relay forwards ciphertext only and drops plaintext frames once a session is encrypted.',
+    text: 'For negotiated E2E sessions, phone and browser derive keys directly (ECDH P-256 + HKDF-SHA256) and encrypt media with AES-256-GCM. The relay forwards ciphertext and drops plaintext after negotiation; it still sees operational metadata such as timing, sizes, and session identifiers.',
   },
   {
     title: 'Rate limiting',
@@ -85,6 +85,37 @@ export default function SecurityPage() {
                 <p>{a.text}</p>
               </article>
             ))}
+          </div>
+          <div className="mkt-section-head" style={{ marginTop: 34 }}>
+            <h2>How mirroring encryption works</h2>
+            <p>Every mirror session negotiates fresh, ephemeral keys — there is no long-lived shared secret and no key stored on the relay.</p>
+          </div>
+          <div className="mkt-proof-flow" aria-label="Mirroring encryption flow">
+            <span className="mkt-proof-step">
+              <span className="mkt-proof-node"><strong>Phone &amp; browser ECDH</strong><span>Ephemeral P-256 keys are exchanged via hello/ack forwarded by the relay.</span></span>
+              <PortalIcon name="arrow-right" className="mkt-proof-arrow" />
+            </span>
+            <span className="mkt-proof-step">
+              <span className="mkt-proof-node"><strong>HKDF-SHA256</strong><span>Each side derives the same AES-256 session key independently.</span></span>
+              <PortalIcon name="arrow-right" className="mkt-proof-arrow" />
+            </span>
+            <span className="mkt-proof-step">
+              <span className="mkt-proof-node"><strong>AES-256-GCM per chunk</strong><span>Random IV per chunk; session, kind, and sequence bound as authenticated data.</span></span>
+              <PortalIcon name="arrow-right" className="mkt-proof-arrow" />
+            </span>
+            <span className="mkt-proof-step">
+              <span className="mkt-proof-node"><strong>Relay forwards ciphertext</strong><span>Packets pass through untouched; plaintext is dropped after negotiation.</span></span>
+            </span>
+          </div>
+          <div className="mkt-card-grid mkt-card-grid--2" style={{ marginTop: 18 }}>
+            <article className="mkt-card">
+              <h3>What the relay can see</h3>
+              <p>Device and account identifiers, session IDs, frame timing and sizes, stream state, and encrypted packet headers. A new handshake clears the previous session’s cached ciphertext, so frames are not carried across sessions.</p>
+            </article>
+            <article className="mkt-card">
+              <h3>Boundaries to know</h3>
+              <p>E2E applies to negotiated sessions. Older clients without E2E use the legacy path, and the REST <code>screen/latest</code> endpoint returns only a cached legacy plaintext frame if one exists. Transport to the relay should still run over HTTPS via your reverse proxy.</p>
+            </article>
           </div>
           <p className="mkt-section-footnote">
             <Link href="/docs" className="mkt-text-link">

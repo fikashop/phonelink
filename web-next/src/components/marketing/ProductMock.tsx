@@ -20,7 +20,7 @@ const SHOTS: Record<MockVariant, { src: string; alt: string }> = {
   },
   screen: {
     src: '/marketing/mirror.webp',
-    alt: 'PhoneLink Screen Mirror workspace with session, stream settings, navigation, and audio controls beside the live screen stage',
+    alt: 'PhoneLink Screen Mirror session panel showing E2E negotiation, stream settings, navigation, and audio controls beside the live-screen stage',
   },
   policies: {
     src: '/marketing/security.webp',
