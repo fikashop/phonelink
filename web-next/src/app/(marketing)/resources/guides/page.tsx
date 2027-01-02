@@ -17,7 +17,7 @@ export default function GuidesPage() {
           <h1>Guides</h1>
           <p className="mkt-lede">
             Short, task-oriented starting points. Each guide links to the exact console page or
-            API operation it describes — nothing here explains features the product doesn’t have.
+            API operation it describes. Nothing here explains features the product doesn’t have.
           </p>
         </div>
       </section>

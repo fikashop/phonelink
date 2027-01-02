@@ -18,7 +18,7 @@ export default function SolutionsOverviewPage() {
           <div className="mkt-hero-copy">
             <h1>Built for the devices that power your business.</h1>
             <p className="mkt-lede">
-              Different operations put the same fleet problems in different places — a central
+              Different operations put the same fleet problems in different places. A central
               console, enrolled per device, solves them the same way everywhere.
             </p>
             <div className="mkt-actions">

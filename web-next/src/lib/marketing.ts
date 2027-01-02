@@ -1,6 +1,6 @@
 // Marketing content model for the public site (src/app/(marketing)/).
 // Every capability claim here is traced to an implemented console page or
-// backend route (see web-next/public/openapi.json and PRODUCT.md) — no
+// backend route (see web-next/public/openapi.json and PRODUCT.md). No
 // pricing, certifications, testimonials, or roadmap features are described
 // as available.
 
@@ -50,7 +50,7 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
       'Manage your enrolled Android fleet from one console: live status, device detail, search, and account-scoped device lists.',
     eyebrow: 'Platform · Device Management',
     headline: 'Every managed device, in one list.',
-    lede: 'The PhoneLink console brings your enrolled Android devices into a single operational view — status, identity, and detail, without chasing individual phones.',
+    lede: 'The PhoneLink console brings your enrolled Android devices into a single operational view covering status, identity, and detail, without chasing individual phones.',
     intro: [
       'Administrators sign in to the web console and see the devices paired to their account. Each device opens into a single detail view with Overview, Security & Policies, Files, Location, Screen Mirror, and Activity tabs, so status checks and follow-up actions happen in one place.',
       'Device information comes from the device itself as it checks in with the relay: model, connection state, battery, network, and last-seen time. Nothing on this page depends on a separate monitoring service.',
@@ -88,13 +88,13 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
     navLabel: 'Device Enrollment',
     metaTitle: 'Device Enrollment',
     metaDescription:
-      'Enroll Android phones with a QR scan — no IT team needed. New or factory-reset phones can enroll as Device Owner over QR; phones with data can join over USB/ADB without losing anything.',
+      'Enroll Android phones with a QR scan. No IT team is needed. New or factory-reset phones can enroll as Device Owner over QR; phones with data can join over USB/ADB without losing anything.',
     eyebrow: 'Platform · Device Enrollment',
     headline: 'Enroll a phone by scanning one QR code. No IT team required.',
-    lede: 'Your team operates the PhoneLink relay once; after that, enrollment needs no specialist. Create a QR code in the console, scan it with the phone, and it links to your account — factory-reset phones even enroll themselves as Device Owner in the Setup Wizard.',
+    lede: 'Your team operates the PhoneLink relay once; after that, enrollment needs no specialist. Create a QR code in the console, scan it with the phone, and it links to your account. Factory-reset phones even enroll themselves as Device Owner in the Setup Wizard.',
     intro: [
-      'Getting started takes three steps: pick how to link, scan or enter the code, and the phone appears in your console. If you can scan a QR code, you can enroll a phone — no technical training needed. Once claimed, the device reports its model, battery, network, and granted capabilities to the relay and shows up in the fleet list.',
-      'Have important data on the phone you can’t lose? Don’t factory-reset it. Use the USB option instead: link the already-set-up phone by QR or token, or provision it over USB/ADB — everything stays intact. The factory-reset QR is only for new or empty phones.',
+      'Getting started takes three steps: pick how to link, scan or enter the code, and the phone appears in your console. If you can scan a QR code, you can enroll a phone without technical training. Once claimed, the device reports its model, battery, network, and granted capabilities to the relay and shows up in the fleet list.',
+      'Have important data on the phone you can’t lose? Don’t factory-reset it. Use the USB option instead: link the already-set-up phone by QR or token, or provision it over USB/ADB, and everything stays intact. The factory-reset QR is only for new or empty phones.',
       'Because enrollment is tied to an administrator account, devices handed between staff can stay enrolled to the same organisational account instead of being re-registered person by person.',
     ],
     capabilities: [
@@ -116,17 +116,17 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
       },
       {
         title: 'QR provisioning for factory-reset phones',
-        text: 'We offer QR provisioning: on a new or factory-reset phone, scan from the Android Setup Wizard and the phone enrolls as Device Owner with no USB or ADB — then links to your account automatically.',
+        text: 'We offer QR provisioning: on a new or factory-reset phone, scan from the Android Setup Wizard and the phone enrolls as Device Owner with no USB or ADB. The phone then links to your account automatically.',
       },
       {
-        title: 'USB option — your data stays',
+        title: 'USB option: your data stays',
         text: 'Phones with important data never need a reset: link them as-is by QR or token, or provision over USB/ADB. Photos, apps, and accounts stay put.',
       },
     ],
     mock: 'enrollment',
     useCaseTitle: 'Rolling out phones to a team',
     useCase:
-      'A team lead with no IT background creates QR codes in the console, hands each phone to its user to scan, and watches the fleet list fill up — no cables, no configuration, no specialist needed. Phones already in use join over USB instead, with their data untouched.',
+      'A team lead with no IT background creates QR codes in the console, hands each phone to its user to scan, and watches the fleet list fill up, with no cables, configuration, or specialist needed. Phones already in use join over USB instead, with their data untouched.',
     related: [
       { href: '/platform/device-management', label: 'Device Management' },
       { href: '/platform/remote-management', label: 'Remote Management' },
@@ -138,7 +138,7 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
     navLabel: 'Remote Management',
     metaTitle: 'Remote Management',
     metaDescription:
-      'Send supported commands to managed Android devices from the console, mobile admin, CLI, or scoped API keys — with results and logs.',
+      'Send supported commands to managed Android devices from the console, mobile admin, CLI, or scoped API keys, with results and logs.',
     eyebrow: 'Platform · Remote Management',
     headline: 'Send a command. See the result.',
     lede: 'Administrators can run supported commands on managed phones from the browser console or mobile admin app, and integrations can do the same through the API.',
@@ -181,16 +181,16 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
     metaDescription:
       'Watch a managed phone screen live in the browser over an end-to-end encrypted session (ECDH P-256 + AES-256-GCM), with per-session screenshots and clear stream state.',
     eyebrow: 'Platform · Remote Support',
-    headline: 'See what the phone sees — without being there.',
+    headline: 'See what the phone sees, without being there.',
     lede: 'When a managed device shares its screen, the console mirror tab shows the live frame stream in the browser, encrypted directly between the phone and the administrator’s browser.',
     intro: [
       'Each mirror session negotiates fresh ephemeral ECDH P-256 keys between phone and browser; HKDF-SHA256 derives an AES-256 session key, and every video/audio chunk is encrypted with AES-256-GCM using a random IV and authenticated data bound to its session, kind, and sequence number. The relay forwards ciphertext and cannot decrypt the media.',
-      'This protection applies to negotiated E2E sessions. The relay still sees operational metadata (device and session identifiers, timing, sizes, and sequence numbers), and legacy plaintext/JPEG streams exist for older clients — once an E2E session is negotiated, the relay drops plaintext frames and refuses to serve the previous session’s cached frame.',
+      'This protection applies to negotiated E2E sessions. The relay still sees operational metadata (device and session identifiers, timing, sizes, and sequence numbers), and legacy plaintext/JPEG streams exist for older clients. Once an E2E session is negotiated, the relay drops plaintext frames and refuses to serve the previous session’s cached frame.',
     ],
     capabilities: [
       {
         title: 'Browser-based viewing',
-        text: 'Watch the shared screen in the console mirror tab — no extra support software on the administrator’s machine.',
+        text: 'Watch the shared screen in the console mirror tab, with no extra support software on the administrator’s machine.',
       },
       {
         title: 'Encrypted negotiation',
@@ -198,11 +198,11 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
       },
       {
         title: 'Session screenshots',
-        text: 'In H.264 mode, save a canvas snapshot of the frame currently rendered in the browser. Encrypted JPEG sessions retain their latest frame for that session only. The legacy REST screen/latest endpoint returns only a cached legacy plaintext frame, if present — it does not return the E2E cache.',
+        text: 'In H.264 mode, save a canvas snapshot of the frame currently rendered in the browser. Encrypted JPEG sessions retain their latest frame for that session only. The legacy REST screen/latest endpoint returns only a cached legacy plaintext frame, if present. It does not return the E2E cache.',
       },
       {
         title: 'Clear stream state',
-        text: 'Negotiating, encrypted, streaming, and no-frame states are shown explicitly — including “no screen frame cached yet” when nothing has been captured.',
+        text: 'Negotiating, encrypted, streaming, and no-frame states are shown explicitly, including “no screen frame cached yet” when nothing has been captured.',
       },
     ],
     mock: 'screen',
@@ -225,7 +225,7 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
     headline: 'Distribute and deploy Android applications.',
     lede: 'Upload APKs once, retain immutable versions with verified checksums, and deploy selected versions to individual devices or groups.',
     intro: [
-      'PhoneLink’s App Library stores uploaded APKs by account visibility—private to the publishing administrator, shared with selected administrators, or available platform-wide from a Top Admin. Each package and version records its size, SHA-256 digest, signer information, release notes, and upload history.',
+      'PhoneLink’s App Library stores uploaded APKs by account visibility: private to the publishing administrator, shared with selected administrators, or available platform-wide from a Top Admin. Each package and version records its size, SHA-256 digest, signer information, release notes, and upload history.',
       'Deployments install, update, or uninstall a selected version on chosen devices immediately or at a scheduled time. Device Owner devices install silently; other devices show Android’s confirmation prompt. Progress, errors, and retries are tracked per device, and installed-app inventory shows what each device reports after deployment.',
       'Target devices need PhoneLink client 2.2.1 or newer to receive deployments. The standalone PhoneLink APK is served from `/download/phonelink.apk` when a client build has been published on the relay; otherwise, install a locally built release APK. Required-app and blocked-app enforcement policies are not currently supported.',
     ],
@@ -266,9 +266,9 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
       'Dashboard totals, live device status, battery and network state, last-seen times, and saved location history for your Android fleet.',
     eyebrow: 'Platform · Device Monitoring',
     headline: 'Fleet health, visible at a glance.',
-    lede: 'The dashboard summarises your fleet — totals, online count, low batteries, stale devices — and each device page carries the detailed status and saved locations.',
+    lede: 'The dashboard summarises your fleet, covering totals, online count, low batteries, and stale devices. Each device page then carries the detailed status and saved locations.',
     intro: [
-      'As devices check in, the console updates their status live over the administrator connection: online state, battery level and charging state, network type, and last-seen time. The dashboard aggregates these into the numbers an administrator actually scans — including devices not seen for a week.',
+      'As devices check in, the console updates their status live over the administrator connection: online state, battery level and charging state, network type, and last-seen time. The dashboard aggregates these into the numbers an administrator actually scans, including devices not seen for a week.',
       'Locations saved by a device (where location reporting is enabled on the device) are listed per device with timestamps and retained up to the server’s configured per-device limit, and are also available to integrations through the locations endpoint.',
     ],
     capabilities: [
@@ -307,7 +307,7 @@ export const PLATFORM_PAGES: FeaturePageData[] = [
       'Account authentication, scoped and revocable API keys, per-device reported grants, and an audit log of console and API actions.',
     eyebrow: 'Platform · Security Policies',
     headline: 'Controls you operate, evidence you can review.',
-    lede: 'PhoneLink concentrates administrative control in accounts, roles, and scoped keys — and records who did what in an audit log administrators can inspect.',
+    lede: 'PhoneLink concentrates administrative control in accounts, roles, and scoped keys, and records who did what in an audit log administrators can inspect.',
     intro: [
       'Administrators sign in to the console, and integrations authenticate with Bearer API keys an administrator creates in Settings. Keys carry `devices:read` or `devices:command` scope and can expire or be revoked; a key inherits its owner’s device access and can never exceed it.',
       'Each device also reports the permissions (grants) it holds, which the console surfaces on the device security tab and in compliance views. Policy presets in the console help administrators review those reported grants fleet-wide.',
@@ -353,7 +353,7 @@ export const SOLUTION_PAGES: FeaturePageData[] = [
     headline: 'One server, one console, the whole fleet.',
     lede: 'PhoneLink is built for organisations that want their device fleet under their own roof: you operate the relay server, your team administers devices from the browser.',
     intro: [
-      'An IT team runs the PhoneLink relay on a Linux server it controls, then operates the fleet from the web console, the mobile admin app, or the CLI — all talking to the same account and devices. Open registration can be closed by the server operator once the team’s accounts exist.',
+      'An IT team runs the PhoneLink relay on a Linux server it controls, then operates the fleet from the web console, the mobile admin app, or the CLI, all talking to the same account and devices. Open registration can be closed by the server operator once the team’s accounts exist.',
       'Devices are enrolled to the organisation’s administrator account, so phones can be handed between staff without losing their place in the fleet, and every command lands in a per-device activity trail.',
     ],
     capabilities: [
@@ -394,7 +394,7 @@ export const SOLUTION_PAGES: FeaturePageData[] = [
     headline: 'In-store phones you can actually see.',
     lede: 'Shared and fixed Android devices in stores stay enrolled to one account, so head office can check status and reach a device without visiting the shop floor.',
     intro: [
-      'Store devices enrolled to a central administrator account report status, battery, and network as they check in. From the console, staff can identify which phones are online, chase the ones running low, and send supported commands — recorded in each device’s activity log.',
+      'Store devices enrolled to a central administrator account report status, battery, and network as they check in. From the console, staff can identify which phones are online, chase the ones running low, and send supported commands, recorded in each device’s activity log.',
       'Where devices save locations, head office can review the saved location history per device. PhoneLink makes no retail-specific compliance claims; it provides the visibility and command trail described here.',
     ],
     capabilities: [
@@ -432,7 +432,7 @@ export const SOLUTION_PAGES: FeaturePageData[] = [
     metaDescription:
       'Follow enrolled driver and warehouse phones with last-seen status, saved location history, and per-device activity logs.',
     eyebrow: 'Solutions · Logistics',
-    headline: 'Where are the phones — and are they alive?',
+    headline: 'Where are the phones, and are they connected?',
     lede: 'For fleets carried with the job, PhoneLink shows last-seen state and the locations devices have saved, per device, in one console.',
     intro: [
       'Driver and warehouse phones enrolled to an operations account check in with status, battery, and network. The dashboard surfaces devices that have gone quiet, and each device page lists the locations it has saved with timestamps.',
@@ -474,10 +474,10 @@ export const SOLUTION_PAGES: FeaturePageData[] = [
       'Shared field phones stay enrolled to one account across shifts, with fleet status, commands, and an activity trail from the browser console.',
     eyebrow: 'Solutions · Field Operations',
     headline: 'Phones that change hands, fleets that don’t blink.',
-    lede: 'Crews share devices, shifts rotate, and phones get handed over — PhoneLink keeps them enrolled to your operation’s account with status visible from the browser.',
+    lede: 'Crews share devices, shifts rotate, and phones get handed over. PhoneLink keeps them enrolled to your operation’s account with status visible from the browser.',
     intro: [
       'Field phones enrolled to a company administrator account remain in the fleet as they move between staff and sites. Supervisors check the dashboard for online and low-battery devices, then open individual devices for location history, files, and activity.',
-      'When something needs attention on a specific phone, supported commands can be sent from the console and the result is recorded against that device — useful when the next crew inherits the same handset.',
+      'When something needs attention on a specific phone, supported commands can be sent from the console and the result is recorded against that device. That is useful when the next crew inherits the same handset.',
     ],
     capabilities: [
       {
@@ -549,7 +549,7 @@ export const GUIDES: GuideCard[] = [
   {
     tag: 'API',
     title: 'Inspect one device',
-    text: 'GET /api/devices/{deviceId} returns one managed device by ID — the same record the console device page shows.',
+    text: 'GET /api/devices/{deviceId} returns one managed device by ID. It is the same record the console device page shows.',
     href: '/docs?operation=getDevice',
     linkLabel: 'Open the getDevice operation',
   },
@@ -585,7 +585,7 @@ export const FAQS: Faq[] = [
   },
   {
     q: 'Do we host PhoneLink ourselves?',
-    a: 'Yes — PhoneLink runs as a relay server operated by your organisation, with the web console, mobile admin app, and CLI connecting to it. Deployment follows the project’s server documentation.',
+    a: 'Yes. PhoneLink runs as a relay server operated by your organisation, with the web console, mobile admin app, and CLI connecting to it. Deployment follows the project’s server documentation.',
   },
   {
     q: 'Can our own systems integrate with PhoneLink?',

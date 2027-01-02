@@ -5,7 +5,7 @@ import PortalIcon from '@/components/PortalIcon';
 export const metadata: Metadata = {
   title: 'Pricing',
   description:
-    'PhoneLink uses quote-based enterprise pricing tailored to your fleet size and requirements. Talk to sales for a quote — no public subscription tiers.',
+    'PhoneLink uses quote-based enterprise pricing tailored to your fleet size and requirements. Talk to sales for a quote. There are no public subscription tiers.',
 };
 
 const FACTORS = [
@@ -31,7 +31,7 @@ const FACTORS = [
   },
   {
     title: 'Integration needs',
-    text: 'API and system integrations — scoped keys, command endpoints, and data flows.',
+    text: 'API and system integrations: scoped keys, command endpoints, and data flows.',
   },
 ];
 
@@ -72,7 +72,7 @@ export default function PricingPage() {
           <div className="mkt-pricing-note">
             <h2>Start with a conversation</h2>
             <p>
-              A short walkthrough request — fleet size, industry, and what you need to manage — is enough
+              A short walkthrough request (fleet size, industry, and what you need to manage) is enough
               for us to scope the deployment and come back with a quote. There are no public
               per-seat list prices to compare against, and no obligation attached to asking.
             </p>

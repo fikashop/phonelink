@@ -11,7 +11,7 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: {
-    default: 'PhoneLink — Android Device Management',
+    default: 'PhoneLink: Android Device Management',
     template: '%s | PhoneLink',
   },
   description:

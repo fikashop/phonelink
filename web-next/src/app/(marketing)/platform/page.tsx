@@ -18,7 +18,7 @@ export default function PlatformOverviewPage() {
           <div className="mkt-hero-copy">
             <h1>More than device monitoring. Complete device operations.</h1>
             <p className="mkt-lede">
-              Enrollment, administration, remote commands, monitoring, and integrations — one
+              Enrollment, administration, remote commands, monitoring, and integrations, in one
               platform around the phones your organisation already runs.
             </p>
             <div className="mkt-actions">
@@ -36,7 +36,7 @@ export default function PlatformOverviewPage() {
         <div className="mkt-wrap">
           <div className="mkt-section-head">
             <h2 id="platform-cards-heading">The platform, area by area</h2>
-            <p>Each area below is a working part of the current PhoneLink console and API — open one to see exactly what it does today.</p>
+            <p>Each area below is a working part of the current PhoneLink console and API. Open one to see exactly what it does today.</p>
           </div>
           <div className="mkt-card-grid mkt-card-grid--3">
             {PLATFORM_PAGES.map((p) => (

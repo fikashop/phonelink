@@ -32,7 +32,7 @@ export default function ResourcesPage() {
             </article>
             <article className="mkt-card">
               <h3>PhoneLink CLI</h3>
-              <p>Every terminal command with copy-ready examples — from login to factory reset.</p>
+              <p>Every terminal command with copy-ready examples, from login to factory reset.</p>
               <Link href="/docs?item=cli" className="mkt-text-link">Open CLI documentation <PortalIcon name="arrow-right" /></Link>
             </article>
             <article className="mkt-card">
@@ -42,7 +42,7 @@ export default function ResourcesPage() {
             </article>
             <article className="mkt-card">
               <h3>API Documentation</h3>
-              <p>The interactive reference for the current public API — implemented endpoints only.</p>
+              <p>The interactive reference for the current public API, with implemented endpoints only.</p>
               <Link href="/docs" className="mkt-text-link">Open documentation <PortalIcon name="arrow-right" /></Link>
             </article>
           </div>

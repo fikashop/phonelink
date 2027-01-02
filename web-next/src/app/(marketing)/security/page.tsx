@@ -52,7 +52,7 @@ export default function SecurityPage() {
           <div className="mkt-hero-copy">
             <h1>Keep your business devices under control.</h1>
             <p className="mkt-lede">
-              PhoneLink concentrates administrative control in accounts, roles, and scoped keys —
+              PhoneLink concentrates administrative control in accounts, roles, and scoped keys,
               and records the actions taken with them.
             </p>
             <div className="mkt-actions">
@@ -74,7 +74,7 @@ export default function SecurityPage() {
             <h2 id="security-areas-heading">What the current product actually does</h2>
             <p>
               The controls below are implemented in PhoneLink today. We deliberately make no
-              certification claims (such as SOC 2 or ISO 27001) — evaluate the product on these
+              certification claims (such as SOC 2 or ISO 27001). Evaluate the product on these
               mechanisms and your own deployment review.
             </p>
           </div>
@@ -88,7 +88,7 @@ export default function SecurityPage() {
           </div>
           <div className="mkt-section-head" style={{ marginTop: 34 }}>
             <h2>How mirroring encryption works</h2>
-            <p>Every mirror session negotiates fresh, ephemeral keys — there is no long-lived shared secret and no key stored on the relay.</p>
+            <p>Every mirror session negotiates fresh, ephemeral keys. There is no long-lived shared secret and no key stored on the relay.</p>
           </div>
           <div className="mkt-proof-flow" aria-label="Mirroring encryption flow">
             <span className="mkt-proof-step">

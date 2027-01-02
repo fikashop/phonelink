@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: data.metaTitle, description: data.met
 function ProofFlow() {
   const steps = [
     { title: 'Phone captures & encrypts', text: 'Each frame/audio chunk is sealed with AES-256-GCM under the ephemeral session key.' },
-    { title: 'Relay forwards ciphertext', text: 'The relay routes encrypted packets and session signalling — it never holds the media key.' },
+    { title: 'Relay forwards ciphertext', text: 'The relay routes encrypted packets and session signalling, and it never holds the media key.' },
     { title: 'Browser negotiates & decrypts', text: 'ECDH P-256 hello/ack derives the session key in your browser (HKDF-SHA256).' },
     { title: 'Live screen in the console', text: 'Decrypted frames render immediately; screenshots snapshot the rendered frame.' },
   ];
@@ -37,7 +37,7 @@ export default function Page() {
         <div className="mkt-wrap">
           <div className="mkt-section-head">
             <p className="mkt-eyebrow">Proof, not promises</p>
-            <h2 id="mirror-proof-heading">How the encrypted stream — and the cached frame — actually work</h2>
+            <h2 id="mirror-proof-heading">How the encrypted stream and cached frame actually work</h2>
             <p>
               Mirroring is end-to-end encrypted for negotiated sessions. This diagram
               describes the real packet path; the screenshot above shows the console
@@ -48,7 +48,7 @@ export default function Page() {
           <div className="mkt-card-grid mkt-card-grid--3" style={{ marginTop: 18 }}>
             <article className="mkt-card">
               <h3>H.264 live stream</h3>
-              <p>Interframes are relayed as ciphertext and decoded only in the browser. There is no standalone cached JPEG to fetch — use the browser screenshot button, which snapshots the frame currently rendered on screen.</p>
+              <p>Interframes are relayed as ciphertext and decoded only in the browser. There is no standalone cached JPEG to fetch. Use the browser screenshot button, which snapshots the frame currently rendered on screen.</p>
             </article>
             <article className="mkt-card">
               <h3>Encrypted JPEG session</h3>
@@ -56,7 +56,7 @@ export default function Page() {
             </article>
             <article className="mkt-card">
               <h3>Legacy REST cache</h3>
-              <p><code>GET /api/devices/&#123;id&#125;/screen/latest</code> returns only a cached legacy plaintext frame, if one exists — otherwise HTTP 404 “no screen frame cached yet”. It never returns the E2E cache.</p>
+              <p><code>GET /api/devices/&#123;id&#125;/screen/latest</code> returns only a cached legacy plaintext frame, if one exists. Otherwise, HTTP 404 “no screen frame cached yet”. It never returns the E2E cache.</p>
             </article>
           </div>
           <p className="mkt-section-footnote">

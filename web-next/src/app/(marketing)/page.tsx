@@ -35,7 +35,7 @@ const SHOWCASE: Array<{
   },
   {
     title: 'Security and Policies',
-    text: 'Administrative control through accounts, roles, and scoped keys — with reported device grants and an audit trail to review.',
+    text: 'Administrative control through accounts, roles, and scoped keys, with reported device grants and an audit trail to review.',
     points: [
       'Scoped, expiring, revocable API keys',
       'Per-device reported grants in compliance views',
@@ -48,7 +48,7 @@ const SHOWCASE: Array<{
   },
   {
     title: 'Remote Operations',
-    text: 'Run supported commands on managed phones from the console, mobile admin app, or CLI — and read the result in the activity log.',
+    text: 'Run supported commands on managed phones from the console, mobile admin app, or CLI and read the result in the activity log.',
     points: [
       'Commands dispatched to the paired device, results returned',
       'Per-device activity and command history',
@@ -124,7 +124,7 @@ export default function HomePage() {
           <h2 id="home-positioning-heading">Everything your business devices need. In one place.</h2>
           <p>
             Centralize device operations, improve visibility, and give your IT team the tools to
-            manage business Android devices from a single console — instead of chasing individual
+            manage business Android devices from a single console instead of chasing individual
             phones across sites.
           </p>
           <ul className="mkt-checklist mkt-checklist--center">
@@ -215,7 +215,7 @@ export default function HomePage() {
               <span className="mkt-step-num">02</span>
               <div>
                 <h3>Organise your fleet</h3>
-                <p>Devices appear in one list with status, model, battery, and last-seen time — searchable by alias, model, or ID.</p>
+                <p>Devices appear in one list with status, model, battery, and last-seen time, searchable by alias, model, or ID.</p>
               </div>
             </li>
             <li>
@@ -250,7 +250,7 @@ export default function HomePage() {
             </article>
             <article className="mkt-card">
               <h3>Retail &amp; POS</h3>
-              <p>Keep in-store phones visible — online state, battery, and a recorded command trail per device.</p>
+              <p>Keep in-store phones visible with online state, battery, and a recorded command trail per device.</p>
               <Link href="/solutions/retail" className="mkt-text-link">Retail <PortalIcon name="arrow-right" /></Link>
             </article>
             <article className="mkt-card">
@@ -309,8 +309,8 @@ export default function HomePage() {
           <div className="mkt-section-head">
             <h2 id="home-security-heading">Keep your business devices under control.</h2>
             <p>
-              Control is concentrated where it belongs — administrator accounts, scoped keys, and
-              recorded actions — so teams can operate devices without losing track of who did what.
+              Control is concentrated where it belongs: administrator accounts, scoped keys, and
+              recorded actions, so teams can operate devices without losing track of who did what.
             </p>
           </div>
           <div className="mkt-card-grid mkt-card-grid--4">
@@ -320,7 +320,7 @@ export default function HomePage() {
             </article>
             <article className="mkt-card">
               <h3>Account boundaries</h3>
-              <p>Administrators see the devices paired to their account — keys never exceed their owner’s access.</p>
+              <p>Administrators see the devices paired to their account, and keys never exceed their owner’s access.</p>
             </article>
             <article className="mkt-card">
               <h3>Audit trail</h3>
@@ -337,7 +337,7 @@ export default function HomePage() {
               <PortalIcon name="arrow-right" className="mkt-proof-arrow" />
             </span>
             <span className="mkt-proof-step">
-              <span className="mkt-proof-node"><strong>Relay forwards</strong><span>Ciphertext only — no media key on the server</span></span>
+              <span className="mkt-proof-node"><strong>Relay forwards</strong><span>Ciphertext only, with no media key on the server</span></span>
               <PortalIcon name="arrow-right" className="mkt-proof-arrow" />
             </span>
             <span className="mkt-proof-step">

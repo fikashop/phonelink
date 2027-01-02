@@ -16,7 +16,7 @@ const NEXT_STEPS = [
   },
   {
     title: 'A walkthrough scoped to your fleet',
-    text: 'Enrollment, console operation, policies and keys, and the API — shown against the device counts and industries you describe.',
+    text: 'Enrollment, console operation, policies and keys, and the API, shown against the device counts and industries you describe.',
   },
   {
     title: 'A tailored quote',
@@ -33,7 +33,7 @@ export default function RequestDemoPage() {
             <h1>See what PhoneLink can do for your business.</h1>
             <p className="mkt-lede">
               Tell us about your fleet and what you need to manage. We’ll arrange a demonstration
-              around your devices — not a generic slide deck.
+              around your devices, not a generic slide deck.
             </p>
             <div className="mkt-next-steps">
               {NEXT_STEPS.map((s, i) => (
